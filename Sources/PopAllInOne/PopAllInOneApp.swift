@@ -116,6 +116,8 @@ final class PopAllInOneAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDe
             SettingsWindowController.shared.open(tab: tab, providerSubTab: subTab)
         case "history":
             CaptureHistoryPanelController.shared.toggle()
+        case "plugin":
+            PluginDirectory.install(id: query["id"] ?? "")
         case "repeatocr":
             AppCoordinator.shared.repeatLastOCRRegion()
         case "onboarding":

@@ -98,10 +98,8 @@ struct PluginWorkshopTab: View {
                 HStack(spacing: 8) {
                     Button(L("Choose File…", "选择文件…"), action: pickPluginFiles)
                         .buttonStyle(PopSecondaryButtonStyle())
-                    if let catalogURL = PluginPackageIO.officialCatalogURL {
-                        Button(L("Browse Directory", "浏览插件库")) { NSWorkspace.shared.open(catalogURL) }
-                            .buttonStyle(PopPrimaryButtonStyle())
-                    }
+                    Button(L("Browse Directory", "浏览插件商店")) { NSWorkspace.shared.open(PluginDirectory.pageURL) }
+                        .buttonStyle(PopPrimaryButtonStyle())
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity)

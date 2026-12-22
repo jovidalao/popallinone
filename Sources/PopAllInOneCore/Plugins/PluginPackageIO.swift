@@ -12,6 +12,7 @@ public enum PluginInstallSource: Equatable, Sendable {
     case iCloudSync
     case file(name: String, isDownloaded: Bool)
     case externalAgent(name: String)
+    case directory
 
     public var badgeTitle: String {
         switch self {
@@ -21,29 +22,7 @@ public enum PluginInstallSource: Equatable, Sendable {
         case .iCloudSync: return L("iCloud Sync", "iCloud 同步")
         case .file(_, let isDownloaded): return isDownloaded ? L("Downloaded File", "下载的文件") : L("Local File", "本地文件")
         case .externalAgent(let name): return L("AI Agent (\(name))", "AI 助手（\(name)）")
-        }
-    }
-}
-
-public enum PluginPackageError: LocalizedError, Equatable {
-    case fileTooLarge
-    case unreadable
-    case badSignature
-
-    public var errorDescription: String? {
-        switch self {
-        case .fileTooLarge:
-            return L(
-                "File exceeds \(PluginPackageIO.maxFileBytes / 1024) KB and is not a valid plugin",
-                "文件超过 \(PluginPackageIO.maxFileBytes / 1024) KB，不是有效的插件文件"
-            )
-        case .unreadable:
-            return L("Not a valid UTF-8 `.paio` plugin file", "不是有效的 `.paio` 文本文件")
-        case .badSignature:
-            return L(
-                "Invalid review signature: this file was modified after official review. Please re-download it from the official directory.",
-                "官方审核签名校验未通过，文件在签名后已被修改。请从官方渠道重新下载。"
-            )
+        case .directory: return L("Plugin Directory", "插件商店")
         }
     }
 }
@@ -57,15 +36,9 @@ public struct PluginStarterTemplate: Identifiable, Equatable, Sendable {
     public let source: String
 }
 
-public enum PluginPackageIO {
+extension PluginPackageIO {
     public static let fileExtension = "paio"
     public static let utiIdentifier = "com.popallinone.plugin"
-    /// Small enough for a person to read before installing.
-    public static let maxFileBytes = 64 * 1024
-
-    /// Set once the plugin library website is live; the Workshop then shows 「浏览插件库」.
-    public static let officialCatalogURL: URL? = nil
-
     /// Resolves by filename extension so NSOpenPanel / NSSavePanel always recognize `.paio`
     /// even before Launch Services refreshes the app bundle's exported UTI table.
     public static var packageUTType: UTType {
@@ -86,15 +59,6 @@ public enum PluginPackageIO {
         )
     }
 
-    public static func parse(_ data: Data) throws -> PluginDefinition {
-        guard data.count <= maxFileBytes else { throw PluginPackageError.fileTooLarge }
-        guard var text = String(data: data, encoding: .utf8) else { throw PluginPackageError.unreadable }
-        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
-        let plugin = try PluginParser.parse(text)
-        guard plugin.signatureStatus != .invalid else { throw PluginPackageError.badSignature }
-        return plugin
-    }
-
     public static func fileData(for plugin: PluginDefinition) -> Data {
         Data((plugin.rawSource.trimmingCharacters(in: .whitespacesAndNewlines) + "\n").utf8)
     }
@@ -111,26 +75,6 @@ public enum PluginPackageIO {
 
     public static func currentAppShortVersion() -> String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.2.0"
-    }
-
-    public static func compareSemVer(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        func parts(_ s: String) -> [Int] {
-            let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            return clean.split(separator: ".").map { segment in
-                Int(segment.prefix(while: \.isNumber)) ?? 0
-            }
-        }
-        let a = parts(lhs)
-        let b = parts(rhs)
-        let count = max(a.count, b.count)
-        for i in 0..<count {
-            let va = i < a.count ? a[i] : 0
-            let vb = i < b.count ? b[i] : 0
-            if va < vb { return .orderedAscending }
-            if va > vb { return .orderedDescending }
-        }
-        return .orderedSame
     }
 
     public static func compatibilityWarning(

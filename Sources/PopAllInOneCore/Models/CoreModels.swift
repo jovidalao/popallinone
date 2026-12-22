@@ -487,11 +487,6 @@ public struct SelectionDiagnosticRecord: Equatable {
     }
 }
 
-public enum PayloadKind: String, Codable, CaseIterable {
-    case text
-    case image
-}
-
 public struct CapturePayload: Identifiable {
     public let id: UUID
     public let timestamp: Date

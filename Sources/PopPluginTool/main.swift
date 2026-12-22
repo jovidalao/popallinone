@@ -1,21 +1,29 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+import Glibc
+#endif
 import Foundation
-import PopAllInOneCore
+import PopAllInOnePluginKit
 
-// Maintainer tool for the plugin library (PLUGIN_REVIEW.md). Not bundled in the app.
+// Maintainer tool for the plugin directory (PLUGIN_REVIEW.md). The directory server runs the same binary, built for
+// Linux, through `check --json -` and `sign -`. Not bundled in the app.
 
 var usage: String {
     L(
         """
         Usage:
           swift run paio check <file…>            Validate against publishing rules (exits 1 on errors)
-          swift run paio sign <file> <key-file>   Validate and append official Ed25519 signature
+          swift run paio check --json -           Validate stdin and print a JSON report (used by the directory server)
+          swift run paio sign <file> <key-file>   Validate and append official Ed25519 signature (`-` reads stdin, writes stdout)
           swift run paio keygen <key-file>        Generate a signing keypair (one-time) and print the public key
         """,
         """
         用法：
           swift run paio check <文件…>             检查是否符合发布要求，未通过时退出码为 1
-          swift run paio sign <文件> <私钥文件>     检查通过后，在文件末尾追加官方签名
+          swift run paio check --json -            检查标准输入并输出 JSON 报告（供插件目录服务使用）
+          swift run paio sign <文件> <私钥文件>     检查通过后，在文件末尾追加官方签名（- 表示读标准输入、写标准输出）
           swift run paio keygen <私钥文件>          生成签名密钥（仅首次执行），并打印需写入 App 的公钥
         """
     )
@@ -50,17 +58,85 @@ func check(_ path: String) -> Bool {
     return passed
 }
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-switch (arguments.first, arguments.count) {
-case ("check", 2...):
-    let results = arguments.dropFirst().map(check)
-    exit(results.allSatisfy { $0 } ? 0 : 1)
+// MARK: - JSON Report
 
-case ("sign", 3):
-    let file = URL(fileURLWithPath: arguments[1])
-    guard check(arguments[1]) else { fail(L("Not signed: resolve the errors above first.", "未签名：请先修复上述问题")) }
+struct Bilingual: Encodable { let en: String; let zh: String }
+struct Capability: Encodable { let en: String; let zh: String; let risky: Bool }
+struct Report: Encodable {
+    struct Plugin: Encodable {
+        let id, name, icon, action, output: String
+        let description, author, version, homepage, category, minAppVersion, match: String?
+        let when, permissions, hosts: [String]
+    }
+    var ok = false
+    var errors: [Bilingual] = []
+    var cautions: [Bilingual] = []
+    var capabilities: [Capability] = []
+    var signature = "unsigned"
+    var plugin: Plugin?
+    /// What would be signed: our own format, without a signature line.
+    var source: String?
+}
+
+/// Runs `body` in both languages and pairs the results up. The checks are deterministic, so the order matches.
+func bilingual<T>(_ body: () -> [T], _ text: (T) -> String) -> [(T, Bilingual)] {
+    let english = PopLocalization.withLanguage(.english, body)
+    let chinese = PopLocalization.withLanguage(.simplifiedChinese, body)
+    return zip(english, chinese).map { ($0, Bilingual(en: text($0), zh: text($1))) }
+}
+
+func hosts(of plugin: PluginDefinition) -> [String] {
+    if case .openURL(let template) = plugin.execution {
+        return [PluginRunner.renderURLTemplate(template, text: "x")?.host].compactMap { $0 }
+    }
+    guard let script = plugin.execution.scriptBody,
+          let regex = try? NSRegularExpression(pattern: #"https?://([A-Za-z0-9.-]+)"#) else { return [] }
+    let found = regex.matches(in: script, range: NSRange(script.startIndex..., in: script))
+        .compactMap { Range($0.range(at: 1), in: script).map { script[$0].lowercased() } }
+    return Set(found).sorted()
+}
+
+func report(_ data: Data) -> Report {
+    var report = Report()
+    func parse() -> Result<PluginDefinition, Error> { Result { try PluginPackageIO.parse(data) } }
+    guard case .success(let plugin) = parse() else {
+        report.errors = bilingual({ [parse()] }, { result in
+            if case .failure(let error) = result { return error.localizedDescription }
+            return ""
+        }).map(\.1)
+        return report
+    }
+    let source = PluginSignature.stripped(plugin.rawSource)
+    let issues = bilingual({ PluginLinter.issues(in: source) }, \.message)
+    report.errors = issues.filter { $0.0.severity == .error }.map(\.1)
+    report.cautions = issues.filter { $0.0.severity == .caution }.map(\.1)
+    report.ok = report.errors.isEmpty
+    report.capabilities = bilingual({ plugin.capabilities }, \.text).map { Capability(en: $1.en, zh: $1.zh, risky: $0.isRisky) }
+    report.signature = plugin.isOfficiallyReviewed ? "reviewed" : "unsigned"
+    report.source = source
+    let when = plugin.contentTypes.map(\.rawValue)
+        + (plugin.contentTypes.isEmpty && plugin.supportedKinds.contains(.text) ? ["text"] : [])
+        + (plugin.supportedKinds.contains(.image) ? ["image"] : [])
+    report.plugin = Report.Plugin(
+        id: plugin.id, name: plugin.name, icon: plugin.iconRaw, action: plugin.execution.actionName,
+        output: plugin.outputHandling.rawValue, description: plugin.summary, author: plugin.author,
+        version: plugin.version, homepage: plugin.homepage, category: plugin.category,
+        minAppVersion: plugin.minAppVersion, match: plugin.matchRegex,
+        when: when, permissions: plugin.permissions.map(\.rawValue), hosts: hosts(of: plugin)
+    )
+    return report
+}
+
+/// One byte past the limit is enough for `parse` to say "too large"; the rest is never buffered.
+func readStandardInput() -> Data {
+    FileHandle.standardInput.readData(ofLength: PluginPackageIO.maxFileBytes + 1)
+}
+
+// MARK: - Signing
+
+func signedSource(_ source: String, keyFile: String) -> String {
     do {
-        let encoded = try String(contentsOfFile: arguments[2], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let encoded = try String(contentsOfFile: keyFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let raw = Data(base64Encoded: encoded) else { fail(L("Invalid private key file.", "私钥文件格式无效")) }
         let key = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
         guard PluginSignature.officialPublicKeys.contains(key.publicKey.rawRepresentation.base64EncodedString()) else {
@@ -69,7 +145,38 @@ case ("sign", 3):
                 "未签名：该私钥对应的公钥不在 PluginSignature.officialPublicKeys 中，App 会拒绝安装"
             ))
         }
-        let signed = try PluginSignature.sign(String(contentsOf: file, encoding: .utf8), privateKey: key)
+        return try PluginSignature.sign(source, privateKey: key)
+    } catch {
+        fail(L("Signing failed: \(error.localizedDescription)", "签名失败：\(error.localizedDescription)"))
+    }
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch (arguments.first, arguments.count) {
+case ("check", 3) where arguments[1] == "--json" && arguments[2] == "-":
+    let result = report(readStandardInput())
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let json = try? encoder.encode(result) else { fail("Could not encode the report") }
+    FileHandle.standardOutput.write(json)
+    exit(result.ok ? 0 : 1)
+
+case ("check", 2...):
+    let results = arguments.dropFirst().map(check)
+    exit(results.allSatisfy { $0 } ? 0 : 1)
+
+case ("sign", 3) where arguments[1] == "-":
+    let result = report(readStandardInput())
+    guard result.ok, let source = result.source else {
+        fail(result.errors.map(\.en).joined(separator: "\n"))
+    }
+    FileHandle.standardOutput.write(Data(signedSource(source, keyFile: arguments[2]).utf8))
+
+case ("sign", 3):
+    let file = URL(fileURLWithPath: arguments[1])
+    guard check(arguments[1]) else { fail(L("Not signed: resolve the errors above first.", "未签名：请先修复上述问题")) }
+    do {
+        let signed = signedSource(try String(contentsOf: file, encoding: .utf8), keyFile: arguments[2])
         try signed.write(to: file, atomically: true, encoding: .utf8)
         print(L("Signed: \(file.path)", "已签名：\(file.path)"))
     } catch {

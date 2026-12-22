@@ -1,6 +1,26 @@
 // swift-tools-version: 5.10
 import PackageDescription
 
+#if os(Linux)
+// The plugin directory server (web/) only needs `paio`: same parser, checks and signature as the app.
+let package = Package(
+    name: "PopAllInOne",
+    dependencies: [.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")],
+    targets: [
+        .target(name: "PopAllInOneAgentWire", path: "Sources/PopAllInOneAgentWire", exclude: ["AgentWire.swift"]),
+        .target(
+            name: "PopAllInOnePluginKit",
+            dependencies: ["PopAllInOneAgentWire", .product(name: "Crypto", package: "swift-crypto")],
+            path: "Sources/PopAllInOnePluginKit"
+        ),
+        .executableTarget(
+            name: "paio",
+            dependencies: ["PopAllInOnePluginKit", .product(name: "Crypto", package: "swift-crypto")],
+            path: "Sources/PopPluginTool"
+        )
+    ]
+)
+#else
 let package = Package(
     name: "PopAllInOne",
     platforms: [
@@ -20,6 +40,7 @@ let package = Package(
             dependencies: [
                 "PopAllInOneVisionWire",
                 "PopAllInOneAgentWire",
+                "PopAllInOnePluginKit",
                 .product(name: "KubaiIcons", package: "kubai-icons-swift")
             ],
             path: "Sources/PopAllInOneCore",
@@ -44,6 +65,12 @@ let package = Package(
         .target(
             name: "PopAllInOneAgentWire",
             path: "Sources/PopAllInOneAgentWire"
+        ),
+        // `.paio` format, publishing checks and review signature (Foundation only). The plugin directory server runs these too.
+        .target(
+            name: "PopAllInOnePluginKit",
+            dependencies: ["PopAllInOneAgentWire"],
+            path: "Sources/PopAllInOnePluginKit"
         ),
         // Bundled in Contents/MacOS: the MCP server / command line other AI agents run (DEVELOPMENT.md 3.7).
         .executableTarget(
@@ -71,7 +98,7 @@ let package = Package(
         // Maintainer CLI for the plugin library: check / sign / keygen (PLUGIN_REVIEW.md). Not bundled in the app.
         .executableTarget(
             name: "paio",
-            dependencies: ["PopAllInOneCore"],
+            dependencies: ["PopAllInOnePluginKit"],
             path: "Sources/PopPluginTool"
         ),
         .testTarget(
@@ -81,3 +108,4 @@ let package = Package(
         )
     ]
 )
+#endif
