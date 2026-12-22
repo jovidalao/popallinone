@@ -1,0 +1,18 @@
+paio 1
+id: slugify
+name: Make URL Slug
+description: Copy the selected title as a lowercase URL slug
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:link
+output: copy
+
+--- python
+import os, re, sys, unicodedata
+
+text = unicodedata.normalize("NFKD", os.environ["POP_TEXT"].strip().lower())
+text = "".join(c for c in text if not unicodedata.combining(c)).replace("'", "").replace("\u2019", "")
+slug = re.sub(r"[^\w]+", "-", unicodedata.normalize("NFC", text)).replace("_", "-").strip("-")
+if not slug:
+    sys.exit("Nothing to turn into a slug")
+print(slug)

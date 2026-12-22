@@ -1,0 +1,24 @@
+paio 1
+id: clean-link
+name: Clean Link
+description: Copy the selected link without tracking parameters
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:link-2
+when: url
+output: copy
+
+--- python
+import os
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+TRACKING = {
+    "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "twclid", "ttclid", "yclid", "igshid", "igsh",
+    "mc_cid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok", "vero_id", "spm", "scm", "share_source", "vd_source",
+    "share_token", "ref_src", "ref_url", "si",
+}
+
+parts = urlsplit(os.environ["POP_TEXT"].strip())
+kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k.lower() not in TRACKING and not k.lower().startswith("utm_")]
+print(urlunsplit(parts._replace(query=urlencode(kept))))

@@ -1,0 +1,17 @@
+paio 1
+id: commit-message
+name: Write Commit Message
+description: Ask your AI for a commit message based on the selected diff
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:git-commit
+
+--- ai
+Write a Git commit message for the diff below in Conventional Commits style.
+
+- First line: type(scope): summary, imperative mood, at most 72 characters.
+- Then a blank line and a body only if the reason is not obvious from the diff. Wrap the body at 72 characters.
+- Describe why the change was made, not which lines changed.
+- Output only the message, with no code fence.
+
+{text}

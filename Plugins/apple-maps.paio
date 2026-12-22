@@ -1,0 +1,10 @@
+paio 1
+id: apple-maps
+name: Open in Apple Maps
+description: Look up the selected place or address in Apple Maps
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:map-pin
+
+--- open
+https://maps.apple.com/?q={text}

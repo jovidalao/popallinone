@@ -1,0 +1,11 @@
+paio 1
+id: wayback-machine
+name: Find Archived Page
+description: Open the latest copy of the selected link in the Internet Archive
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:history
+when: url
+
+--- open
+https://web.archive.org/web/2/{text}

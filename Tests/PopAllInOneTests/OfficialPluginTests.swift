@@ -1,0 +1,83 @@
+import XCTest
+@testable import PopAllInOneCore
+
+/// Every plugin in `Plugins/` passes the publishing checks, and every script runs in the real sandbox.
+final class OfficialPluginTests: XCTestCase {
+    private static let folder = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Plugins")
+
+    private func plugin(_ id: String) throws -> PluginDefinition {
+        try PluginPackageIO.parse(Data(contentsOf: Self.folder.appendingPathComponent("\(id).paio")))
+    }
+
+    private func run(_ id: String, _ text: String) async throws -> String {
+        let plugin = try plugin(id)
+        XCTAssertTrue(plugin.matches(text, analysis: SmartContentDetector.analyze(text: text)), "\(id) is not offered for this text")
+        let payload = CapturePayload(source: .mouseSelection, text: text, anchorRectOnScreen: .zero, screenFrame: .zero)
+        return try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload, timeoutSeconds: 20)
+            .trimmingCharacters(in: .newlines)
+    }
+
+    func testAllPassPublishingChecks() throws {
+        let files = try FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "paio" }
+        XCTAssertGreaterThanOrEqual(files.count, 16)
+        for file in files {
+            let plugin = try PluginPackageIO.parse(Data(contentsOf: file))
+            XCTAssertEqual(PluginLinter.issues(in: plugin.rawSource), [], file.lastPathComponent)
+            XCTAssertEqual("\(plugin.id).paio", file.lastPathComponent)
+            XCTAssertEqual(plugin.permissions, [], "official plugins run without extra permissions")
+        }
+    }
+
+    func testMatching() throws {
+        for (id, yes, no) in [
+            ("npm-package", ["react", "@types/node", "lodash.merge"], ["hello world", "@scope/", "/etc"]),
+            ("open-doi", ["10.1038/nature12373"], ["10.5", "doi 10.1038/nature12373"]),
+            ("sum-numbers", ["12, 7.5", "a 1\nb 2"], ["hello 12", "1234"])
+        ] {
+            let plugin = try plugin(id)
+            for text in yes { XCTAssertTrue(plugin.matches(text), "\(id) should match \(text)") }
+            for text in no { XCTAssertFalse(plugin.matches(text), "\(id) should not match \(text)") }
+        }
+    }
+
+    func testScripts() async throws {
+        let cases = [
+            ("clean-link", "https://example.com/a?utm_source=x&id=7&fbclid=abc#top", "https://example.com/a?id=7#top"),
+            ("csv-to-markdown", "Name\tQty\nTea | green\t2", "| Name | Qty |\n| --- | --- |\n| Tea \\| green | 2 |"),
+            ("sum-numbers", "Rent 1,200.50\nFood -300\nBus 99.5", "Sum 1,000 · Average 333.3333 · -300 to 1,200.5 · 3 numbers"),
+            ("json-minify", "{ \"a\": 1,\n \"名\": [true, null] }", "{\"a\":1,\"名\":[true,null]}"),
+            ("slugify", "Crème Brûlée: it's 10 Tips!", "creme-brulee-its-10-tips"),
+            ("inspect-characters", "a\u{200D}é", "| | Code point | Name |\n| --- | --- | --- |\n| a | U+0061 | LATIN SMALL LETTER A |\n|   | U+200D | ZERO WIDTH JOINER |\n| é | U+00E9 | LATIN SMALL LETTER E WITH ACUTE |"),
+            ("json-to-typescript", #"{"id":1,"tags":["a"],"items":[{"sku":"x","n":1},{"sku":"y","sale-price":2.5}]}"#, """
+            ```ts
+            export interface Root {
+              id: number;
+              tags: string[];
+              items: Item[];
+            }
+
+            export interface Item {
+              sku: string;
+              n?: number;
+              "sale-price"?: number;
+            }
+            ```
+            """)
+        ]
+        for (id, input, expected) in cases {
+            let output = try await run(id, input)
+            XCTAssertEqual(output, expected, id)
+        }
+    }
+
+    func testScriptsFailClearly() async throws {
+        do {
+            _ = try await run("csv-to-markdown", "one\ntwo")
+            XCTFail("one column is not a table")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("at least two columns"), error.localizedDescription)
+        }
+    }
+}

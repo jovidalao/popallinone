@@ -1,0 +1,17 @@
+paio 1
+id: draft-reply
+name: Draft a Reply
+description: Ask your AI for a short reply to the selected message
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:reply
+
+--- ai
+Write a reply to the message below, as its recipient.
+
+- Use the same language and level of formality as the message.
+- Answer every question it asks. Where only I can know the answer, leave a blank in square brackets.
+- Keep it under 120 words. Output only the reply.
+
+Message:
+{text}

@@ -1,0 +1,14 @@
+paio 1
+id: json-minify
+name: Minify JSON
+description: Replace selected JSON with a compact one-line version
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:minimize
+when: json
+output: replace
+
+--- python
+import json, os
+
+print(json.dumps(json.loads(os.environ["POP_TEXT"]), ensure_ascii=False, separators=(",", ":")))

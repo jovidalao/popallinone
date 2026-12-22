@@ -1,0 +1,19 @@
+paio 1
+id: explain-simply
+name: Explain Simply
+description: Ask your AI to explain the selection in plain words
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:lightbulb
+when: text, image
+
+--- ai
+Explain the text below to someone who is smart but new to the subject.
+
+- Start with one sentence that says what it means.
+- Then give the two or three points that matter most, each with a short everyday example.
+- Define any term you cannot avoid.
+- Answer in the language of the text. Do not add an introduction or a summary.
+
+Text:
+{text}

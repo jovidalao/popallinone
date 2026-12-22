@@ -1,0 +1,11 @@
+paio 1
+id: open-doi
+name: Open DOI
+description: Open the paper behind a selected DOI on doi.org
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:graduation-cap
+match: ^10\.\d{4,9}\/\S+$
+
+--- open
+https://doi.org/{text}

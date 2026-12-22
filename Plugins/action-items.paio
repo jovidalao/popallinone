@@ -1,0 +1,18 @@
+paio 1
+id: action-items
+name: Find Action Items
+description: Ask your AI to list who has to do what by when, from text or a screenshot
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:list-checks
+when: text, image
+
+--- ai
+List every task, decision and deadline in the content below as a Markdown checklist.
+
+- One line each: `- [ ] who: what (by when)`. Leave out the parts the content does not state.
+- Do not invent owners or dates.
+- If there is nothing to do, say so in one sentence.
+- Answer in the language of the content.
+
+{text}

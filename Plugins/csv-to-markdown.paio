@@ -1,0 +1,23 @@
+paio 1
+id: csv-to-markdown
+name: Table to Markdown
+description: Copy selected CSV or spreadsheet cells as a Markdown table
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:table
+output: copy
+
+--- python
+import csv, io, os, sys
+
+text = os.environ["POP_TEXT"].strip("\n")
+delimiter = max("\t,;|", key=text.count)
+rows = [[cell.strip().replace("|", "\\|").replace("\n", "<br>") for cell in row]
+        for row in csv.reader(io.StringIO(text), delimiter=delimiter) if row]
+if not rows or max(map(len, rows)) < 2:
+    sys.exit("Select at least two columns separated by tabs, commas or semicolons")
+
+width = max(map(len, rows))
+rows = [row + [""] * (width - len(row)) for row in rows]
+lines = [rows[0], ["---"] * width] + rows[1:]
+print("\n".join("| " + " | ".join(row) + " |" for row in lines))

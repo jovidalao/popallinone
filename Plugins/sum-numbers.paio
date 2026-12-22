@@ -1,0 +1,24 @@
+paio 1
+id: sum-numbers
+name: Sum Numbers
+description: Show the total, average and range of every number in the selection
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:sigma
+match: \d[\s\S]*[\s,;+]-?\d
+
+--- python
+import os, re, sys
+from decimal import Decimal
+
+found = re.findall(r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", os.environ["POP_TEXT"])
+numbers = [Decimal(n.replace(",", "")) for n in found]
+if not numbers:
+    sys.exit("No numbers in the selection")
+
+def show(value):
+    text = f"{value:,.4f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+print(f"Sum {show(sum(numbers))} · Average {show(sum(numbers) / len(numbers))} · "
+      f"{show(min(numbers))} to {show(max(numbers))} · {len(numbers)} numbers")

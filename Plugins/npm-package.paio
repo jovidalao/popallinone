@@ -1,0 +1,11 @@
+paio 1
+id: npm-package
+name: Open npm Package
+description: Open the selected package name on npmjs.com
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:package
+match: ^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$
+
+--- open
+https://www.npmjs.com/package/{text}
