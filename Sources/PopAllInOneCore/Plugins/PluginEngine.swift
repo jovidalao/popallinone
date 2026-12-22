@@ -169,8 +169,6 @@ extension PluginRunner {
             "LANG": ProcessInfo.processInfo.environment["LANG"] ?? "en_US.UTF-8",
             "TMPDIR": tempScriptDir.path,
             "TMPPREFIX": tempScriptDir.appendingPathComponent("zsh").path, // zsh here-documents
-            "POP_TEXT": inputText,
-            "POPCLIP_TEXT": inputText, // imported PopClip scripts
             "POP_IMAGE_PATH": imagePath,
             "POP_SOURCE_APP": payload.sourceBundleID ?? "",
             "POP_IS_EDITABLE": payload.isEditable ? "1" : "0"
@@ -203,8 +201,14 @@ extension PluginRunner {
             return ""
         }
         let launch = try PluginSandbox.wrap(command, permissions: plugin.permissions, workDirectory: tempScriptDir)
-        process.executableURL = URL(fileURLWithPath: launch[0])
-        process.arguments = Array(launch.dropFirst())
+        // `Process` decomposes environment values ("é" becomes "e" + accent, Hangul splits into letters), which would
+        // silently change text a plugin puts back. zsh reads the selection from a file instead, then becomes the script.
+        let textFile = tempScriptDir.appendingPathComponent("selection.txt")
+        try Data(inputText.utf8).write(to: textFile)
+        // POPCLIP_TEXT: imported PopClip scripts.
+        let exportText = #"zmodload zsh/mapfile; export POP_TEXT="$mapfile[$1]" POPCLIP_TEXT="$mapfile[$1]"; shift; exec "$@""#
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-fc", exportText, "pop", textFile.path] + launch
 
         let inPipe = Pipe()
         let outPipe = Pipe()

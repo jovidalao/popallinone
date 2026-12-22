@@ -240,6 +240,14 @@ final class PluginPackageTests: XCTestCase {
         return try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload, timeoutSeconds: 20)
     }
 
+    /// Byte for byte: no Unicode normalisation, no lost line breaks, nothing expanded.
+    func testScriptsReceiveTheSelectionUnchanged() async throws {
+        let text = "\n caf\u{E9} \u{D55C}\u{AE00} $(id) `x` \"q\" 'q' \\n\n\n"
+        let bytes = Array(text.utf8).map { String(format: "%02x", $0) }.joined()
+        let output = try await run("import os;print(os.environb[b'POP_TEXT'].hex(), os.environb[b'POPCLIP_TEXT'].hex())", text: text, kind: "python")
+        XCTAssertEqual(output.trimmingCharacters(in: .whitespacesAndNewlines), "\(bytes) \(bytes)")
+    }
+
     func testSandboxAllowsOrdinaryScripts() async throws {
         let shell = try await run("cat <<X | tr a-z A-Z\n$POP_TEXT\nX\necho ok > \"$TMPDIR/f\" && cat \"$TMPDIR/f\"", text: "hi")
         XCTAssertEqual(shell, "HI\nok")
