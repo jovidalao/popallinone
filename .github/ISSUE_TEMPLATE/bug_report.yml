@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: You can write in English or Chinese. 中文、英文都可以。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: Which app were you in, what did you select, what did you click?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+  - type: textarea
+    id: versions
+    attributes:
+      label: Diagnostics
+      description: Settings > General > Selection Diagnostics > Copy Diagnostics (No Content). If the app does not start, write the app and macOS versions.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots or anything else
+      description: Cover private content before you upload a screenshot.

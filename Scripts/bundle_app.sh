@@ -6,18 +6,33 @@ cd "$ROOT_DIR"
 
 BUILD_CONFIG="${1:-release}"
 
-# Fixed Apple Development certificate only (AGENTS.md rule 1): an ad-hoc signature changes the CDHash on every build
+# DISTRIBUTION=1 (release.yml): universal build signed for people who download it. Otherwise: a local build for this Mac.
+if [[ -n "${DISTRIBUTION:-}" ]]; then
+    CERTIFICATE="Developer ID Application"
+    TIMESTAMP=(--timestamp)
+    BUILD_FLAGS=(-c "$BUILD_CONFIG" --arch arm64 --arch x86_64)
+else
+    CERTIFICATE="Apple Development"
+    TIMESTAMP=()
+    BUILD_FLAGS=(-c "$BUILD_CONFIG")
+fi
+
+# The newest changelog entry is the version. The build number only ever grows.
+VERSION="${VERSION:-$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -1)}"
+BUILD_NUMBER="$(git rev-list --count HEAD)"
+
+# Real certificate only (AGENTS.md rule 1): an ad-hoc signature changes the CDHash on every build
 # and silently drops the Accessibility / Screen Recording grants. Check before touching dist/.
-SIGN_HASH="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development:/ {print $2; exit}')"
+SIGN_HASH="$(security find-identity -v -p codesigning 2>/dev/null | awk -v cert="$CERTIFICATE:" 'index($0, cert) {print $2; exit}')"
 if [[ -z "$SIGN_HASH" ]]; then
-    echo "==> Error: no Apple Development certificate in the Keychain; refusing to ad-hoc sign. dist/ left untouched." >&2
+    echo "==> Error: no $CERTIFICATE certificate in the Keychain; refusing to ad-hoc sign. dist/ left untouched." >&2
     exit 1
 fi
 
-echo "==> Building PopAllInOne ($BUILD_CONFIG)..."
-swift build -c "$BUILD_CONFIG"
+echo "==> Building PopAllInOne $VERSION ($BUILD_NUMBER, $BUILD_CONFIG)..."
+swift build "${BUILD_FLAGS[@]}"
 
-BIN_DIR="$(swift build -c "$BUILD_CONFIG" --show-bin-path)"
+BIN_DIR="$(swift build "${BUILD_FLAGS[@]}" --show-bin-path)"
 EXECUTABLE="$BIN_DIR/PopAllInOne"
 
 APP_DIR="$ROOT_DIR/dist/PopAllInOne.app"
@@ -75,7 +90,7 @@ cat > "$RESOURCES_DIR/zh-Hans.lproj/InfoPlist.strings" << 'ZH_STRINGS'
 "PopAllInOne Plugin" = "PopAllInOne 插件";
 ZH_STRINGS
 
-cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
+cat > "$CONTENTS_DIR/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -102,9 +117,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>$BUILD_NUMBER</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -174,9 +189,12 @@ cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
-echo "==> Signing PopAllInOne.app with stable Apple Development certificate ($SIGN_HASH)..."
-# --deep also signs PopAllInOneVisionHelper and popagent in Contents/MacOS with this certificate (no entitlements, no TCC identity of its own).
-codesign --force --deep --sign "$SIGN_HASH" "$APP_DIR"
+echo "==> Signing PopAllInOne.app with the $CERTIFICATE certificate ($SIGN_HASH)..."
+# Inside out, and with the hardened runtime in local builds too, so a local build behaves like the one people download.
+# The helpers get no entitlements and have no TCC identity of their own.
+SIGN=(codesign --force --options runtime "${TIMESTAMP[@]}" --sign "$SIGN_HASH")
+"${SIGN[@]}" "$MACOS_DIR/PopAllInOneVisionHelper" "$MACOS_DIR/popagent"
+"${SIGN[@]}" --entitlements "$ROOT_DIR/Resources/PopAllInOne.entitlements" "$APP_DIR"
 
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 echo "==> Done! Packaged app at: $APP_DIR"

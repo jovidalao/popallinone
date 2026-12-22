@@ -5,19 +5,54 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  app:
     # macOS 26 SDK is required for the Liquid Glass (`.glassEffect`) code paths.
     runs-on: macos-26
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash  # -eo pipefail, so a failing build is not hidden by tee
     steps:
-      - uses: actions/checkout@v4
-      - name: Build & test (warnings fail the build, see AGENTS.md)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build (warnings fail the build, see AGENTS.md)
         run: |
           swift build --build-tests 2>&1 | tee build.log
           if grep -E "^/.*: warning:" build.log | grep -v "/.build/checkouts/"; then
             echo "::error::Compiler warnings found"; exit 1
           fi
-          swift test --skip-build
+      - name: Test
+        run: swift test --skip-build --parallel
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: Build the website image
+        run: docker build -f web/Dockerfile -t popallinone-web .
+      - name: Take the plugin checker out of the image
+        run: |
+          docker create --name image popallinone-web
+          docker cp image:/usr/local/bin/paio "$RUNNER_TEMP/paio"
+      - name: Check the official plugins
+        run: '"$RUNNER_TEMP/paio" check Plugins/*.paio'
+      - name: Test the website
+        run: REAL_PAIO="$RUNNER_TEMP/paio" node --test
+        working-directory: web
+      - name: Start the image
+        run: |
+          docker run -d --name site --read-only --tmpfs /data:uid=1000 -e DATA_DIR=/data -e NO_RELEASE_CHECK=1 -p 8080:8080 popallinone-web
+          for _ in $(seq 20); do curl -fsS http://localhost:8080/healthz && exit 0; sleep 1; done
+          docker logs site; exit 1

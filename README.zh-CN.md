@@ -1,32 +1,56 @@
-# PopAllInOne
+<p align="right"><a href="README.md">English</a> | 简体中文</p>
 
-[English](README.md) | 简体中文
+<a href="https://popallin.one/zh/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.zh-CN.png">
+    <img src="Resources/readme/hero.zh-CN.png" alt="PopAllInOne。选中任意文字，下一步就弹出来。">
+  </picture>
+</a>
 
-面向 `macOS 14.0+`（在 `macOS 26+` 上原生支持 **Liquid Glass**）的原生划词与屏幕画笔工具：选中文字或圈选屏幕，常用动作即刻出现在手边。
+<p>
+  <a href="https://github.com/jovidalao/popallinone/releases/latest"><img src="https://img.shields.io/github/v/release/jovidalao/popallinone?label=release&color=1b66ea" alt="最新版本"></a>
+  <a href="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml"><img src="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 状态"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14 及以上">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="许可证：GPL-3.0"></a>
+</p>
 
-集三级无障碍取词与键盘唤起、中英双语界面（默认英文回退）、12+ 类离线内容识别、单笔屏幕画笔（字符级离线取字 + 敏感信息自动打码截图卡）、全服务可定制架构（OCR / 翻译 / 搜索 / AI / 朗读 / 笔记）、**Kubai Icons** 线性矢量图标、系统沙盒插件以及本机 AI 编程助手接入于一体。
+**[官网](https://popallin.one/zh/)** · **[下载](https://github.com/jovidalao/popallinone/releases/latest)** · **[插件](https://popallin.one/zh/plugins)** · **[更新日志](CHANGELOG.zh-CN.md)**
 
-## 构建、测试与签名打包
+PopAllInOne 是一款原生 Mac 应用。在任意应用里选中文字，或在屏幕上画一笔，常用动作就出现在光标旁边：复制、翻译、搜索、问 AI、朗读、记笔记，或运行插件。
 
-```bash
-# 运行全部自动化单元、多语言与安全回归测试
-swift test
+- **不打扰**：选中时出现，不需要时自己离开。按住 ⌥ 可以不让它弹出，按 ⌥⌘P 可以用键盘唤起。
+- **认得出你选了什么**：链接、日期、颜色、算式、JSON、JWT、文件路径、时间戳等，全部离线识别。
+- **读得到选不中的内容**：按 ⌥S 涂抹视频或图片里的文字，或圈出一块区域得到截图，隐私信息自动打码。
+- **用你自己的服务**：翻译、搜索、文字识别、朗读、笔记和 AI 都可以换成你的。密钥保存在 macOS 钥匙串。
+- **可以扩展**：一个插件就是一个能直接读懂的文本文件，在沙盒里运行。
+- **归你所有**：免费、开源、无需账号、不收集使用数据。
 
-# 编译 Release 应用包（含 KubaiIcons 资源包、AppIcon.icns 与多语言资源）并使用 Apple Development 证书固定签名
-./Scripts/bundle_app.sh
+## 安装
 
-# 启动应用
-open dist/PopAllInOne.app
+从[最新版本](https://github.com/jovidalao/popallinone/releases/latest)下载 `PopAllInOne.dmg`，打开后把应用拖进「应用程序」。需要 macOS 14 及以上，Apple 芯片和 Intel 都支持。
+
+首次启动会请求「辅助功能」权限，用来读取选中的文字。「屏幕录制」只在第一次使用屏幕画笔时才请求。
+
+## 插件
+
+在[插件商店](https://popallin.one/zh/plugins)点「安装」，应用会下载文件、校验签名，并在保存前给你看完整源码。
+
+```
+paio 1
+id: github-search
+name: GitHub Search
+description: Search the selection on GitHub
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:git-branch
+
+--- open
+https://github.com/search?q={text}
 ```
 
-## URL Scheme 快捷唤起（支持 Raycast / Alfred / 快捷指令）
+这就是一个完整的插件。[插件开发文档](Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md)介绍了 AI 提示词和脚本的写法，写好后可以[在网站投稿](https://popallin.one/zh/plugins/submit)。每份投稿都先自动检查，再由人工阅读源码，签名后才上架。
 
-- `open "popallinone://brush?mode=smart"`（支持 `smart` / `screenshot` / `ocr`）
-- `open "popallinone://settings?tab=0"`（`0` 通用、`1` 动作栏、`2` AI 与服务、`3` 插件、`4` 划词、`5` 屏幕画笔、`6` 历史记录、`7` 快捷键、`8` AI 助手接入）
-- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
-- `open "popallinone://repeatocr"`（再次识别上一块屏幕区域）
-
-## 核心能力一览
+## 全部功能
 
 - **划词与键盘唤起**：
   - 支持鼠标拖拽、双击选词、三击选段、`Shift` 扩选、连按两次 `⌘C`，以及全局快捷键唤起（`⌥ ⌘ P`，支持 `1-9` 数字键、方向键、`/` 即时过滤、`↩` 与 `Esc` 无泄漏操控）。
@@ -68,9 +92,37 @@ open dist/PopAllInOne.app
 - 助手请求查看屏幕时，必须由用户亲自用屏幕画笔圈出内容并点击「发送」，绝不提供静默截屏。
 - 新增、修改或删除插件均需用户在弹窗中明确确认。
 
-## 开发者与架构文档
+## URL Scheme 快捷唤起（支持 Raycast / Alfred / 快捷指令）
 
-- **[DEVELOPMENT.md](DEVELOPMENT.md)**（英文主文档）：完整模块职责地图、四套坐标系换算公式、核心状态机、多语言引擎与 macOS 底层工程铁律。
-- **[AGENTS.md](AGENTS.md)**（英文主文档）：编码 AI 代理与维护者的硬性工程约束清单。
-- **[PLAN.md](PLAN.md)**（英文主文档）：产品需求与工程实施规格基线。
-- **[PLUGIN_REVIEW.md](PLUGIN_REVIEW.md)**（英文主文档）：插件审核、Ed25519 签名与发布流程（维护者手册）。
+- `open "popallinone://brush?mode=smart"`（支持 `smart` / `screenshot` / `ocr`）
+- `open "popallinone://settings?tab=0"`（`0` 通用、`1` 动作栏、`2` AI 与服务、`3` 插件、`4` 划词、`5` 屏幕画笔、`6` 历史记录、`7` 快捷键、`8` AI 助手接入）
+- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
+- `open "popallinone://repeatocr"`（再次识别上一块屏幕区域）
+
+## 从源码构建
+
+```bash
+swift test
+```
+
+```bash
+./Scripts/bundle_app.sh && open dist/PopAllInOne.app
+```
+
+需要 Xcode 26 及以上，以及一张 Apple Development 证书（免费的 Apple ID 就能创建）。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+以下文档均为英文：
+
+| 文档 | 内容 |
+| --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 如何构建、测试、提交改动和发版 |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | 架构，以及为什么这样设计 |
+| [AGENTS.md](AGENTS.md) | 人和 AI 编程助手都不能违反的规则 |
+| [PLAN.md](PLAN.md) | 产品承诺 |
+| [PLUGIN_REVIEW.md](PLUGIN_REVIEW.md) | 插件如何审核、签名和下架 |
+| [web/](web/README.md) | 官网与插件商店 |
+| [SECURITY.md](SECURITY.md) | 如何报告安全问题 |
+
+## 许可证
+
+[GPL-3.0](LICENSE)。你可以使用、修改和分享 PopAllInOne；如果分发修改后的版本，需要以同样的许可证公开源代码。他人的图标与字体列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,0 +1,26 @@
+name: Report a plugin
+description: A plugin in the directory is broken, misleading or unsafe
+labels: [plugin]
+body:
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin
+      description: Its name or its page on popallin.one
+    validations: { required: true }
+  - type: dropdown
+    id: reason
+    attributes:
+      label: What is wrong?
+      options:
+        - It does not work
+        - It does something its description does not say
+        - It pretends to be something else, or copies someone's work
+        - Something else
+    validations: { required: true }
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: If it puts people at risk, use a private security report instead. 中文、英文都可以。
+    validations: { required: true }

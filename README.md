@@ -1,33 +1,56 @@
-# PopAllInOne
+<p align="right">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-English | [简体中文](README.zh-CN.md)
+<a href="https://popallin.one">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.png">
+    <img src="Resources/readme/hero.png" alt="PopAllInOne. Select text anywhere. The next step pops up.">
+  </picture>
+</a>
 
-A native macOS (`macOS 14.0+`, with native **Liquid Glass** on `macOS 26+`) text-selection and screen-capture utility. Select text in any app or sketch a single stroke with **Screen Brush**, and context-aware actions appear right at your cursor.
+<p>
+  <a href="https://github.com/jovidalao/popallinone/releases/latest"><img src="https://img.shields.io/github/v/release/jovidalao/popallinone?label=release&color=1b66ea" alt="Latest release"></a>
+  <a href="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml"><img src="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="License: GPL-3.0"></a>
+</p>
 
-PopAllInOne combines three-tier Accessibility text extraction, 12+ offline content detectors, single-stroke character-level OCR, fail-closed screenshot redaction, customizable providers for OCR / Translation / Search / AI / Speech / Notes, **Kubai Icons** vector iconography, sandboxed `.paio` plugins, and an opt-in local bridge for AI coding agents.
+**[Website](https://popallin.one)** · **[Download](https://github.com/jovidalao/popallinone/releases/latest)** · **[Plugins](https://popallin.one/plugins)** · **[Changelog](CHANGELOG.md)**
 
-## Build, Test, and Bundle
+PopAllInOne is a native Mac app. Select text in any app, or mark something on the screen with one stroke, and the useful actions appear beside the pointer: copy, translate, search, ask AI, read aloud, save a note, or run a plugin.
 
-```bash
-# Run all unit, localization, and security regression tests
-swift test
+- **It stays out of the way.** The bar appears when you select and leaves when you do not need it. Hold ⌥ to keep it away, or press ⌥⌘P to call it from the keyboard.
+- **It recognizes what you selected**, offline: links, dates, colors, math, JSON, JWT, file paths, timestamps and more.
+- **It reads what you cannot select.** Press ⌥S and highlight text in a video or an image, or circle an area to get a screenshot with private details covered.
+- **It uses your services.** Bring your own translation, search, OCR, speech, notes and AI providers. Keys stay in the macOS Keychain.
+- **You can extend it.** A plugin is one readable text file that runs in a sandbox.
+- **It is yours.** Free, open source, no account, no analytics.
 
-# Build Release app bundle (including KubaiIcons bundle, AppIcon.icns, and lproj resources)
-# and sign with your local Apple Development certificate so macOS TCC grants persist
-./Scripts/bundle_app.sh
+## Install
 
-# Launch the app
-open dist/PopAllInOne.app
+Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest), open it and drag the app to Applications. It needs macOS 14 or later, on Apple silicon or Intel.
+
+On first launch it asks for **Accessibility** access, to read the text you select. **Screen Recording** is asked for only when you first use Screen Brush.
+
+## Plugins
+
+Browse the [plugin directory](https://popallin.one/plugins) and click Install. The app downloads the file, checks its signature and shows you the full source before anything is saved.
+
+```
+paio 1
+id: github-search
+name: GitHub Search
+description: Search the selection on GitHub
+author: PopAllInOne
+version: 1.0.0
+icon: kubai:git-branch
+
+--- open
+https://github.com/search?q={text}
 ```
 
-## URL Schemes (Raycast / Alfred / Shortcuts)
+That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md) covers AI prompts and scripts, and you can [submit yours](https://popallin.one/plugins/submit). Every submission is checked automatically, read by a person and signed before it is listed.
 
-- `open "popallinone://brush?mode=smart"` (modes: `smart`, `screenshot`, `ocr`)
-- `open "popallinone://settings?tab=0"` (`0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents)
-- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
-- `open "popallinone://repeatocr"` (re-run OCR on the previous screen region)
-
-## Highlights
+## Everything it does
 
 - **Text Selection & Keyboard Summoning**:
   - Works with drag selection, double-click word, triple-click paragraph, `Shift`-extend, double-press `⌘C`, and global keyboard summon (`⌥ ⌘ P`) with `1-9`, arrow keys, `/` type-to-filter, `↩`, and `Esc`.
@@ -69,9 +92,35 @@ Security boundaries:
 - Live screen capture (`request_capture`) always prompts the user to circle a region and click **Send**; silent screenshots are never supported.
 - Creating, updating, or deleting plugins always requires interactive user confirmation.
 
-## Developer Documentation
+## URL Schemes (Raycast / Alfred / Shortcuts)
 
-- **[DEVELOPMENT.md](DEVELOPMENT.md)**: Architecture map, coordinate-system formulas, state machines, i18n engine, and macOS engineering invariants.
-- **[AGENTS.md](AGENTS.md)**: Hard engineering constraints for contributors and AI coding agents.
-- **[PLAN.md](PLAN.md)**: Product requirements and baseline engineering specification.
-- **[PLUGIN_REVIEW.md](PLUGIN_REVIEW.md)**: Maintainer workflow for reviewing, signing, and publishing `.paio` plugins.
+- `open "popallinone://brush?mode=smart"` (modes: `smart`, `screenshot`, `ocr`)
+- `open "popallinone://settings?tab=0"` (`0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents)
+- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
+- `open "popallinone://repeatocr"` (re-run OCR on the previous screen region)
+
+## Build from source
+
+```bash
+swift test
+```
+
+```bash
+./Scripts/bundle_app.sh && open dist/PopAllInOne.app
+```
+
+You need Xcode 26 or later and an Apple Development certificate, which a free Apple ID can create. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+| Document | What is in it |
+| --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to build, test, propose changes and release |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture, and why things are the way they are |
+| [AGENTS.md](AGENTS.md) | Rules that people and coding agents must not break |
+| [PLAN.md](PLAN.md) | What the product promises |
+| [PLUGIN_REVIEW.md](PLUGIN_REVIEW.md) | How plugins are reviewed, signed and removed |
+| [web/](web/README.md) | The website and plugin directory |
+| [SECURITY.md](SECURITY.md) | How to report a security problem |
+
+## License
+
+[GPL-3.0](LICENSE). You may use, change and share PopAllInOne; if you distribute a changed version, share its source under the same license. Icons and fonts by others are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

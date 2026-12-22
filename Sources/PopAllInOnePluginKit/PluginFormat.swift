@@ -2,7 +2,7 @@ import Foundation
 @_exported import PopAllInOneAgentWire
 
 // The `.paio` format: models, parser and serializer. Foundation only, so the plugin directory server runs
-// exactly the same rules as the app (DEVELOPMENT.md 3.9).
+// exactly the same rules as the app (DEVELOPMENT.md 3.10).
 
 // MARK: - Plugin Models
 

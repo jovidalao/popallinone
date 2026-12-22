@@ -43,7 +43,12 @@ PopAllInOne/
 ├── Scripts/
 │   ├── bundle_app.sh              # Release build, KubaiIcons bundle copy, AppIcon/PluginIcon.icns, en/zh-Hans lproj, Apple Development codesign
 │   ├── generate_app_icon.swift    # Native CoreGraphics + iconutil multi-resolution macOS squircle icon generator
+│   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download
+│   ├── setup_release_secrets.sh   # Maintainer, once: checks and stores the Developer ID certificate and notarization key on GitHub
 │   └── generate_plugin_icon.swift # Native CoreGraphics + iconutil .paio document icon generator
+├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox
+├── web/                           # popallin.one: home page, plugin directory, submissions and review (see 3.10, web/README.md)
+├── .github/workflows/             # ci.yml (app, website, plugins) and release.yml (tag v* -> signed, notarized DMG)
 ├── Vendor/kubai-icons-swift/      # Vendored KubaiIcons 0.24.2 with lazy on-demand JSON decoding (see 3.6)
 ├── Resources/
 │   ├── AppIcon.png                # Source artwork (>= 1024px transparent square; padding and shadow added at build time)
@@ -52,6 +57,9 @@ PopAllInOne/
 │   ├── PopAllInOneAgentWire/
 │   │   ├── Localization.swift     # Shared i18n runtime: AppLanguage, ResolvedLanguage, PopLocalization (@TaskLocal override), L(_:_:)
 │   │   └── AgentWire.swift        # Shared wire types for App & popagent: capabilities, tool schemas, agent rules, Unix domain socket framing
+│   ├── PopAllInOnePluginKit/      # `.paio` format, publishing checks, signature. Foundation only: also compiled for Linux (see 3.10)
+│   │   ├── PluginFormat.swift     # `paio 1` parser/serializer, legacy `# popclip` importer, scheme blocker
+│   │   └── PluginSecurity.swift   # Capability summaries, PluginSignature (Ed25519), PluginLinter
 │   ├── PopAgentTool/main.swift    # `popagent`: stdio MCP server + CLI helper bundled inside Contents/MacOS (see 3.7)
 │   ├── PopPluginTool/main.swift   # `paio`: plugin linter (`check`), Ed25519 key generator (`keygen`), and signer (`sign`)
 │   ├── PopAllInOneVision/         # Wire protocol and prewarm renderer shared with PopAllInOneVisionHelper
@@ -95,9 +103,10 @@ PopAllInOne/
 │       │   ├── AIActionRecognizer.swift       # Optional non-blocking intent recognizer for the Smart slot (secret-guarded)
 │       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)
 │       ├── Plugins/
-│       │   ├── PluginEngine.swift             # `paio 1` parser/serializer, legacy `# popclip` importer, scheme blocker, PluginStore, 30s runner
+│       │   ├── PluginEngine.swift             # PluginStore, matching, 30s script runner
+│       │   ├── PluginDirectory.swift          # One-click install from popallin.one (see 3.10)
 │       │   ├── PluginPackageIO.swift          # `.paio` file I/O (64 KB cap, quarantine check, semver check, localized starter templates)
-│       │   ├── PluginSecurity.swift           # Capability summaries, PluginSandbox (`sandbox-exec`), PluginSignature (Ed25519), PluginLinter
+│       │   ├── PluginSecurity.swift           # PluginSandbox (`sandbox-exec`)
 │       │   ├── PluginGuide.md                 # Primary English Plugin Developer Guide (bundled resource + external AI spec)
 │       │   └── PluginGuide.zh-Hans.md         # Localized Simplified Chinese Plugin Developer Guide (bundled resource)
 │       ├── Coordinator/
@@ -225,6 +234,19 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 - **`didChangeLocal` means the visible history changes**: records beyond this Mac's item limit, or screenshots whose image is not here, do not count, otherwise every pass would reload the whole history.
 - **A merge plan replaces the whole history**: if anything was captured, edited, or deleted while the pass ran (`revision` moved), `runSyncPass` discards the plan and merges again. Applying it would delete the new capture and its image.
 - **Evicted image blobs still in use are not downloaded** during cleanup, so "Optimize Mac Storage" keeps working.
+
+### 3.10 Plugin Directory: One Set of Rules, Three Machines
+
+- **`PopAllInOnePluginKit` is the only judge of a plugin.** The app, the `paio` tool and the website all run it. The website calls `paio check --json -` (Linux build, `swift-crypto` instead of CryptoKit) and never re-implements a rule in JavaScript, so "passes on the website" and "installs in the app" cannot drift apart. Keep AppKit, CryptoKit-only APIs and Apple-only regex features out of this module; CI builds it on Linux.
+- **Install link**: `popallinone://plugin?id=<id>` carries only an id. `PluginDirectory` builds the URL on `popallin.one` itself, requires a valid official signature and the same id in the file (so a redirect cannot smuggle in anything else), and then opens the normal review window. A web page can start an install but can never supply the file or skip the review.
+- **Signing**: the key is mounted only in the `signer` container (no network, unix socket). `paio sign` checks the file again before it signs. The app verifies offline, so a compromised website can hide plugins but cannot change or add one.
+- **Selected text reaches scripts through a file, not `Process.environment`** (`PluginEngine.swift`): Foundation decomposes accents and Hangul (NFC to NFD) in environment values, so `zsh` reads the file and exports `POP_TEXT` itself.
+
+### 3.11 Releases
+
+- The version is the newest entry in `CHANGELOG.md` and the build number is the commit count; nothing else to edit. `release.yml` refuses a tag that is not on `main` or has no changelog entry.
+- Local builds use the hardened runtime and `Resources/PopAllInOne.entitlements` as well, so anything it blocks shows up before a release. `apple-events` is the only entitlement (Apple Notes and AppleScript actions).
+- A Developer ID build has a different designated requirement from an Apple Development build. Switching between them on one Mac asks for Accessibility and Screen Recording again. This is expected.
 
 ---
 

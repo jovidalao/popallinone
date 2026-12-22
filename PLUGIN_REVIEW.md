@@ -1,89 +1,64 @@
-# Plugin Review & Publishing Workflow
+# Reviewing plugins
 
-This guide is for PopAllInOne maintainers. Plugin authors should read the [Plugin Developer Guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md) ([简体中文](Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md)).
+For PopAllInOne maintainers. Authors should read the [plugin guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md) ([简体中文](Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md)).
 
-An officially reviewed plugin carries a single cryptographic signature line (`--- signature <base64>`) at the end of the `.paio` file. PopAllInOne verifies that signature offline using its built-in Ed25519 public keys, regardless of where the file was hosted or shared:
+A reviewed plugin ends with one signature line (`--- signature <base64>`). The app verifies it offline with its built-in Ed25519 public keys, wherever the file came from:
 
-- Valid signature: displays the **Officially Reviewed** badge.
-- Modified after signing (or signed by an unknown key): **rejected and cannot be installed**.
-- Unsigned: displays **Not Officially Reviewed** so the user can inspect the source and decide.
+- **Valid**: shown as officially reviewed. Only these install in one click from the website.
+- **Changed after signing, or signed with an unknown key**: rejected.
+- **Unsigned**: shown as not reviewed. The user can read the source and decide.
 
-## One-Time Setup: Generate a Signing Keypair
+## How a submission moves
 
-1. Generate the private key on a secure offline or maintainer machine. Never commit the private key to the repository, cloud drives, or web servers:
+1. **Automatic checks.** The author pastes or drops the file at [popallin.one/plugins/submit](https://popallin.one/plugins/submit) and sees the result while typing. The server runs the same `paio check` as the app. A file with an error never enters the queue.
+2. **Ownership and version.** The first author to have an `id` accepted owns it. An update must raise the version. Names and ids that look like PopAllInOne itself are reserved.
+3. **Queue.** `/admin` lists submissions, simple ones first. Each has a level: *low risk* for links and AI prompts, *script* for scripts without permissions, *needs care* for anything that asks for a permission or that the checker flagged, such as a new permission or address in an update.
+4. **Reading.** The review page shows what the plugin can do, what to look at, the author's record, and the source or the line-by-line changes. Every item of the checklist must be ticked before the button works.
+5. **Decision.** *Sign and publish* sends the file to the signer and lists it. *Ask for changes* and *Reject* need a reason, which the author sees under My plugins.
 
-   ```bash
-   swift run paio keygen ~/paio-signing.key
-   ```
+Everything is written to the log at `/admin/audit`, and each signature to `signer-log/signed.jsonl` on the server.
 
-2. Add the printed Base64 public key string to `PluginSignature.officialPublicKeys` in `Sources/PopAllInOneCore/Plugins/PluginSecurity.swift`.
-3. Ship a new PopAllInOne app release **before** publishing signed plugins. Older app versions that do not recognize the new public key will reject files signed with it.
+## What to look for
 
-If a signing private key is ever compromised, generate a replacement keypair, remove the old public key from `officialPublicKeys`, re-sign all published `.paio` files, and ship an updated app release.
+The automatic check finds format problems and known patterns. It does not understand intent. Read every line:
 
-## Reviewing Every Submission
+- The name, icon and description match what the code does. It does not pretend to be another product.
+- Every permission is needed. If `open` or `ai` can do the job, a script should not.
+- `full`, or `network` together with `files`, has a clear reason and no narrower way.
+- Network addresses are fixed, and the description says that text is sent there.
+- The code is readable. No hidden or encoded code, no download and run.
+- The selection is data. It is quoted, never pasted into a command, never passed to `eval` or `exec`.
+- AI prompts contain nothing that tries to get secrets out of the user's text or tools.
+- In an update, the changes match the stated reason.
 
-### 1. Automated Check (`paio check`)
+Then try it: use *Download to test* on the review page, open the file in the app and run it in the Test dock with normal text, nothing, very long text, and text with quotes, backticks and `$(...)`. `permissions: full` has no sandbox, so test those only in a virtual machine or a separate macOS user.
+
+## Removing a plugin
+
+Use **Remove** on `/admin/plugins`. The file and page stop being served at once, with a reason on the page. The author can also remove their own plugin. An account that submits harmful plugins can be blocked on the review page.
+
+The app does not disable copies that are already installed. If one is dangerous, say so on its page and in the changelog.
+
+## The signing key
+
+The private key is on the server in `secrets/signer/plugin-signing.key`, readable only by the `signer` container. That container has no network and accepts one request over a unix socket: sign this text. It repeats every publishing check first. The web container cannot read the key. This was chosen over signing on the maintainer's Mac so that review works from any device.
+
+Keep one offline copy of the key. Never put it in the repository, in CI or in a chat.
+
+**If the key may have leaked:**
+
+1. Stop the signer: `docker compose stop signer`.
+2. Create a new key with `swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
+3. Release the app. Older versions reject files signed with the new key, so release first.
+4. Put the new key on the server, start the signer and publish the listed plugins again.
+
+## Official plugins
+
+They live in [`Plugins/`](Plugins) and are published by `web/deploy.sh`, which runs `publish.js` with the same checks and the same signer. To change one, edit the file, raise its version and deploy.
+
+## By hand
 
 ```bash
 swift run paio check submission.paio
+swift run paio sign submission.paio <private-key-file>
 ```
-
-- Any **Error** item blocks publishing; send the printed output directly back to the author.
-- Any **Review** caution item flags sensitive behavior for manual inspection in Step 2.
-
-### 2. Full Manual Code Audit
-
-Automated checks catch formatting issues and common patterns, not intent. Read every line of the `.paio` file and verify:
-
-- [ ] `name`, `icon`, and `description` match what the plugin actually does and do not impersonate other products or official built-ins.
-- [ ] `id` does not collide with another author's published plugin. For updates, confirm the submitter is the original author.
-- [ ] Every declared permission is strictly required. Reject script plugins when `open` or `ai` achieves the same result.
-- [ ] Plugins requesting `full` or combining `network` and `files` include a clear justification with no narrower alternative.
-- [ ] Network destinations are fixed and disclosed in `description`, with zero unrelated telemetry.
-- [ ] Source code is straightforward and readable: no obfuscation, download-and-execute (`curl | sh`), encoded payload execution, or opaque long strings.
-- [ ] Selected text (`$POP_TEXT`, `os.environ["POP_TEXT"]`) is treated strictly as untrusted data: properly quoted, never interpolated into shell commands, and never passed to `eval` or `exec`.
-- [ ] `ai` prompt templates contain no prompt-injection traps designed to leak user secrets.
-- [ ] For version updates, diff line-by-line against the previous release, focusing on newly added permissions or URLs.
-
-### 3. Sandbox & Edge-Case Testing
-
-Open the `.paio` file in **Settings > Plugins** and use the **Test** dock to run:
-
-- Normal input
-- Empty input
-- Very long multi-line input
-- Input containing quotes, backticks, and `$(...)`
-
-Because `permissions: full` bypasses `sandbox-exec`, always test `full` plugins inside a dedicated VM or secondary macOS user account.
-
-### 4. Sign the Plugin (`paio sign`)
-
-```bash
-swift run paio sign submission.paio ~/paio-signing.key
-```
-
-`paio sign` re-runs `PluginLinter` first and refuses to sign if any publishing error exists. Once signed, do not edit the file or allow web hosts to alter its line endings or character encoding.
-
-### 5. Publish
-
-Host the signed `.paio` file unchanged. Recommended HTTP response headers:
-
-```text
-Content-Type: application/vnd.popallinone.plugin
-Content-Disposition: attachment; filename="<id>.paio"
-```
-
-When the official plugin directory goes live, set `PluginPackageIO.officialCatalogURL` so **Browse Directory** appears automatically in **Settings > Plugins**.
-
-## Takedowns
-
-Remove the `.paio` file from the directory and post a short explanation on the listing page.
-
-PopAllInOne does not currently poll a remote revocation list or auto-disable already installed plugins; an Ed25519 signature attests that a specific file version passed human review at signing time.
-
-## Future Directory Infrastructure
-
-- Web catalog listing and submission portal
-- Submitter identity verification and `id` ownership registry (currently verified manually)
-- Signed revocation list and opt-in plugin update checks
