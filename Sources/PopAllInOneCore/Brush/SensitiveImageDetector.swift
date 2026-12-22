@@ -177,13 +177,20 @@ public enum SensitiveImageDetector {
     /// Two Vision passes on-device (in the helper process): text + faces + QR/barcodes, then the text again with the English
     /// model. Locates every sensitive token either one reads. Throws (never returns []) when the helper fails.
     public static func detectSensitiveRegions(in cgImage: CGImage) throws -> [DetectedSensitiveRegion] {
+        // Both at once: on a full-screen shot the English pass (0.37 s) then hides behind the Chinese one (1.8 s on M5).
+        let group = DispatchGroup()
+        nonisolated(unsafe) var englishResult: Result<VisionHelperReply, Error>?
+        DispatchQueue.global(qos: .userInitiated).async(group: group) {
+            englishResult = Result { try VisionHelperClient.perform(text: englishTextOptions, on: cgImage) }
+        }
         let reply = try VisionHelperClient.perform(
             text: textOptions,
             faces: true,
             barcodes: .all,
             on: cgImage
         )
-        let english = try VisionHelperClient.perform(text: englishTextOptions, on: cgImage)
+        group.wait()
+        guard let english = try englishResult?.get() else { throw VisionHelperError("No English pass") }
 
         let imgW = CGFloat(cgImage.width)
         let imgH = CGFloat(cgImage.height)
