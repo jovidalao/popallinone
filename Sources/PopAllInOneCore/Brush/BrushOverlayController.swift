@@ -233,7 +233,8 @@ public final class BrushOverlayController {
     static func compileOCRModels() {
         guard let sample = OCRServiceRouter.makeSelfTestImage() else { return }
         VisionHelperClient.compileModels(
-            for: [strokeTextOptions(of: AppSettings.shared.activeOCRProvider), SensitiveImageDetector.textOptions], sample: sample
+            for: [strokeTextOptions(of: AppSettings.shared.activeOCRProvider), SensitiveImageDetector.textOptions, SensitiveImageDetector.englishTextOptions],
+            sample: sample
         )
     }
 

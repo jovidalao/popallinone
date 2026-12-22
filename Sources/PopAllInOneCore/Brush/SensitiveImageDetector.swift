@@ -170,9 +170,12 @@ public enum SensitiveImageDetector {
 
     /// No language correction: it would rewrite keys and codes.
     static let textOptions = VisionHelperRequest.Text(languages: ["zh-Hans", "en-US"], accurate: true, languageCorrection: false, automaticLanguage: false, characterBoxes: true)
+    /// The Chinese model often reads "@" in monospaced text as "C": measured, it missed about half of the email addresses in
+    /// terminal-like text on macOS 15 and 26, and one in five on 27. The English one read all of them.
+    static let englishTextOptions = VisionHelperRequest.Text(languages: ["en-US"], accurate: true, languageCorrection: false, automaticLanguage: false, characterBoxes: true)
 
-    /// One Vision pass on-device (Neural Engine, in the helper process): text + faces + QR/barcodes,
-    /// then locates every sensitive token. Throws (never returns []) when the helper fails.
+    /// Two Vision passes on-device (in the helper process): text + faces + QR/barcodes, then the text again with the English
+    /// model. Locates every sensitive token either one reads. Throws (never returns []) when the helper fails.
     public static func detectSensitiveRegions(in cgImage: CGImage) throws -> [DetectedSensitiveRegion] {
         let reply = try VisionHelperClient.perform(
             text: textOptions,
@@ -180,6 +183,7 @@ public enum SensitiveImageDetector {
             barcodes: .all,
             on: cgImage
         )
+        let english = try VisionHelperClient.perform(text: englishTextOptions, on: cgImage)
 
         let imgW = CGFloat(cgImage.width)
         let imgH = CGFloat(cgImage.height)
@@ -200,6 +204,15 @@ public enum SensitiveImageDetector {
             px = px.intersection(CGRect(x: 0, y: 0, width: imgW, height: imgH))
             guard !px.isNull, px.width >= 4, px.height >= 4 else { return }
             let norm = CGRect(x: px.minX / imgW, y: px.minY / imgH, width: px.width / imgW, height: px.height / imgH)
+            // The same token seen by both text passes: one mask that covers both boxes.
+            if let i = found.firstIndex(where: { existing in
+                let inter = existing.normalizedRect.intersection(norm), other = existing.normalizedRect
+                return existing.kind == kind && !inter.isNull
+                    && inter.width * inter.height > 0.5 * min(norm.width * norm.height, other.width * other.height)
+            }) {
+                found[i] = DetectedSensitiveRegion(kind: kind, normalizedRect: found[i].normalizedRect.union(norm))
+                return
+            }
             let alreadyCovered = found.contains { existing in
                 let inter = existing.normalizedRect.intersection(norm)
                 // Skip only boxes already (almost) fully covered; a duplicate mask costs nothing, a gap leaks.
@@ -210,7 +223,7 @@ public enum SensitiveImageDetector {
             }
         }
 
-        for line in reply.lines {
+        for line in reply.lines + english.lines {
             guard line.text.count >= 4 else { continue }
             for hit in sensitiveMatches(in: line.text, ocr: true) {
                 guard let swiftRange = Range(hit.range, in: line.text) else { continue }

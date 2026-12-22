@@ -98,7 +98,7 @@ PopAllInOne/
 │       │   ├── BrushOverlayController.swift   # Single-press Screen Brush overlay, edge glow, smooth Bezier stardust trail, settlement scan animation
 │       │   ├── VisionHelperClient.swift       # Subprocess client for PopAllInOneVisionHelper (prewarmed stdin/stdout BGRA frame IPC)
 │       │   ├── VisionOCRService.swift         # Character-box hit testing, underline upward offset pickup, small-ROI 2x upscaling, QR detection
-│       │   └── SensitiveImageDetector.swift   # Single-pass OCR + face + barcode + NSDataDetector scanner for secrets, OTPs, IDs, and bank cards
+│       │   └── SensitiveImageDetector.swift   # Two-pass OCR (Chinese, then English) + face + barcode + NSDataDetector scanner for secrets, OTPs, IDs, and bank cards
 │       ├── AI/
 │       │   ├── AIActionRecognizer.swift       # Optional non-blocking intent recognizer for the Smart slot (secret-guarded)
 │       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)

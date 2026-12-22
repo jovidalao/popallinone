@@ -889,6 +889,24 @@ final class PopAllInOneTests: XCTestCase {
 
     // MARK: - 12. Offline Vision Sensitive Region Auto-Detection for Screenshot Redaction
 
+    /// In monospaced text the Chinese model reads these with a "p" or "C" for "@": the English pass has to find them, once each.
+    func testEmailsInTerminalTextAreMasked() throws {
+        let emails = ["j_doe99@example.org", "hello@example.io", "first.last+tag@example.net"]
+        let img = NSImage(size: CGSize(width: 720, height: 220), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            for (i, email) in emails.enumerated() {
+                ("Email: \(email)" as NSString).draw(at: CGPoint(x: 36, y: 160 - i * 60), withAttributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .medium), .foregroundColor: NSColor.black
+                ])
+            }
+            return true
+        }
+        let cg = try XCTUnwrap(img.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let regions = try SensitiveImageDetector.detectSensitiveRegions(in: cg)
+        XCTAssertEqual(regions.map(\.kind), Array(repeating: .email, count: emails.count))
+    }
+
     func testSensitiveImageDetectorLocatesEmailIPAndAPIKeyOffline() throws {
         let size = CGSize(width: 720, height: 260)
         let img = NSImage(size: size, flipped: false) { rect in
@@ -918,6 +936,7 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertTrue(categories.contains(L("Email Address", "邮箱地址")), "Must detect email address offline, got \(categories)")
         XCTAssertTrue(categories.contains(L("IP Address", "IP 地址")), "Must detect IPv4 address offline, got \(categories)")
         XCTAssertTrue(categories.contains(L("API Key", "API 密钥")), "Must detect API key offline, got \(categories)")
+        XCTAssertEqual(regions.count, categories.count, "Both text passes see the same tokens: one region each")
         XCTAssertTrue(categories.contains(L("QR Code", "二维码")), "Same Vision pass must also catch QR codes, got \(categories)")
         for r in regions {
             XCTAssertGreaterThan(r.normalizedRect.width, 0.05)
