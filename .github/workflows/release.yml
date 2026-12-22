@@ -38,7 +38,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Test
-        run: swift test --parallel
+        run: swift test  # not --parallel, see ci.yml
 
       - name: Load the certificate into a temporary keychain
         env:

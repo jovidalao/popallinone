@@ -29,8 +29,9 @@ jobs:
           if grep -E "^/.*: warning:" build.log | grep -v "/.build/checkouts/"; then
             echo "::error::Compiler warnings found"; exit 1
           fi
+      # Not --parallel: macOS compiles the text recognition model once per build, and overlapping compiles fail.
       - name: Test
-        run: swift test --skip-build --parallel
+        run: swift test --skip-build
 
   web:
     runs-on: ubuntu-latest
