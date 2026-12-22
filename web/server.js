@@ -235,7 +235,8 @@ function notify(text) {
 
 async function handle(req, res) {
   const url = new URL(req.url, ORIGIN)
-  if (req.headers.host?.startsWith('www.')) return res.writeHead(301, { Location: ORIGIN + url.pathname + url.search }).end()
+  // x-forwarded-proto comes from the tunnel, so the health check inside the container is not redirected.
+  if (req.headers.host?.startsWith('www.') || (secure && req.headers['x-forwarded-proto'] === 'http')) return res.writeHead(301, { Location: ORIGIN + url.pathname + url.search }).end()
   if (url.pathname.startsWith('/assets/')) {
     const found = assets.get(url.pathname.slice(8))
     if (!found) return res.writeHead(404).end()
