@@ -32,6 +32,15 @@ jobs:
       # Not --parallel: macOS compiles the text recognition model once per build, and overlapping compiles fail.
       - name: Test
         run: swift test --skip-build
+      - name: Show crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$f" ] || continue
+            echo "::group::$(basename "$f")"
+            tail -n +2 "$f" | jq -r '.exception, .termination, .asi, (.usedImages as $i | .threads[] | select(.triggered) | .frames[:40][] | "\($i[.imageIndex].name)  \(.symbol // "?")")'
+            echo "::endgroup::"
+          done
 
   web:
     runs-on: ubuntu-latest
