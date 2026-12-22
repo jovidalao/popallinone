@@ -8,7 +8,7 @@ COPY Sources/PopPluginTool Sources/PopPluginTool
 RUN swift build -c release --product paio --static-swift-stdlib \
     && install -s .build/release/paio /usr/local/bin/paio
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 COPY --from=paio /usr/local/bin/paio /usr/local/bin/paio
 WORKDIR /app
 COPY web/ ./

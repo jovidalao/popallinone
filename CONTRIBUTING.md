@@ -22,7 +22,7 @@ swift test
 
 The script needs an Apple Development certificate. A free Apple ID is enough: add it in Xcode > Settings > Accounts, then create the certificate under Manage Certificates. The app is never signed ad hoc, because macOS would forget the Accessibility and Screen Recording permissions after every build.
 
-The website needs Node 24 and has no packages to install:
+The website needs Node 26 and has no packages to install:
 
 ```bash
 swift build --product paio && cd web && npm run dev

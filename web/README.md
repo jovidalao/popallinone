@@ -1,6 +1,6 @@
 # popallin.one
 
-The home page, the plugin directory, submissions and review. Node 24, no packages, no build step.
+The home page, the plugin directory, submissions and review. Node 26, no packages, no build step.
 
 ```bash
 swift build --product paio    # the plugin checker, once
