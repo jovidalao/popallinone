@@ -136,7 +136,12 @@ public enum AIActionRecognizer {
                 ])
                 let schema = try GenerationSchema(root: root, dependencies: [])
                 let session = LanguageModelSession(instructions: instructions(r))
-                let response = try await session.respond(to: prompt(r), schema: schema, options: GenerationOptions(samplingMode: .greedy))
+                #if compiler(>=6.4)
+                let options = GenerationOptions(samplingMode: .greedy)
+                #else  // Xcode 26
+                let options = GenerationOptions(sampling: .greedy)
+                #endif
+                let response = try await session.respond(to: prompt(r), schema: schema, options: options)
                 return parseIDs(try response.content.value([String].self, forProperty: "actions").joined(separator: "\n"), candidates: r.candidates)
             } catch {
                 return []

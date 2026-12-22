@@ -14,4 +14,4 @@ docker tag popallinone-web popallinone-web:previous 2>/dev/null || true
 docker compose -f web/compose.yml up -d --build --remove-orphans --wait --quiet-pull 2>&1 | tail -4
 docker compose -f web/compose.yml exec -T web sh -c 'node publish.js plugins/*.paio'
 REMOTE
-curl -fsS -o /dev/null -w 'https://popallin.one/ %{http_code} in %{time_total}s\n' https://popallin.one/
+curl -fsS --max-time 20 -o /dev/null -w 'https://popallin.one/ %{http_code} in %{time_total}s\n' https://popallin.one/
