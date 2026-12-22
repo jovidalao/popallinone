@@ -79,10 +79,11 @@ struct Report: Encodable {
 }
 
 /// Runs `body` in both languages and pairs the results up. The checks are deterministic, so the order matches.
+/// `text` runs inside the language too: error descriptions are worded when they are read, not when they are thrown.
 func bilingual<T>(_ body: () -> [T], _ text: (T) -> String) -> [(T, Bilingual)] {
-    let english = PopLocalization.withLanguage(.english, body)
-    let chinese = PopLocalization.withLanguage(.simplifiedChinese, body)
-    return zip(english, chinese).map { ($0, Bilingual(en: text($0), zh: text($1))) }
+    let english = PopLocalization.withLanguage(.english) { body().map { ($0, text($0)) } }
+    let chinese = PopLocalization.withLanguage(.simplifiedChinese) { body().map(text) }
+    return zip(english, chinese).map { ($0.0, Bilingual(en: $0.1, zh: $1)) }
 }
 
 func hosts(of plugin: PluginDefinition) -> [String] {

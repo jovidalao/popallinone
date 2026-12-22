@@ -1,0 +1,64 @@
+# popallin.one. State and secrets live outside the checkout, in $ROOT (see web/README.md).
+name: popallinone
+
+x-hardened: &hardened
+  image: popallinone-web
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 200
+  mem_limit: 512m
+  logging: { driver: local, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  web:
+    <<: *hardened
+    build: { context: .., dockerfile: web/Dockerfile }
+    environment:
+      ORIGIN: https://popallin.one
+      DATA_DIR: /data
+      SIGNER_SOCKET: /run/signer/signer.sock
+      GITHUB_CLIENT_ID: Ov23liPiSpcr4Q5vZUZ2
+      GITHUB_CLIENT_SECRET_FILE: /run/secrets-web/github_client_secret
+      ADMIN_GITHUB_ID: "46136368"
+      ADMIN_LOGIN: jovidalao
+      NOTIFY_URL: ${NOTIFY_URL:-}
+    volumes:
+      - ${ROOT:?}/data:/data
+      - ${ROOT}/secrets/web:/run/secrets-web:ro
+      - signer-socket:/run/signer
+    tmpfs: [/tmp]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      start_period: 5s
+    depends_on: [signer]
+
+  # The only container that can read the signing key. No network at all: plugins arrive over the unix socket.
+  signer:
+    <<: *hardened
+    command: [node, signer.js]
+    network_mode: none
+    environment:
+      SIGNER_SOCKET: /run/signer/signer.sock
+      SIGNING_KEY: /run/secrets-signer/plugin-signing.key
+      SIGNER_LOG: /log/signed.jsonl
+    volumes:
+      - ${ROOT}/secrets/signer:/run/secrets-signer:ro
+      - ${ROOT}/signer-log:/log
+      - signer-socket:/run/signer
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    user: "1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: ["${ROOT}/secrets/tunnel:/etc/cloudflared:ro"]
+    logging: { driver: local, options: { max-size: 10m, max-file: "3" } }
+    depends_on: [web]
+
+volumes:
+  signer-socket:
