@@ -19,6 +19,10 @@ final class VisionHelperTests: XCTestCase {
         let digits = try XCTUnwrap(line.text.range(of: "b1"))
         XCTAssertEqual(SensitiveImageDetector.characterBox(of: digits, in: line), CGRect(x: 0.25, y: 0, width: 0.5, height: 0.25))
         XCTAssertNil(SensitiveImageDetector.characterBox(of: try XCTUnwrap(line.text.range(of: "12")), in: line))
+        // An empty box from Vision has an infinite origin: it must count as missing instead of making the reply unencodable.
+        let unusable = VisionHelperReply.Line(text: "a", box: .zero, characterBoxes: [.null])
+        XCTAssertEqual(unusable.characterBoxes, [nil])
+        XCTAssertNoThrow(try JSONEncoder().encode(unusable))
     }
 
     /// A helper started ahead of the stroke answers exactly like a cold one, once; an unused one is dropped.

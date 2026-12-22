@@ -93,13 +93,17 @@ public struct VisionHelperReply: Codable, Sendable {
         public let text: String
         /// Vision normalized box: origin at the input image's bottom-left (DEVELOPMENT.md 3.4).
         public let box: CGRect
-        /// One per `Character` of `text` when requested, else empty; nil where Vision gave no box.
+        /// One per `Character` of `text` when requested, else empty; nil where Vision gave no usable box.
         public let characterBoxes: [CGRect?]
 
         public init(text: String, box: CGRect, characterBoxes: [CGRect?]) {
             self.text = text
             self.box = box
-            self.characterBoxes = characterBoxes
+            // Without a neural engine (virtual machines) Vision can answer with `CGRect.null`, whose infinite origin JSON cannot hold.
+            self.characterBoxes = characterBoxes.map { box in
+                guard let box, [box.minX, box.minY, box.width, box.height].allSatisfy(\.isFinite) else { return nil }
+                return box
+            }
         }
     }
 

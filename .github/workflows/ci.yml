@@ -41,6 +41,7 @@ jobs:
             tail -n +2 "$f" | jq -r '.exception, .termination, .asi, (.usedImages as $i | .threads[] | select(.triggered) | .frames[:40][] | "\($i[.imageIndex].name)  \(.symbol // "?")")'
             echo "::endgroup::"
           done
+          log show --last 15m --style compact --predicate 'process BEGINSWITH "PopAllInOneVision" AND messageType >= 16' | tail -80
 
   web:
     runs-on: ubuntu-latest

@@ -14,5 +14,11 @@ do {
 } catch {
     reply = VisionHelperReply(error: error.localizedDescription)
 }
-// Unencodable reply → empty stdout → the app reports a failure (fail closed).
-FileHandle.standardOutput.write((try? JSONEncoder().encode(reply)) ?? Data())
+// A reply that cannot be encoded is reported as a failure, never as "nothing found" (fail closed).
+var output = Data()
+do {
+    output = try JSONEncoder().encode(reply)
+} catch {
+    output = (try? JSONEncoder().encode(VisionHelperReply(error: "Unusable Vision result: \(error)"))) ?? Data()
+}
+FileHandle.standardOutput.write(output)
