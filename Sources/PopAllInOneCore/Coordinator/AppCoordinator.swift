@@ -1,0 +1,3504 @@
+import Foundation
+import AppKit
+import Carbon
+import SwiftUI
+import Combine
+import AVFoundation
+import NaturalLanguage
+import PopAllInOneAgentWire
+
+enum DictionaryLookup {
+    static func singleWord(in selection: String) -> String? {
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?;:()[]‘’“”«»，。！？；：（）「」《》'\""))
+        let word = selection.trimmingCharacters(in: edges)
+        guard !word.isEmpty, word.utf8.count <= 256, word.contains(where: \.isLetter) else { return nil }
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = word
+        let range = word.startIndex..<word.endIndex
+        return tokenizer.tokenRange(at: range.lowerBound) == range ? word : nil
+    }
+}
+
+@MainActor
+public final class AppCoordinator: ObservableObject {
+    public static let shared = AppCoordinator()
+
+    public let settings = AppSettings.shared
+    public let permissions = PermissionManager.shared
+    public let recentCaptures = RecentCapturesStore.shared
+    public let cloudSync = CloudSyncManager.shared
+    public let pluginStore = PluginStore.shared
+    public let hotKeys = HotKeyManager.shared
+
+    private let inputMonitor = GlobalInputMonitor()
+    private let brushController = BrushOverlayController()
+
+    // Floating Windows
+    private var selectionPanel: FloatingTransientPanel?
+    private var reusableCapsulePanel: FloatingTransientPanel?
+    private var lookupPanel: FloatingTransientPanel?
+    private var topImagePanel: FloatingPersistentPanel?
+    private var searchPanel: FloatingTransientPanel?
+    private var searchSession: SearchSession?
+    private var streamingPanel: FloatingTransientPanel?
+    private var translationPanel: FloatingTransientPanel?
+
+    @Published public private(set) var activeStreamingVM: StreamingSessionViewModel?
+    @Published public private(set) var activeTranslationVM: TranslationSessionViewModel?
+    @Published public private(set) var lastDiagnostic: SelectionDiagnosticRecord?
+
+    private var lastStreamingAnchorPayload: CapturePayload?
+    private var lastTranslationAnchorPayload: CapturePayload?
+
+    // Extraction & Presentation lifecycle tracking (strictly separated epochs prevent stale capsules or OCR races!)
+    private var activeExtractionTask: Task<Void, Never>?
+    private var activeSmartAnalysisTask: Task<Void, Never>?
+    private var activeAIRecognitionTask: Task<Void, Never>?
+    private let extractionEpochBox = AtomicEpochBox()
+    private var presentationEpoch: UInt64 = 0
+    private var ocrExtractGenerationID: UInt64 = 0
+
+    // Transient Selection State + Smart Analysis + Keyboard Navigation
+    private var currentTransientPayload: CapturePayload?
+    private var currentSmartAnalysis: SmartContentAnalysis = SmartContentAnalysis()
+    private var currentPrecomputedStatistics: TextStatistics?
+    private var currentPrimaryActions: [ActionDescriptor] = []
+    private var capsuleKeyNavState = CapsuleKeyboardNavState()
+    private struct OCRAccumulation { var text: String; var count: Int }
+    /// Frame to restore while the top image card is collapsed into an edge tab.
+    /// Non-nil while 「累加」 is on: brush OCR excerpts collected into one card.
+    private var ocrAccumulation: OCRAccumulation?
+    private var capsuleKeyboardMonitor: Any?
+
+    // Multi-screenshot persistent stack for Top Image Card (closes strictly on explicit ✕)
+    private var topImageStack: [CapturePayload] = []
+    private var isTopCardAnnotating = false
+    private var activeTopImageIndex: Int = 0
+    private var historyPolicySubscription: AnyCancellable?
+    /// Up while an external AI waits for the user to circle something (`captureForAgent`).
+    private var agentCapturePrompt: AgentCapturePrompt?
+
+    // Auxiliary Window Callbacks
+    public var onOpenSettingsTab: ((Int, String?) -> Void)?
+    public var onShowPluginReviewDialog: ((PluginDefinition, PluginInstallSource) -> Void)?
+    public var onShowOnboarding: (() -> Void)?
+
+    private init() {}
+
+    // MARK: - Startup & Lifecycle
+
+    public func start() {
+        permissions.refreshPermissions()
+        // The diagnostics page can show a snippet of the last selection; never leave it there behind a locked screen.
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lastDiagnostic = nil }
+        }
+
+        Task {
+            await LoginShellPathResolver.shared.refreshAsync()
+        }
+        // Prewarm the KubaiIcons line table off the main thread so the first capsule renders with zero decode stutter.
+        Task.detached(priority: .utility) {
+            PopIconRegistry.prewarm()
+        }
+        BrushOverlayController.compileOCRModels()
+
+        // Recognition history: load per retention/encryption/iCloud policy, then follow live policy edits from Settings.
+        recentCaptures.restore(
+            retention: settings.historyRetention,
+            maxItems: settings.maxHistoryItems,
+            encryptionEnabled: settings.historyEncryptionEnabled,
+            iCloudSyncEnabled: settings.historyICloudSyncEnabled,
+            cloudEncryptionEnabled: settings.iCloudSyncEncryptionEnabled,
+            iCloudSyncImages: settings.historyICloudSyncImages
+        )
+        if recentCaptures.didRecoverFromBackup {
+            ToastHUDController.shared.show(
+                message: L("Restored history from automatic backup without data loss", "已从自动备份恢复历史记录，未丢失数据"),
+                symbol: "checkmark.shield.fill",
+                duration: 4.5
+            )
+        }
+        if let note = settings.startupRecoveryNote {
+            ToastHUDController.shared.show(message: note, symbol: "exclamationmark.triangle", duration: 8)
+        }
+        let historySyncStream = Publishers.CombineLatest3(
+            settings.$historyICloudSyncEnabled,
+            settings.$iCloudSyncEncryptionEnabled,
+            settings.$historyICloudSyncImages
+        )
+        historyPolicySubscription = Publishers.CombineLatest4(
+            settings.$historyRetention,
+            settings.$maxHistoryItems,
+            settings.$historyEncryptionEnabled,
+            historySyncStream
+        )
+        .dropFirst()
+        .sink { [weak self] retention, maxItems, encryptionEnabled, syncTriple in
+            self?.recentCaptures.applyPolicy(
+                retention: retention,
+                maxItems: maxItems,
+                encryptionEnabled: encryptionEnabled,
+                iCloudSyncEnabled: syncTriple.0,
+                cloudEncryptionEnabled: syncTriple.1,
+                iCloudSyncImages: syncTriple.2
+            )
+        }
+        cloudSync.start()
+        AgentAccessService.shared.start()
+        DispatchQueue.global(qos: .utility).async { AgentSetup().refreshIfInstalled() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.cloudSync.syncNow()
+            }
+        }
+
+        // Unified global shortcut registry (see AppShortcutAction)
+        hotKeys.installAndRegister(from: settings)
+        settings.onHotKeysChanged = { [weak self] in
+            guard let self, !self.hotKeys.isSuspended else { return }
+            self.hotKeys.installAndRegister(from: self.settings)
+        }
+        hotKeys.onPressed = { [weak self] action in
+            self?.handleShortcut(action)
+        }
+        hotKeys.onReleased = { [weak self] action in
+            if let mode = action.brushMode {
+                self?.brushController.handleHotKeyReleased(mode: mode)
+            }
+        }
+
+        // Exclude ONLY our floating overlays/panels/stickers from ScreenCaptureKit — keep OnboardingWindow visible for guided practice!
+        brushController.excludedOverlayWindowIDsProvider = { [weak self] in
+            var ids = PinnedImageManager.shared.activeWindowIDs
+            if let self {
+                if let p = self.selectionPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let p = self.topImagePanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let p = self.searchPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let p = self.streamingPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let p = self.translationPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let id = self.agentCapturePrompt?.windowID { ids.insert(id) }
+            }
+            if let toastID = ToastHUDController.shared.currentWindowID {
+                ids.insert(toastID)
+            }
+            return ids
+        }
+
+        // Bind Brush Callbacks
+        brushController.onCaptureCompleted = { [weak self] payload, image in
+            self?.presentCapturedPayload(payload, image: image)
+            self?.offerToAgent(payload.id)
+        }
+        brushController.onCaptureAdjusted = { [weak self] id, payload, image in
+            self?.replaceTopImageCardCapture(id: id, with: payload, image: image)
+        }
+        brushController.onOCRAdjusted = { [weak self] old, new in
+            self?.replaceBrushOCRCapture(old, with: new)
+            self?.offerToAgent(new.id)
+        }
+        brushController.onCaptureQRDetected = { [weak self] url, qr in
+            self?.applyLateQRCode(qr, forImageAt: url)
+        }
+        brushController.onSessionEnded = { [weak self] in
+            self?.topImagePanel?.level = .floating
+            self?.selectionPanel?.level = .popUpMenu
+        }
+        brushController.onCaptureError = { [weak self] message in
+            ToastHUDController.shared.show(
+                message: message,
+                symbol: "exclamationmark.triangle.fill",
+                duration: 3.4,
+                aboveBrushOverlay: self?.brushController.isSessionActive == true
+            )
+        }
+
+        // Bind Global Mouse Selection Monitor
+        inputMonitor.isPointInsideIgnoredPopWindow = { [weak self] pt in
+            guard let self else { return false }
+            if let sel = self.selectionPanel, sel.isVisible, NSMouseInRect(pt, sel.frame, false) { return true }
+            if let top = self.topImagePanel, top.isVisible, NSMouseInRect(pt, top.frame, false) { return true }
+            if let p = self.searchPanel, p.isVisible, p.frame.contains(pt) { return true }
+            if let stream = self.streamingPanel, stream.isVisible, NSMouseInRect(pt, stream.frame, false) { return true }
+            if let trans = self.translationPanel, trans.isVisible, NSMouseInRect(pt, trans.frame, false) { return true }
+            if ChannelHoverMenu.shared.contains(pt) { return true }
+            if self.agentCapturePrompt?.contains(pt) == true { return true }
+            if PinnedImageManager.shared.containsPoint(pt) { return true }
+            if CaptureHistoryPanelController.shared.containsPoint(pt) { return true }
+            if SettingsWindowController.shared.isPointInsideWindow(pt) { return true }
+            if PluginReviewWindowController.shared.isPointInsideWindow(pt) { return true }
+            for win in NSApp.windows where win.isVisible {
+                let className = NSStringFromClass(type(of: win))
+                if className.contains("Popover") || className.contains("StatusBar") || className.contains("Share") {
+                    if NSMouseInRect(pt, win.frame, false) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        inputMonitor.isPointInsideOwnAppWindow = { pt in
+            SettingsWindowController.shared.isPointInsideWindow(pt)
+                || CaptureHistoryPanelController.shared.containsPoint(pt)
+                || PluginReviewWindowController.shared.isPointInsideWindow(pt)
+        }
+
+        inputMonitor.onOutsideInteractionForTransientDismiss = { [weak self] _ in
+            // Clicks and Esc on the brush overlay belong to it: refining a recognised stroke keeps its card up.
+            guard let self, !self.brushController.isSessionActive else { return }
+            self.cancelPendingExtractionAndDismissSelection()
+            if self.searchSession?.isPinned == false { self.dismissSearchPanel() }
+            if let vm = self.activeStreamingVM, !vm.isPinned {
+                self.streamingPanel?.orderOut(nil)
+            }
+            if let tvm = self.activeTranslationVM, !tvm.isPinned {
+                self.translationPanel?.orderOut(nil)
+            }
+            // IMPORTANT: `topImagePanel` NEVER dismisses on outside click — it closes ONLY when user clicks `✕`!
+        }
+
+        inputMonitor.onPotentialSelectionGesture = { [weak self] gesture in
+            self?.scheduleSelectionExtraction(for: gesture)
+        }
+        inputMonitor.onDoubleCopy = { [weak self] changeCount in
+            self?.handleDoubleCopy(changeCountAtFirstCopy: changeCount)
+        }
+        inputMonitor.start()
+        // Open the AX connection to the current app now (25–46 ms once per app); AXService warms each app switched to.
+        AXService.shared.prewarmConnection(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+        // Build the reusable capsule window right after launch so even the first selection skips the NSPanel setup.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.reusableCapsulePanel == nil else { return }
+            self.reusableCapsulePanel = FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 320, height: 60))
+        }
+
+        if !settings.hasCompletedOnboarding {
+            onShowOnboarding?()
+        }
+    }
+
+    public func shutdown() {
+        AgentAccessService.shared.stop()
+        activeExtractionTask?.cancel()
+        activeExtractionTask = nil
+        activeSmartAnalysisTask?.cancel()
+        activeSmartAnalysisTask = nil
+        removeCapsuleKeyboardMonitor()
+        inputMonitor.stop()
+        hotKeys.unregisterAll()
+        brushController.cancelSession()
+        activeStreamingVM?.stopStreaming()
+        activeTranslationVM?.cancel()
+        TTSServicePlayer.shared.stop()
+        PinnedImageManager.shared.closeAll()
+        cloudSync.prepareForTermination()
+        recentCaptures.prepareForTermination()
+        settings.saveImmediately()
+    }
+
+    public func triggerBrushManually(mode: BrushInvocationMode = .smart) {
+        cancelPendingExtractionAndDismissSelection()
+        brushController.beginBrushSession(mode: mode)
+    }
+
+    // MARK: - External AI Requests
+
+    private func offerToAgent(_ id: UUID) {
+        agentCapturePrompt?.captured(id, avoiding: [selectionPanel, topImagePanel].compactMap { $0 }.filter(\.isVisible).map(\.frame))
+    }
+
+    /// Asks the user to circle something for an external AI. Nothing is handed over until they press 发送 on the prompt,
+    /// so the selection can still be adjusted, redacted or dropped after the stroke.
+    func captureForAgent(client: String, reason: String, mode: BrushInvocationMode, timeout: TimeInterval) async throws -> CapturePayload {
+        guard agentCapturePrompt == nil, !brushController.isSessionActive else {
+            throw AgentSocketError(L("The user is currently using Screen Brush. Try again shortly.", "用户正在使用屏幕画笔，稍后再试"))
+        }
+        let prompt = AgentCapturePrompt(client: client, reason: reason)
+        agentCapturePrompt = prompt
+        defer {
+            prompt.close()
+            agentCapturePrompt = nil
+        }
+        CaptureHistoryPanelController.shared.close()
+        triggerBrushManually(mode: mode)
+        guard brushController.isSessionActive else {
+            throw AgentSocketError(L("Screen Brush could not start.", "屏幕画笔没能启动"))
+        }
+        prompt.show()
+
+        // A person is on the other end: checking a few times a second is plenty and leaves no callback to lose.
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            try? await Task.sleep(for: .milliseconds(120))
+            // Esc, right-click or a capture error before anything was recognised.
+            if prompt.capturedID == nil, !brushController.isSessionActive { prompt.decision = .cancel }
+            let isLate = Date() > deadline
+            guard prompt.decision != nil || isLate else { continue }
+
+            guard prompt.decision == .send, let id = prompt.capturedID else {
+                if brushController.isSessionActive { brushController.cancelSessionAnimated() }
+                throw AgentSocketError(
+                    isLate && prompt.decision == nil
+                        ? L("Waited \(Int(timeout))s with no response from the user.", "等了 \(Int(timeout)) 秒，用户没有回应")
+                        : L("The user chose not to send. Do not retry automatically; ask the user how they would like to proceed.", "用户没有发送。不要重复请求，直接问用户想怎么做。")
+                )
+            }
+            // The stored record, not the first crop: adjusting and redacting both replace the image there.
+            guard let item = recentCaptures.items.first(where: { $0.id == id }) else {
+                throw AgentSocketError(L("The user deleted this capture.", "用户删除了这条内容"))
+            }
+            if recentCaptures.refuseIfRedactionLocked([item]) {
+                prompt.decision = nil
+                continue
+            }
+            brushController.finishAdjusting()
+            ToastHUDController.shared.show(message: L("Sent to \(client)", "已发给 \(client)"), symbol: "paperplane.fill")
+            return item
+        }
+    }
+
+    // MARK: - Global Shortcut Dispatch
+
+    public func handleShortcut(_ action: AppShortcutAction) {
+        if let mode = action.brushMode {
+            CaptureHistoryPanelController.shared.close()
+            cancelPendingExtractionAndDismissSelection()
+            brushController.beginBrushSession(mode: mode, triggeredByHotKey: true)
+            return
+        }
+        switch action {
+        case .keyboardSummon:
+            triggerKeyboardSelectionCapture()
+        case .showHistory:
+            CaptureHistoryPanelController.shared.toggle()
+        case .reopenLastCapture:
+            if let latest = recentCaptures.items.first {
+                replayHistoryItem(latest)
+            } else {
+                ToastHUDController.shared.show(message: L("No history yet", "暂无历史记录"), symbol: "clock")
+            }
+        case .toggleSelectionPopup:
+            settings.isSelectionEnabled.toggle()
+            ToastHUDController.shared.show(
+                message: settings.isSelectionEnabled
+                    ? L("Action Bar auto-popup resumed", "已恢复划词动作栏")
+                    : L("Action Bar auto-popup paused", "已暂停划词动作栏"),
+                symbol: settings.isSelectionEnabled ? "cursorarrow.click.2" : "pause.circle.fill"
+            )
+        case .openSettings:
+            SettingsWindowController.shared.open(tab: 0)
+        case .repeatLastOCR:
+            repeatLastOCRRegion()
+        case .smartBrush, .forceScreenshot, .forceOCR:
+            break
+        }
+    }
+
+    // MARK: - Recognition History Replay
+
+    /// Re-presents a history item next to the mouse: text/OCR reopens the capsule (OCR keeps its editor),
+    /// screenshots reopen the persistent top card. Never re-records, never re-runs OCR auto-copy.
+    public func replayHistoryItem(_ item: CapturePayload) {
+        var replay = item
+        replay.source = item.source == .brushOCR ? .brushOCR : (item.primaryKind == .image ? .brushLasso : .historyReplay)
+        let mouse = NSEvent.mouseLocation
+        let screen = AXService.screenContaining(appKitPoint: mouse) ?? NSScreen.main ?? NSScreen.screens.first
+        let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        if replay.screenFrame == .zero || !NSScreen.screens.contains(where: { $0.frame == replay.screenFrame }) {
+            replay.screenFrame = screenFrame
+            replay.anchorRectOnScreen = CGRect(x: mouse.x - 110, y: mouse.y - 14, width: 220, height: 28)
+        }
+        presentCapturedPayload(replay, isReplay: true)
+    }
+
+    /// Saves history items to the active note target one by one (images keep their attachment).
+    public func saveHistoryItemsToNote(_ items: [CapturePayload]) {
+        guard !items.isEmpty, !recentCaptures.refuseIfRedactionLocked(items) else { return }
+        let target = settings.activeNoteTarget
+        guard target.isEnabled else {
+            showAllNoteTargetsDisabledToast()
+            return
+        }
+        let includeMeta = settings.includeSourceMetadataInNotes
+        Task { @MainActor in
+            var saved = 0
+            var lastError: String?
+            for item in items {
+                do {
+                    _ = try await NoteIntegrationService.save(payload: item, to: target, includeSourceMetadata: includeMeta)
+                    saved += 1
+                } catch {
+                    lastError = error.localizedDescription
+                }
+            }
+            if let lastError, saved < items.count {
+                ToastHUDController.shared.show(
+                    message: L("Saved \(saved)/\(items.count) items: \(lastError)", "已存入 \(saved)/\(items.count) 条：\(lastError)"),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: .orange,
+                    duration: 3.6
+                )
+            } else {
+                ToastHUDController.shared.show(
+                    message: L("Saved \(saved) items to \"\(target.displayName)\"", "已存入「\(target.displayName)」\(saved) 条"),
+                    symbol: "checkmark.circle.fill"
+                )
+            }
+        }
+    }
+
+    public func reopenActiveStreamingSession() {
+        guard let vm = activeStreamingVM else { return }
+        if let panel = streamingPanel {
+            panel.orderFrontRegardless()
+        } else if let anchor = lastStreamingAnchorPayload {
+            presentStreamingPanel(vm: vm, near: anchor)
+        }
+    }
+
+    public func reopenActiveTranslationSession() {
+        guard let vm = activeTranslationVM else { return }
+        if let panel = translationPanel {
+            panel.orderFrontRegardless()
+        } else if let anchor = lastTranslationAnchorPayload {
+            presentTranslationPanel(vm: vm, near: anchor)
+        }
+    }
+
+    // MARK: - Diagnostics Export
+
+    /// Paste-able support report: versions, permissions, modes and the last capture's timing. Never selected text,
+    /// OCR results, screenshots, URLs or history entries.
+    /// Tags like `Color #FF0000` / `色值 #FF0000` or `Math = 42` / `计算 = 42` carry the selection's value: strip value suffixes while keeping multi-word kind names intact.
+    static func contentFreeTagSummary(_ summary: String) -> String {
+        let valuePrefixes = ["Color ", "Time ", "Math ", "Cron ", "色值 ", "时间 ", "计算 "]
+        return summary.components(separatedBy: " · ")
+            .map { tag in
+                for prefix in valuePrefixes where tag.hasPrefix(prefix) {
+                    return String(prefix.dropLast())
+                }
+                return tag
+            }
+            .joined(separator: " · ")
+    }
+
+    public func contentFreeDiagnosticsReport() -> String {
+        let info = Bundle.main.infoDictionary
+        let granted = L("Granted", "已授权")
+        let notGranted = L("Not Granted", "未授权")
+        let onLabel = L("On", "开")
+        let offLabel = L("Off", "关")
+        let pausedSuffix = settings.isSelectionPaused ? L(" (Paused)", "（暂停中）") : ""
+        let encryptionLabel: String
+        if settings.historyEncryptionEnabled {
+            encryptionLabel = recentCaptures.isPersistenceBlocked
+                ? L("On (Keychain unavailable, memory-only)", "开（钥匙串不可用，仅内存）")
+                : L("On (AES-256)", "开（AES-256）")
+        } else {
+            encryptionLabel = L("Off (Plaintext 0600)", "关（明文 0600）")
+        }
+
+        var lines = [
+            "PopAllInOne \(info?["CFBundleShortVersionString"] as? String ?? "dev") (\(info?["CFBundleVersion"] as? String ?? "-"))",
+            "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            L(
+                "Accessibility: \(permissions.isAccessibilityGranted ? granted : notGranted) · Screen Recording: \(permissions.isScreenRecordingGranted ? granted : notGranted)",
+                "辅助功能: \(permissions.isAccessibilityGranted ? granted : notGranted) · 屏幕录制: \(permissions.isScreenRecordingGranted ? granted : notGranted)"
+            ),
+            L(
+                "Auto-Popup: \(settings.isSelectionEnabled ? onLabel : offLabel)\(pausedSuffix) · ⌘C⌘C: \(settings.doubleCopySummonEnabled ? onLabel : offLabel)",
+                "自动弹出: \(settings.isSelectionEnabled ? onLabel : offLabel)\(pausedSuffix) · ⌘C⌘C: \(settings.doubleCopySummonEnabled ? onLabel : offLabel)"
+            ),
+            L(
+                "History: \(settings.historyRetention.title) · Max \(settings.maxHistoryItems) items · Encryption: \(encryptionLabel) · iCloud Sync: \(recentCaptures.iCloudSyncState.shortLabel)",
+                "历史记录: \(settings.historyRetention.title) · 上限 \(settings.maxHistoryItems) 条 · 加密: \(encryptionLabel) · iCloud 同步: \(recentCaptures.iCloudSyncState.shortLabel)"
+            ),
+            L("Per-App Rules: \(settings.appRules.count)", "按应用规则: \(settings.appRules.count) 条")
+        ]
+        if let d = lastDiagnostic {
+            let editLabel = d.isEditable ? L("Editable", "可编辑") : L("Read-Only", "只读")
+            let kindSummary = Self.contentFreeTagSummary(d.detectedTagSummary)
+            lines.append(
+                L(
+                    "Last Capture: \(d.source.rawValue) · \(d.appName) (\(d.bundleID)) · \(d.latencyMs) ms · \(editLabel) · Kind \(kindSummary)",
+                    "最近一次捕获: \(d.source.rawValue) · \(d.appName) (\(d.bundleID)) · \(d.latencyMs) ms · \(editLabel) · 类型 \(kindSummary)"
+                )
+            )
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - PopClip-Style Keyboard Summon (`⌥⌘P`)
+
+    public func triggerKeyboardSelectionCapture() {
+        cancelPendingExtractionAndDismissSelection()
+        guard !brushController.isSessionActive else { return }
+
+        let myEpoch = extractionEpochBox.next()
+        let startTime = ProcessInfo.processInfo.systemUptime
+        activeExtractionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !AXIsProcessTrusted() {
+                self.permissions.refreshPermissions()
+                ToastHUDController.shared.show(
+                    message: L("Accessibility permission is required to summon Action Bar via shortcut", "快捷键唤起动作栏需要授予「辅助功能」权限"),
+                    symbol: "exclamationmark.shield",
+                    tint: .orange
+                )
+                return
+            }
+
+            let frontApp = NSWorkspace.shared.frontmostApplication
+            // Disabled / password managers are a hard mute: explicit triggers honour it too (Shortcut-Only does not block).
+            if self.settings.isSelectionDisabled(for: frontApp?.bundleIdentifier) {
+                let appLabel = frontApp?.localizedName ?? L("Current App", "当前应用")
+                ToastHUDController.shared.show(
+                    message: L("Selection is disabled in \"\(appLabel)\"", "已在「\(appLabel)」停用取词"),
+                    symbol: "hand.raised.slash"
+                )
+                return
+            }
+            let allowCopy = self.settings.isSimulatedCopyAllowed(for: frontApp?.bundleIdentifier)
+            let epochBox = self.extractionEpochBox
+            guard let payload = await AXService.shared.extractKeyboardSelection(
+                allowSimulatedCopy: allowCopy,
+                isStillCurrent: { epochBox.current == myEpoch }
+            ) else {
+                guard self.extractionEpochBox.current == myEpoch else { return }
+                ToastHUDController.shared.show(
+                    message: L("No selected text detected in the current app", "当前应用未检测到已选中文字"),
+                    symbol: "text.cursor"
+                )
+                return
+            }
+            guard !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
+            let latencyMs = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
+            self.presentCapturedPayload(payload, latencyMs: latencyMs, enableKeyboardNavigation: true)
+        }
+    }
+
+    // MARK: - ⌘C ⌘C Summon (the user's own copy, no simulated keystrokes)
+
+    /// The user copied twice: pop the capsule for what they copied. We never post ⌘C or restore the clipboard here,
+    /// so this works in terminals and apps where AX finds nothing. Write-back is offered only when AX confirms the
+    /// focused selection is the same text (that gives a real origin token); otherwise the capsule is copy-only.
+    private func handleDoubleCopy(changeCountAtFirstCopy: Int) {
+        guard settings.doubleCopySummonEnabled, !brushController.isSessionActive else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        guard let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        // Hard mute (password managers by default) also covers this trigger; pause and shortcut-only do not.
+        guard !settings.isSelectionDisabled(for: front.bundleIdentifier), !IsSecureEventInputEnabled() else { return }
+
+        cancelPendingExtractionAndDismissSelection()
+        let myEpoch = extractionEpochBox.next()
+        let startTime = ProcessInfo.processInfo.systemUptime
+        activeExtractionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            // The app writes its copy asynchronously; wait (≤ 300 ms) for the second ⌘C to land.
+            var landed = false
+            for _ in 0..<15 {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                guard !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
+                if NSPasteboard.general.changeCount > changeCountAtFirstCopy { landed = true; break }
+            }
+            let pb = NSPasteboard.general
+            guard landed,
+                  !(pb.types?.contains(PasteboardMarkers.concealed) ?? false),
+                  let copied = pb.string(forType: .string),
+                  !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+            let epochBox = self.extractionEpochBox
+            let axPayload = await AXService.shared.extractKeyboardSelection(
+                allowSimulatedCopy: false,
+                isStillCurrent: { epochBox.current == myEpoch }
+            )
+            guard !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
+            var payload: CapturePayload
+            if let axPayload, axPayload.text == copied || axPayload.originToken?.originalText == copied {
+                payload = axPayload
+            } else {
+                let mouse = NSEvent.mouseLocation
+                let screen = AXService.screenContaining(appKitPoint: mouse) ?? NSScreen.main ?? NSScreen.screens.first
+                payload = CapturePayload(
+                    source: .keyboardSelection,
+                    text: copied,
+                    isEditable: false,
+                    sourceBundleID: front.bundleIdentifier,
+                    sourceAppName: front.localizedName,
+                    anchorRectOnScreen: CGRect(x: mouse.x - 40, y: mouse.y, width: 80, height: 22),
+                    screenFrame: screen?.frame ?? .zero
+                )
+            }
+            payload.source = .keyboardSelection
+            let latencyMs = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
+            self.presentCapturedPayload(payload, latencyMs: latencyMs, enableKeyboardNavigation: true)
+        }
+    }
+
+    // MARK: - Mouse Selection Pipeline (Owned, Cancellable Extraction Task)
+
+    private func cancelPendingExtractionAndDismissSelection() {
+        _ = extractionEpochBox.next()
+        presentationEpoch &+= 1
+        activeExtractionTask?.cancel()
+        activeExtractionTask = nil
+        activeSmartAnalysisTask?.cancel()
+        activeSmartAnalysisTask = nil
+        dismissSelectionPanel()
+    }
+
+    private func scheduleSelectionExtraction(for gesture: SelectionGestureEvent) {
+        activeExtractionTask?.cancel()
+        let myEpoch = extractionEpochBox.next()
+        let startTime = ProcessInfo.processInfo.systemUptime
+
+        activeExtractionTask = Task { @MainActor [weak self] in
+            // Fast 25ms settle delay so native apps pop in <35ms
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            guard let self, !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
+
+            self.inputMonitor.refreshKeyMonitorIfTrusted()
+            guard self.settings.isSelectionEnabled else { return }
+            guard !self.brushController.isSessionActive else { return }
+
+            let frontApp = NSWorkspace.shared.frontmostApplication
+            let frontBundleID = frontApp?.bundleIdentifier ?? gesture.originBundleID
+            if self.settings.isAutoPopupSuppressed(for: frontBundleID) {
+                return
+            }
+
+            if !AXIsProcessTrusted() {
+                self.permissions.refreshPermissions()
+                return
+            }
+
+            let allowCopy = self.settings.isSimulatedCopyAllowed(for: frontBundleID)
+            let epochBox = self.extractionEpochBox
+            var resolvedPayload = await AXService.shared.extractSelection(
+                mouseUpAppKitLocation: gesture.upPoint,
+                mouseDownAppKitLocation: gesture.downPoint,
+                originPID: gesture.originPID,
+                windowFrameAtDown: gesture.windowFrameAtDown,
+                allowSimulatedCopy: allowCopy,
+                isStillCurrent: { epochBox.current == myEpoch }
+            )
+
+            // Non-invasive late-commit AX retry (~75ms later) for slow PDF/Terminal/WebKit/Electron views that commit AX range asynchronously
+            if resolvedPayload == nil,
+               !Task.isCancelled,
+               self.extractionEpochBox.current == myEpoch,
+               (!allowCopy || gesture.clickCount >= 2 || gesture.dragDistance >= 10.0) {
+                try? await Task.sleep(nanoseconds: 75_000_000)
+                guard !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
+                resolvedPayload = await AXService.shared.extractSelection(
+                    mouseUpAppKitLocation: gesture.upPoint,
+                    mouseDownAppKitLocation: gesture.downPoint,
+                    originPID: gesture.originPID,
+                    windowFrameAtDown: gesture.windowFrameAtDown,
+                    allowSimulatedCopy: false,
+                    isStillCurrent: { epochBox.current == myEpoch }
+                )
+            }
+
+            guard let payload = resolvedPayload,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == gesture.originPID,
+                  !Task.isCancelled,
+                  self.extractionEpochBox.current == myEpoch else {
+                return
+            }
+            let latencyMs = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
+            self.presentCapturedPayload(payload, latencyMs: latencyMs, enableKeyboardNavigation: false)
+        }
+    }
+
+    // MARK: - Presenting Payloads
+
+    /// `image`: a fresh screenshot's pixels. Reading the PNG back decodes a full screen on the main thread (~42 ms).
+    public func presentCapturedPayload(
+        _ payload: CapturePayload,
+        image: NSImage? = nil,
+        latencyMs: Int = 0,
+        enableKeyboardNavigation: Bool = false,
+        isReplay: Bool = false
+    ) {
+        if !isReplay {
+            recentCaptures.record(payload)
+        }
+        var payload = payload
+        // 「累加」 mode: each new brush OCR excerpt is appended to the same card (TextSniper Additive Clipboard).
+        if payload.source == .brushOCR, !isReplay, let acc = ocrAccumulation, let new = payload.text, !new.isEmpty {
+            ocrAccumulation = OCRAccumulation(text: acc.text + "\n\n" + new, count: acc.count + 1)
+            payload.text = ocrAccumulation?.text
+        }
+
+        if payload.primaryKind == .image, let imgURL = payload.imageURL, let nsImage = image ?? recentCaptures.loadNSImage(at: imgURL) {
+            lastDiagnostic = SelectionDiagnosticRecord(
+                source: payload.source,
+                appName: payload.sourceAppName ?? L("Screen Brush", "屏幕画笔"),
+                bundleID: payload.sourceBundleID ?? "com.popallinone.brush",
+                textPreview: payload.summaryTitle,
+                detectedTagSummary: payload.detectedQRCode != nil ? L("Image · QR Code", "图片 · 含二维码") : L("Image", "图片"),
+                isEditable: false,
+                latencyMs: latencyMs
+            )
+            pushTopImageCard(payload: payload, nsImage: nsImage)
+        } else {
+            if payload.source == .brushOCR,
+               !isReplay,
+               settings.autoCopyAfterOCR,
+               let text = payload.text,
+               !text.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                ToastHUDController.shared.show(
+                    message: L("Copied OCR text to clipboard", "已自动复制 OCR 识别文字"),
+                    aboveBrushOverlay: brushController.isSessionActive
+                )
+            }
+            presentSelectionOrOCRCapsule(
+                payload: payload,
+                latencyMs: latencyMs,
+                enableKeyboardNavigation: enableKeyboardNavigation
+            )
+        }
+    }
+
+    /// The user trimmed or redrew the highlighter stroke on the overlay: the new text replaces the old excerpt.
+    private func replaceBrushOCRCapture(_ old: CapturePayload, with new: CapturePayload) {
+        recentCaptures.deleteItem(id: old.id)
+        // 「累加」 already appended the old excerpt; take it back off so the new one is appended in its place.
+        if let acc = ocrAccumulation, let oldText = old.text, acc.text.hasSuffix("\n\n" + oldText) {
+            ocrAccumulation = OCRAccumulation(text: String(acc.text.dropLast(oldText.count + 2)), count: acc.count - 1)
+        }
+        presentCapturedPayload(new)
+    }
+
+    private func presentSelectionOrOCRCapsule(
+        payload: CapturePayload,
+        latencyMs: Int = 0,
+        enableKeyboardNavigation: Bool = false,
+        requiredOCRGeneration: UInt64? = nil
+    ) {
+        activeSmartAnalysisTask?.cancel()
+        presentationEpoch &+= 1
+        let myPresentationEpoch = presentationEpoch
+        let prefs = settings.smartDetection
+        let textSnapshot = payload.text
+        let wantsStats = settings.showsWordCountBadge
+
+        // Off-Main-Actor smart semantic analysis AND text statistics (never stalls MainActor on large selections or network paths!)
+        activeSmartAnalysisTask = Task { @MainActor [weak self] in
+            let computed: (SmartContentAnalysis, TextStatistics?) = await Task.detached(priority: .userInitiated) {
+                // Both grow with the selection (several ms each at 200 KB), so they run side by side.
+                // Only the word-count badge needs them up front; 「统计」 computes on demand otherwise.
+                async let stats: TextStatistics? = {
+                    guard wantsStats, let t = textSnapshot?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 8 else { return nil }
+                    return TextStatistics(text: t)
+                }()
+                let analysis = SmartContentDetector.analyze(text: textSnapshot, preferences: prefs)
+                return (analysis, await stats)
+            }.value
+            guard let self, !Task.isCancelled, self.presentationEpoch == myPresentationEpoch else { return }
+            if let reqGen = requiredOCRGeneration, self.ocrExtractGenerationID != reqGen {
+                return
+            }
+            self.renderSelectionOrOCRCapsule(
+                payload: payload,
+                analysis: computed.0,
+                precomputedStats: computed.1,
+                latencyMs: latencyMs,
+                enableKeyboardNavigation: enableKeyboardNavigation
+            )
+        }
+    }
+
+    private func renderSelectionOrOCRCapsule(
+        payload: CapturePayload,
+        analysis: SmartContentAnalysis,
+        precomputedStats: TextStatistics?,
+        latencyMs: Int,
+        enableKeyboardNavigation: Bool
+    ) {
+        dismissSelectionPanel()
+        self.currentTransientPayload = payload
+        self.currentSmartAnalysis = analysis
+        self.currentPrecomputedStatistics = precomputedStats
+
+        let tags = analysis.summaryTags
+        self.lastDiagnostic = SelectionDiagnosticRecord(
+            source: payload.source,
+            appName: payload.sourceAppName ?? L("Unknown App", "未知应用"),
+            bundleID: payload.sourceBundleID ?? "-",
+            textPreview: payload.summaryTitle,
+            detectedTagSummary: tags.isEmpty ? L("Plain Text", "普通文本") : tags.joined(separator: " · "),
+            isEditable: payload.isEditable,
+            latencyMs: latencyMs
+        )
+
+        let matchingActions = buildOrderedActions(for: payload, analysis: analysis)
+        if matchingActions.isEmpty && payload.source != .brushOCR {
+            return
+        }
+        self.currentPrimaryActions = ActionDescriptor.primarySplit(matchingActions, maxPrimaryCount: settings.maxPrimaryActions).primary
+
+        let aiRoutes = buildAIRouteMenuItems(for: payload)
+        let aiOperations = buildAIOperationMenu(for: payload, analysis: analysis)
+        let stats = precomputedStats
+
+        self.capsuleKeyNavState = CapsuleKeyboardNavState(highlightedIndex: enableKeyboardNavigation ? 0 : nil)
+        self.capsuleKeyNavState.allActions = matchingActions
+
+        let screen = AXService.screenContaining(appKitPoint: CGPoint(x: payload.anchorRectOnScreen.midX, y: payload.anchorRectOnScreen.midY))
+            ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? payload.screenFrame
+        let placementFlag = CapsulePlacementFlag()
+
+        // Reused: a new NSPanel costs 7–21 ms (WindowServer round trip), about half of the capsule latency.
+        let panel = reusableCapsulePanel ?? FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 320, height: 60))
+        reusableCapsulePanel = panel
+        // The panel outlives this presentation, so late callbacks from an older capsule must not move or focus it.
+        let ownEpoch = presentationEpoch
+        let rootView = SelectionAndOCRPopupView(
+            payload: payload,
+            actions: matchingActions,
+            aiRoutes: aiRoutes,
+            aiOperations: aiOperations,
+            wordCountBadge: (stats?.isWorthInlineBadge == true) ? stats?.compactBadgeLabel : nil,
+            statsSummary: stats?.compactBadgeLabel,
+            showKeyboardHints: enableKeyboardNavigation,
+            keyboardNavState: capsuleKeyNavState,
+            settings: settings,
+            accumulatedCount: payload.source == .brushOCR ? ocrAccumulation?.count : nil,
+            onUpdateOCRText: { [weak self] edited in
+                self?.currentTransientPayload?.text = edited
+                self?.currentPrecomputedStatistics = nil
+                if self?.ocrAccumulation != nil {
+                    // The card shows A+B+…; history keeps each excerpt as its own record, so don't overwrite the last one.
+                    self?.ocrAccumulation?.text = edited
+                } else {
+                    self?.recentCaptures.updateText(for: payload.id, newText: edited)
+                }
+            },
+            onSwitchOCRToImageMode: { [weak self] in
+                guard let self,
+                      let current = self.currentTransientPayload,
+                      let fallbackURL = current.fallbackImageURL,
+                      let img = self.recentCaptures.loadNSImage(at: fallbackURL) else { return }
+                self.dismissSelectionPanel()
+                let imgPayload = CapturePayload(
+                    source: .brushLasso,
+                    imageURL: fallbackURL,
+                    imageSize: current.fallbackImageSize ?? img.size,
+                    isEditable: false,
+                    sourceBundleID: current.sourceBundleID,
+                    sourceAppName: current.sourceAppName,
+                    anchorRectOnScreen: current.anchorRectOnScreen,
+                    screenFrame: current.screenFrame
+                )
+                self.pushTopImageCard(payload: imgPayload, nsImage: img)
+            },
+            onRequestPanelKeyFocus: { [weak self, weak panel] in
+                guard self?.presentationEpoch == ownEpoch else { return }
+                panel?.makeKeyAndOrderFront(nil)
+            },
+            onRequestPanelResize: { [weak self, weak panel] in
+                DispatchQueue.main.async {
+                    guard self?.presentationEpoch == ownEpoch, let panel, let content = panel.contentView else { return }
+                    content.layoutSubtreeIfNeeded()
+                    let newSize = content.fittingSize
+                    var frame = panel.frame
+                    // Keep the edge closest to the selected text pinned based on ACTUAL final placement!
+                    if placementFlag.isAbove {
+                        let oldMinY = frame.minY
+                        frame.size = newSize
+                        frame.origin.y = oldMinY
+                    } else {
+                        let oldMaxY = frame.maxY
+                        frame.size = newSize
+                        frame.origin.y = oldMaxY - newSize.height
+                    }
+                    // Clamp cleanly within visible screen bounds
+                    frame.origin.x = min(max(frame.origin.x, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
+                    frame.origin.y = min(max(frame.origin.y, visible.minY + 8), max(visible.minY + 8, visible.maxY - frame.height - 8))
+                    panel.setFrame(frame, display: true)
+                }
+            },
+            onTriggerAction: { [weak self] action in
+                guard let self, let active = self.currentTransientPayload else { return }
+                self.executeAction(action, on: active, isFromPersistentImageCard: false)
+            },
+            onTriggerAIRoute: { [weak self] route in
+                guard let self, let active = self.currentTransientPayload else { return }
+                self.dismissSelectionPanel()
+                self.executeAIRoute(route, on: active, customPromptTemplate: nil)
+            },
+            onTriggerSearchEngine: { [weak self] engine in
+                guard let self, let active = self.currentTransientPayload else { return }
+                self.dismissSelectionPanel()
+                self.executeSearch(with: engine, on: active)
+            },
+            onTriggerNoteTarget: { [weak self] target in
+                guard let self, let active = self.currentTransientPayload else { return }
+                self.dismissSelectionPanel()
+                self.executeSaveToNote(target: target, on: active)
+            },
+            onTriggerTextTransform: { [weak self] op in
+                guard let self, let active = self.currentTransientPayload else { return }
+                self.dismissSelectionPanel()
+                self.executeTextTransform(op, on: active)
+            },
+            onCopyWordCountStats: { [weak self] in
+                guard let self, let text = self.currentTransientPayload?.text else { return }
+                if let cached = self.currentPrecomputedStatistics {
+                    let report = cached.detailedReport
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(report, forType: .string)
+                    ToastHUDController.shared.show(message: report, symbol: "number.circle.fill", duration: 3.0)
+                } else {
+                    Task { @MainActor in
+                        let report = await Task.detached(priority: .userInitiated) {
+                            TextStatistics(text: text).detailedReport
+                        }.value
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(report, forType: .string)
+                        ToastHUDController.shared.show(message: report, symbol: "number.circle.fill", duration: 3.0)
+                    }
+                }
+            },
+            onToggleAccumulate: { [weak self] currentText in
+                self?.toggleOCRAccumulation(currentText: currentText)
+            },
+            onDisableForSourceApp: { [weak self] option in
+                guard let self else { return }
+                self.dismissSelectionPanel()
+                let summon = self.settings.shortcutDisplay(for: .keyboardSummon)
+                if option == .pause15Minutes {
+                    self.settings.pauseSelection(minutes: 15)
+                    ToastHUDController.shared.show(
+                        message: L(
+                            "Auto-popup paused for 15 minutes; \(summon) still summons (resume anytime from menu bar)",
+                            "自动弹出已暂停 15 分钟，\(summon) 仍可唤起（菜单栏可提前恢复）"
+                        ),
+                        symbol: "pause.circle",
+                        duration: 3.2
+                    )
+                    return
+                }
+                guard let bundleID = payload.sourceBundleID, !bundleID.isEmpty else { return }
+                let appName = payload.sourceAppName ?? bundleID
+                self.settings.setShortcutOnly(true, bundleID: bundleID, appName: appName)
+                ToastHUDController.shared.show(
+                    message: L(
+                        "Auto-popup disabled in \"\(appName)\"; press \(summon) to summon (resume from menu bar)",
+                        "已在「\(appName)」中停用自动弹出，按 \(summon) 仍可唤起（菜单栏可恢复）"
+                    ),
+                    symbol: "hand.raised.slash",
+                    duration: 3.2
+                )
+            },
+            onClose: { [weak self] in
+                guard let self, self.presentationEpoch == ownEpoch else { return }
+                self.dismissSelectionPanel()
+            }
+        )
+        panel.onCloseRequest = { [weak self] in
+            guard let self, self.presentationEpoch == ownEpoch else { return }
+            self.dismissSelectionPanel()
+        }
+
+        let hosting = FirstMouseHostingView(rootView: rootView)
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+
+        var originX = payload.anchorRectOnScreen.midX - size.width * 0.5
+        originX = min(max(originX, visible.minX + 8), max(visible.minX + 8, visible.maxX - size.width - 8))
+
+        var originY = payload.anchorRectOnScreen.maxY + 8
+        if originY + size.height > visible.maxY - 6 {
+            originY = max(visible.minY + 8, payload.anchorRectOnScreen.minY - size.height - 8)
+        }
+        placementFlag.isAbove = originY >= payload.anchorRectOnScreen.maxY - 1
+
+        panel.setFrame(CGRect(origin: CGPoint(x: originX, y: originY), size: size), display: true)
+        panel.contentView = hosting
+        // Same as the image card: above the brush overlay while the recognised stroke can still be refined there,
+        // and touching the card ends that phase so its menus/popovers are not hidden behind the overlay.
+        panel.level = brushController.isAdjustingCapture ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .popUpMenu
+        panel.onMouseDown = { [weak self] in self?.brushController.finishAdjusting() }
+        if enableKeyboardNavigation {
+            // Make keyboard-summoned capsule key & consume navigation keystrokes locally so ZERO keys leak to the source document!
+            panel.makeKeyAndOrderFront(nil)
+            installCapsuleKeyboardMonitor()
+        } else {
+            panel.orderFrontRegardless()
+        }
+        self.selectionPanel = panel
+        startAIRecognition(payload: payload, analysis: analysis, shown: matchingActions)
+    }
+
+    private func installCapsuleKeyboardMonitor() {
+        removeCapsuleKeyboardMonitor()
+        inputMonitor.suppressKeyDownDismiss = true
+        capsuleKeyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handleCapsuleKeyboardNavigation(event) ? nil : event
+        }
+    }
+
+    private func removeCapsuleKeyboardMonitor() {
+        inputMonitor.suppressKeyDownDismiss = false
+        if let mon = capsuleKeyboardMonitor {
+            NSEvent.removeMonitor(mon)
+            capsuleKeyboardMonitor = nil
+        }
+    }
+
+    /// Returns `true` when keystroke was consumed by capsule navigation (preventing leakage into source document!).
+    private func handleCapsuleKeyboardNavigation(_ event: NSEvent) -> Bool {
+        guard selectionPanel != nil, let payload = currentTransientPayload else {
+            removeCapsuleKeyboardMonitor()
+            return false
+        }
+        if handleCapsuleFilterKey(event, payload: payload) {
+            return true
+        }
+        if event.keyCode == 53 { // Escape always dismisses even if primary actions list is empty!
+            dismissSelectionPanel()
+            return true
+        }
+        guard !currentPrimaryActions.isEmpty else { return false }
+        if event.keyCode == 123 { // Left arrow
+            let cur = capsuleKeyNavState.highlightedIndex ?? 0
+            capsuleKeyNavState.highlightedIndex = (cur - 1 + currentPrimaryActions.count) % currentPrimaryActions.count
+            return true
+        }
+        if event.keyCode == 124 { // Right arrow
+            let cur = capsuleKeyNavState.highlightedIndex ?? 0
+            capsuleKeyNavState.highlightedIndex = (cur + 1) % currentPrimaryActions.count
+            return true
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+            let idx = capsuleKeyNavState.highlightedIndex ?? 0
+            if idx >= 0 && idx < currentPrimaryActions.count {
+                executeAction(currentPrimaryActions[idx], on: payload, isFromPersistentImageCard: false)
+            }
+            return true
+        }
+        if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+           let ch = event.charactersIgnoringModifiers,
+           let num = Int(ch),
+           num >= 1 && num <= min(9, currentPrimaryActions.count) {
+            executeAction(currentPrimaryActions[num - 1], on: payload, isFromPersistentImageCard: false)
+            return true
+        }
+        return false
+    }
+
+    /// Raycast-style instant filter over ALL actions: a letter or `/` starts it, ↑↓ move, ↩ runs, Esc / ⌫ on empty leave it.
+    private func handleCapsuleFilterKey(_ event: NSEvent, payload: CapturePayload) -> Bool {
+        let nav = capsuleKeyNavState
+        let plainKey = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        guard let query = nav.filterQuery else {
+            guard plainKey, let ch = event.charactersIgnoringModifiers, ch == "/" || ch.first?.isLetter == true else {
+                return false
+            }
+            nav.filterQuery = ch == "/" ? "" : ch
+            nav.filterIndex = 0
+            return true
+        }
+        let results = nav.filteredActions
+        switch event.keyCode {
+        case 53: // Esc
+            nav.filterQuery = nil
+        case 51: // Delete
+            nav.filterQuery = query.isEmpty ? nil : String(query.dropLast())
+            nav.filterIndex = 0
+        case 125: // Down
+            nav.filterIndex = min(nav.filterIndex + 1, max(0, results.count - 1))
+        case 126: // Up
+            nav.filterIndex = max(0, nav.filterIndex - 1)
+        case 36, 76: // Return
+            if results.indices.contains(nav.filterIndex) {
+                executeAction(results[nav.filterIndex], on: payload, isFromPersistentImageCard: false)
+            }
+        default:
+            if plainKey, let ch = event.characters, !ch.isEmpty,
+               ch.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                nav.filterQuery = query + ch
+                nav.filterIndex = 0
+            }
+        }
+        return true
+    }
+
+    private func toggleOCRAccumulation(currentText: String) -> Int? {
+        ocrAccumulation = ocrAccumulation == nil ? OCRAccumulation(text: currentText, count: 1) : nil
+        ToastHUDController.shared.show(
+            message: ocrAccumulation == nil
+                ? L("Stopped appending", "已停止累加")
+                : L("Append mode on: highlight more text with Screen Brush to append here", "累加已开启：继续用画笔涂抹，结果会追加到这张卡"),
+            symbol: "plus.square.on.square"
+        )
+        return ocrAccumulation?.count
+    }
+
+    // MARK: - Navigable Persistent Top Image Stack (Closes strictly on ✕)
+
+    private static let maxTopImageCards = 30
+
+    private func pushTopImageCard(payload: CapturePayload, nsImage: NSImage) {
+        topImageStack.removeAll(where: { $0.id == payload.id })
+        topImageStack.append(payload)
+        // Cards only hold a payload (the PNG loads when shown), so the stack can be long; past the cap the oldest
+        // card leaves, and the user is told where it went instead of it silently vanishing.
+        if topImageStack.count > Self.maxTopImageCards {
+            topImageStack.removeFirst()
+            ToastHUDController.shared.show(
+                message: L(
+                    "Screenshot stack reached \(Self.maxTopImageCards) cards; oldest moved to History (\(settings.shortcutDisplay(for: .showHistory)))",
+                    "截图卡已满 \(Self.maxTopImageCards) 张，最早一张已收进历史记录（\(settings.shortcutDisplay(for: .showHistory)) 查看）"
+                ),
+                symbol: "clock.arrow.circlepath",
+                duration: 3.2
+            )
+        }
+        activeTopImageIndex = topImageStack.count - 1
+        syncTopCardActiveURLs()
+        renderActiveTopImageCard(preferredImage: nsImage)
+    }
+
+    private func navigateTopImageStack(delta: Int) {
+        let next = activeTopImageIndex + delta
+        guard next >= 0 && next < topImageStack.count else { return }
+        activeTopImageIndex = next
+        renderActiveTopImageCard(preferredImage: nil)
+    }
+
+    private func renderActiveTopImageCard(preferredImage: NSImage?) {
+        guard activeTopImageIndex >= 0 && activeTopImageIndex < topImageStack.count else {
+            closeTopImageCardExplicitly()
+            return
+        }
+        let payload = topImageStack[activeTopImageIndex]
+        guard let url = payload.imageURL,
+              let nsImage = preferredImage ?? recentCaptures.loadNSImage(at: url) else {
+            closeCurrentTopImageCardItem()
+            return
+        }
+
+        let existingPanel = topImagePanel
+        let matchingActions = buildOrderedActions(for: payload, analysis: SmartContentAnalysis())
+        let aiRoutes = buildAIRouteMenuItems(for: payload)
+
+        let panel = existingPanel ?? FloatingPersistentPanel(contentRect: CGRect(x: 0, y: 0, width: 340, height: 240))
+        panel.onCloseRequest = { [weak self, weak panel] in // ⌘W = the card's ✕: closes the image on top of the stack
+            guard let self, self.topImagePanel === panel else { return }
+            self.closeCurrentTopImageCardItem()
+        }
+        let rootView = TopImageFloatingCardView(
+            payload: payload,
+            nsImage: nsImage,
+            stackIndex: activeTopImageIndex,
+            stackCount: topImageStack.count,
+            actions: matchingActions,
+            aiRoutes: aiRoutes,
+            aiOperations: buildAIOperationMenu(for: payload, analysis: SmartContentAnalysis()),
+            settings: settings,
+            onNavigateStack: { [weak self] delta in
+                self?.navigateTopImageStack(delta: delta)
+            },
+            onPinToDesktop: { [weak self, weak panel] in
+                guard let self, let imgURL = payload.imageURL else { return }
+                let pt = panel.map { CGPoint(x: $0.frame.minX, y: $0.frame.minY) }
+                PinnedImageManager.shared.pinImage(at: imgURL, initialScreenPoint: pt)
+                self.closeCurrentTopImageCardItem()
+            },
+            onExplicitClose: { [weak self] in
+                self?.closeCurrentTopImageCardItem()
+            },
+            onUpdateAnnotatedImage: { [weak self] cgImage in
+                guard let self,
+                      self.activeTopImageIndex >= 0,
+                      self.activeTopImageIndex < self.topImageStack.count,
+                      let newURL = self.recentCaptures.saveCGImage(cgImage, prefix: "redacted"),
+                      let newNSImage = self.recentCaptures.loadNSImage(at: newURL) else {
+                    return false
+                }
+                let targetID = self.topImageStack[self.activeTopImageIndex].id
+                let oldURL = self.topImageStack[self.activeTopImageIndex].imageURL
+                // Drop the pre-redaction QR payload now (a masked code must never keep it) and re-scan the redacted
+                // image off the main thread: the Vision helper can take seconds and would freeze every panel.
+                let newQR: String? = nil
+                Task { @MainActor [weak self] in
+                    let qr = await Task.detached(priority: .userInitiated) { VisionOCRService.detectQRCode(in: cgImage) }.value
+                    if let qr { self?.applyLateQRCode(qr, forImageAt: newURL) }
+                }
+                // Invalidate any in-flight pre-redaction OCR job & pending detached analysis!
+                self.ocrExtractGenerationID &+= 1
+                self.activeSmartAnalysisTask?.cancel()
+                self.activeSmartAnalysisTask = nil
+                // Update active stack entry and any other stack references pointing to the unredacted image URL
+                for idx in self.topImageStack.indices {
+                    if self.topImageStack[idx].id == targetID || (oldURL != nil && self.topImageStack[idx].imageURL == oldURL) {
+                        self.topImageStack[idx].imageURL = newURL
+                        self.topImageStack[idx].detectedQRCode = newQR
+                    }
+                }
+                if let oldURL { PinnedImageManager.shared.replaceImage(at: oldURL, with: newURL) }
+                // Replace unredacted image & QR in recent history and purge unreferenced original temp PNG immediately!
+                self.recentCaptures.replaceImageAfterRedaction(
+                    for: targetID,
+                    oldImageURL: oldURL,
+                    newImageURL: newURL,
+                    newDetectedQRCode: newQR
+                )
+                self.syncTopCardActiveURLs()
+                self.renderActiveTopImageCard(preferredImage: newNSImage)
+                ToastHUDController.shared.show(
+                    message: L("Applied redaction and annotations", "已应用截图打码与标注"),
+                    symbol: "checkmark.shield.fill"
+                )
+                return true
+            },
+            onTriggerAction: { [weak self] action in
+                guard let self,
+                      self.activeTopImageIndex >= 0,
+                      self.activeTopImageIndex < self.topImageStack.count else { return }
+                self.executeAction(action, on: self.topImageStack[self.activeTopImageIndex], isFromPersistentImageCard: true)
+            },
+            onTriggerAIRoute: { [weak self] route in
+                guard let self,
+                      self.activeTopImageIndex >= 0,
+                      self.activeTopImageIndex < self.topImageStack.count else { return }
+                self.executeAIRoute(route, on: self.topImageStack[self.activeTopImageIndex], customPromptTemplate: nil)
+            },
+            onTriggerNoteTarget: { [weak self] target in
+                guard let self,
+                      self.activeTopImageIndex >= 0,
+                      self.activeTopImageIndex < self.topImageStack.count else { return }
+                self.executeSaveToNote(target: target, on: self.topImageStack[self.activeTopImageIndex])
+            }
+        )
+
+        var cardView = rootView
+        isTopCardAnnotating = false
+        recentCaptures.redactionEditingURL = nil
+        cardView.onAnnotatingChanged = { [weak self] editing in
+            self?.isTopCardAnnotating = editing
+            self?.recentCaptures.redactionEditingURL = editing ? payload.imageURL : nil
+        }
+        let hosting = FirstMouseHostingView(rootView: cardView)
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+
+        let strokeCenter = CGPoint(x: payload.anchorRectOnScreen.midX, y: payload.anchorRectOnScreen.midY)
+        let screen = AXService.screenContaining(appKitPoint: strokeCenter) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? payload.screenFrame
+
+        var origin: CGPoint
+        switch settings.imageCardAnchor {
+        case .topCenter:
+            origin = CGPoint(
+                x: visible.midX - size.width * 0.5,
+                y: visible.maxY - size.height - 10
+            )
+        case .bottomLeft:
+            origin = CGPoint(x: visible.minX + 16, y: visible.minY + 16)
+        case .bottomRight:
+            origin = CGPoint(x: visible.maxX - size.width - 16, y: visible.minY + 16)
+        case .followSelection:
+            let x = min(max(payload.anchorRectOnScreen.midX - size.width * 0.5, visible.minX + 10), visible.maxX - size.width - 10)
+            var y = payload.anchorRectOnScreen.maxY + 8
+            if y + size.height > visible.maxY - 8 {
+                y = max(visible.minY + 10, payload.anchorRectOnScreen.minY - size.height - 8)
+            }
+            origin = CGPoint(x: x, y: y)
+        }
+        if let existingPanel, existingPanel.isVisible { // re-render (stack nav, redaction) keeps where the user dragged it
+            origin = CGPoint(x: existingPanel.frame.minX, y: existingPanel.frame.maxY - size.height)
+        }
+
+        panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        panel.contentView = hosting
+        // While the brush overlay (.screenSaver) still lets the user adjust the selection, the card must sit above it;
+        // touching the card ends that phase so its menus/popovers (lower levels) are not hidden behind the overlay.
+        panel.level = brushController.isAdjustingCapture ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .floating
+        panel.onMouseDown = { [weak self] in self?.brushController.finishAdjusting() }
+        panel.orderFrontRegardless()
+        self.topImagePanel = panel
+    }
+
+    /// The brush screenshot selection was resized: swap the card's (and history's) image for the new crop.
+    /// A QR code that came back after its screenshot card was shown: add the QR action without moving the card
+    /// or discarding marks the user is placing.
+    private func applyLateQRCode(_ qr: String, forImageAt url: URL) {
+        var activeChanged = false
+        for idx in topImageStack.indices where topImageStack[idx].imageURL == url {
+            topImageStack[idx].detectedQRCode = qr
+            if idx == activeTopImageIndex { activeChanged = true }
+        }
+        recentCaptures.setDetectedQRCode(qr, forImageAt: url)
+        guard activeChanged, !isTopCardAnnotating, let panel = topImagePanel, panel.isVisible else { return }
+        let topLeft = CGPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        renderActiveTopImageCard(preferredImage: nil)
+        topImagePanel?.setFrameTopLeftPoint(topLeft)
+    }
+
+    private func replaceTopImageCardCapture(id: UUID, with new: CapturePayload, image: NSImage?) {
+        guard let idx = topImageStack.firstIndex(where: { $0.id == id }),
+              let newURL = new.imageURL,
+              let nsImage = image ?? recentCaptures.loadNSImage(at: newURL) else {
+            if let url = new.imageURL { try? FileManager.default.removeItem(at: url) }
+            return
+        }
+        let oldURL = topImageStack[idx].imageURL
+        topImageStack[idx].imageURL = newURL
+        topImageStack[idx].imageSize = new.imageSize
+        topImageStack[idx].detectedQRCode = new.detectedQRCode
+        topImageStack[idx].anchorRectOnScreen = new.anchorRectOnScreen
+        syncTopCardActiveURLs()
+        recentCaptures.replaceImageAfterRedaction(for: id, oldImageURL: oldURL, newImageURL: newURL, newDetectedQRCode: new.detectedQRCode, newImageSize: new.imageSize)
+        if idx == activeTopImageIndex {
+            renderActiveTopImageCard(preferredImage: nsImage)
+        }
+    }
+
+    private func closeCurrentTopImageCardItem() {
+        guard activeTopImageIndex >= 0 && activeTopImageIndex < topImageStack.count else {
+            closeTopImageCardExplicitly()
+            return
+        }
+        topImageStack.remove(at: activeTopImageIndex)
+        syncTopCardActiveURLs()
+        if topImageStack.isEmpty {
+            closeTopImageCardExplicitly()
+        } else {
+            activeTopImageIndex = min(activeTopImageIndex, topImageStack.count - 1)
+            renderActiveTopImageCard(preferredImage: nil)
+        }
+    }
+
+    public func closeTopImageCardExplicitly() {
+        topImageStack.removeAll()
+        activeTopImageIndex = 0
+        topImagePanel?.orderOut(nil)
+        topImagePanel = nil
+        syncTopCardActiveURLs()
+    }
+
+    private func syncTopCardActiveURLs() {
+        let urls = Set(topImageStack.compactMap(\.imageURL))
+        recentCaptures.setActiveTopCardImageURLs(urls)
+    }
+
+    public func dismissSelectionPanel() {
+        activeAIRecognitionTask?.cancel()
+        activeAIRecognitionTask = nil
+        removeCapsuleKeyboardMonitor()
+        lookupPanel?.orderOut(nil)
+        lookupPanel = nil
+        if let panel = selectionPanel {
+            panel.orderOut(nil)
+            // Release the hidden SwiftUI tree, deferred because dismissal often runs inside the capsule's own action.
+            let stale = panel.contentView
+            DispatchQueue.main.async { [weak panel] in
+                if let panel, !panel.isVisible, panel.contentView === stale { panel.contentView = nil }
+            }
+        }
+        selectionPanel = nil
+        currentTransientPayload = nil
+        currentPrecomputedStatistics = nil
+        currentPrimaryActions.removeAll()
+    }
+
+    public func dismissStreamingPanel() {
+        activeStreamingVM?.stopStreaming()
+        activeStreamingVM = nil
+        lastStreamingAnchorPayload = nil
+        streamingPanel?.orderOut(nil)
+        streamingPanel = nil
+    }
+
+    public func dismissTranslationPanel() {
+        activeTranslationVM?.cancel()
+        activeTranslationVM = nil
+        lastTranslationAnchorPayload = nil
+        translationPanel?.orderOut(nil)
+        translationPanel = nil
+    }
+
+    // MARK: - Action Filtering, Smart Semantic Injection & Ordering
+
+    public func buildAllConfigurableActions(using targetSettings: AppSettings? = nil) -> [ActionDescriptor] {
+        let s = targetSettings ?? settings
+        var list = ActionDescriptor.standardBuiltinActions
+        for prompt in s.promptActions {
+            list.append(ActionDescriptor(
+                id: prompt.id,
+                title: prompt.title,
+                icon: .sfSymbol(prompt.symbolName),
+                category: .aiPrompt,
+                supportedKinds: Set(prompt.supportedKinds)
+            ))
+        }
+        for plugin in pluginStore.plugins {
+            list.append(plugin.toActionDescriptor())
+        }
+        for folder in s.actionFolders {
+            list.append(ActionDescriptor(
+                id: folder.id,
+                title: folder.title,
+                icon: .sfSymbol(folder.symbol),
+                category: .folder,
+                supportedKinds: [.text, .image],
+                hasSubmenu: true
+            ))
+        }
+        return sortActionsByUserOrder(list, using: s)
+    }
+
+    /// 3-Principle Local Smart Contextual Action Bar Builder (100% On-Device, Zero AI Latency on Selection!):
+    /// 1) High-frequency core buttons (like Copy) keep rock-solid stable positions (`0 ..< stableCoreCount`).
+    /// 2) Reserves 1 dedicated Smart Slot right after the stable core buttons for the single highest-value contextual action.
+    /// 3) Controls the primary bar to 4-5 buttons by default (`settings.maxPrimaryActions == 5`) while strictly respecting `actionOrder`.
+    /// Unified smart-slot precedence: deterministic local semantics (incl. plugin `regex:`) > AI recognition (`aiPicks`)
+    /// > soft local heuristics > the user's usage habits > the user's order. `aiPicks` arrive after the capsule is shown.
+    public func buildOrderedActions(
+        for payload: CapturePayload,
+        analysis: SmartContentAnalysis? = nil,
+        using targetSettings: AppSettings? = nil,
+        aiPicks: [String] = []
+    ) -> [ActionDescriptor] {
+        let s = targetSettings ?? settings
+        let smart = analysis ?? SmartContentDetector.analyze(text: payload.text, preferences: s.smartDetection)
+        let appCategory = SourceAppCategory.classify(bundleID: payload.sourceBundleID)
+
+        let eligible = eligibleActions(for: payload, analysis: smart, using: s)
+        let eligibleByID = Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) // an imported duplicate ID must not trap
+
+        var primaryEligible: [ActionDescriptor] = []
+        var overflowPrompts: [ActionDescriptor] = []
+        for action in eligible {
+            if action.category == .aiPrompt,
+               let promptCfg = s.promptActions.first(where: { $0.id == action.id }),
+               !promptCfg.pinToPrimaryBar {
+                overflowPrompts.append(action)
+            } else {
+                primaryEligible.append(action)
+            }
+        }
+
+        // Build scored local contextual candidates combining Content Semantics + Source App + Editability + Language + Usage
+        struct ScoredCandidate {
+            let action: ActionDescriptor
+            let score: Int
+        }
+        var candidates: [ScoredCandidate] = []
+
+        if payload.primaryKind == .text {
+            if PluginParser.looksLikePluginSnippet(payload.text) {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.install_plugin",
+                        title: L("Install Plugin", "安装此插件"),
+                        icon: .sfSymbol("plus.circle.fill"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 100
+                ))
+            }
+            if let color = smart.color {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.color",
+                        title: color.hexString,
+                        icon: .sfSymbol("paintpalette"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true,
+                        hasSubmenu: true,
+                        swatchColorHex: color.hexString
+                    ),
+                    score: appCategory == .designOrMedia ? 99 : 98
+                ))
+            }
+            if let mathRes = smart.mathFormattedResult {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.math",
+                        title: "= \(mathRes)",
+                        icon: .sfSymbol("equal.square"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 97
+                ))
+            }
+            if smart.url != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.open_url",
+                        title: L("Open Link", "打开链接"),
+                        icon: .sfSymbol("safari"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 96
+                ))
+            }
+            if smart.existingLocalFileURL != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.reveal_file",
+                        title: L("Reveal in Finder", "在访达中显示"),
+                        icon: .sfSymbol("folder"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 95
+                ))
+            }
+            if smart.decodedJWTMarkdown != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.decode_jwt",
+                        title: L("Decode JWT", "解析 JWT"),
+                        icon: .sfSymbol("key.horizontal"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 94
+                ))
+            }
+            if smart.prettyJSON != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.format_json",
+                        title: L("Format JSON", "格式化 JSON"),
+                        icon: .sfSymbol("curlybraces"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 93
+                ))
+            }
+            if let tsText = smart.timestampFormatted {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.timestamp",
+                        title: tsText,
+                        icon: .sfSymbol("clock"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 92
+                ))
+            }
+            if let cronDesc = smart.cronDescription {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.cron",
+                        title: cronDesc,
+                        icon: .sfSymbol("clock"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 91
+                ))
+            }
+            if smart.decodedURLText != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.decode_url",
+                        title: L("URL Decode", "URL 解码"),
+                        icon: .sfSymbol("lock.open"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 90
+                ))
+            }
+            if smart.decodedBase64 != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.decode_base64",
+                        title: L("Base64 Decode", "Base64 解码"),
+                        icon: .sfSymbol("lock.open"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 90
+                ))
+            }
+            if smart.email != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.compose_email",
+                        title: L("Compose Email", "写邮件"),
+                        icon: .sfSymbol("envelope"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 89
+                ))
+            }
+            if smart.phoneNumber != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.call_phone",
+                        title: L("Call", "呼叫电话"),
+                        icon: .sfSymbol("phone"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 88
+                ))
+            }
+            if smart.cleanShellCommand != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.copy_clean_command",
+                        title: L("Copy Command", "去 $ 复制"),
+                        icon: .sfSymbol("terminal"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 87
+                ))
+            }
+            if let ident = smart.identifierTransform,
+               (appCategory == .ideOrCodeEditor || payload.isEditable) {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.toggle_identifier_case",
+                        title: ident.title,
+                        icon: .sfSymbol("textformat"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: appCategory == .ideOrCodeEditor ? 87 : 80
+                ))
+            }
+
+            // Plugins extend semantic recognition: one limited to specific content (eligibility already checked it) is a deterministic hit.
+            let specificPluginIDs = Set(pluginStore.plugins.filter(\.isContentSpecific).map { "plugin.\($0.id)" })
+            for action in eligible where specificPluginIDs.contains(action.id) {
+                var hit = action
+                hit.isContextualSpecial = true
+                candidates.append(ScoredCandidate(action: hit, score: 87))
+            }
+
+            // AI recognition sits below every deterministic hit (≥ 87) and above the soft heuristics below; appended
+            // before them so the stable sort lets it win the tie with 「合并断行复制」 in readers.
+            if !aiPicks.isEmpty {
+                let pool = Dictionary(aiRecognitionPool(for: payload, eligible: eligible, using: s).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                for (rank, id) in aiPicks.prefix(2).enumerated() {
+                    guard var pick = pool[id] else { continue }
+                    pick.isContextualSpecial = true
+                    candidates.append(ScoredCandidate(action: pick, score: Self.aiPickScore - rank))
+                }
+            }
+
+            if !payload.isEditable, !smart.isCodeOrError, TextTransformations.looksHardWrapped(String((payload.text ?? "").prefix(4000))) {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.join_lines_copy",
+                        title: L("Copy Joined Lines", "合并断行复制"),
+                        icon: .sfSymbol("text.justify.leading"),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: (appCategory == .browserOrReader || payload.source == .brushOCR) ? 86 : 81
+                ))
+            }
+
+            // App + Content + Language + Editability Promotions of Built-In / Prompt Actions (Zero AI Latency!)
+            if smart.singleLookupWord != nil, var lookup = eligibleByID["builtin.lookup"] {
+                lookup.isContextualSpecial = true
+                candidates.append(ScoredCandidate(action: lookup, score: smart.isForeignToSystemLocale ? 85 : 83))
+            }
+            if smart.isForeignToSystemLocale, var translate = eligibleByID["builtin.translate"] {
+                translate.isContextualSpecial = true
+                candidates.append(ScoredCandidate(action: translate, score: 84))
+            }
+            if payload.isEditable {
+                if smart.needsPanguSpacing {
+                    candidates.append(ScoredCandidate(
+                        action: ActionDescriptor(
+                            id: "special.pangu_spacing",
+                            title: L("Add CJK Spacing", "中英加空格"),
+                            icon: .sfSymbol("textformat"),
+                            category: .builtin,
+                            supportedKinds: [.text],
+                            isContextualSpecial: true
+                        ),
+                        score: 83
+                    ))
+                }
+                let textLen = payload.text?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0
+                if textLen >= 10, !smart.isCodeOrError, var polish = eligibleByID["prompt.polish"] {
+                    polish.isContextualSpecial = true
+                    let appBoost = (appCategory == .chatOrMail || appCategory == .notesOrWriting) ? 4 : 0
+                    candidates.append(ScoredCandidate(action: polish, score: 79 + appBoost))
+                } else if var cut = eligibleByID["builtin.cut"] {
+                    cut.isContextualSpecial = false
+                    candidates.append(ScoredCandidate(action: cut, score: 74))
+                }
+            } else {
+                // Read-only context: reading excerpts in Browser / PDF / Chat / OCR suggest 收藏 unless already inside the target note app!
+                let activeNoteBundles = s.activeNoteTarget.kind.associatedBundleIDs
+                let alreadyInsideActiveNoteApp = payload.sourceBundleID.map { activeNoteBundles.contains($0) } ?? false
+                if !alreadyInsideActiveNoteApp,
+                   (smart.isReadingExcerpt || payload.source == .brushOCR),
+                   var saveNote = eligibleByID["builtin.save_to_note"] {
+                    saveNote.isContextualSpecial = true
+                    let appBoost = (appCategory == .browserOrReader || appCategory == .chatOrMail || payload.source == .brushOCR) ? 4 : 0
+                    candidates.append(ScoredCandidate(action: saveNote, score: 78 + appBoost))
+                }
+                if appCategory == .terminal, var search = eligibleByID["builtin.search"] {
+                    search.isContextualSpecial = false
+                    candidates.append(ScoredCandidate(action: search, score: 75))
+                }
+            }
+        } else if payload.primaryKind == .image {
+            if payload.detectedQRCode != nil {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: "special.qr_code",
+                        title: L("Read QR Code", "识别二维码"),
+                        icon: .sfSymbol("qrcode.viewfinder"),
+                        category: .builtin,
+                        supportedKinds: [.image],
+                        isContextualSpecial: true
+                    ),
+                    score: 99
+                ))
+            }
+            if var saveNote = eligibleByID["builtin.save_to_note"] {
+                saveNote.isContextualSpecial = false
+                candidates.append(ScoredCandidate(action: saveNote, score: 76))
+            }
+        }
+
+        // Stable: equal scores keep insertion order, so ties resolve the same way every time.
+        candidates = candidates.enumerated()
+            .sorted { $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset }
+            .map(\.element)
+
+        // Enforce the 3 Design Principles:
+        // - `maxPrimary` (default 5) means `visibleActionSlots = maxPrimary - 1` (4 action slots + 1 `•••` = 5 primary items).
+        // - First `stableCoreCount = visibleActionSlots - 1` (3 slots) are LOCKED to the user's top custom-ordered actions (Copy stays at Slot 0!).
+        // - Slot `stableCoreCount` (the 4th action slot) is the dedicated Smart Contextual Slot!
+        // AI always sits last on the bar, right before •••, so it never shifts the buttons to its left.
+        let aiAction = primaryEligible.first { $0.id == "builtin.ask_ai" }
+        primaryEligible.removeAll { $0.id == "builtin.ask_ai" }
+        let coreSlots = Self.stableCoreCount(maxPrimaryActions: s.maxPrimaryActions) - (aiAction == nil ? 0 : 1)
+        let stableCoreCount = min(primaryEligible.count, max(1, coreSlots))
+        let aiMenu = AIOperationMenu.build(
+            kind: payload.primaryKind, text: payload.text, isEditable: payload.isEditable,
+            appCategory: appCategory, analysis: smart, userPrompts: s.promptActions
+        )
+
+        let stableCoreActions = Array(primaryEligible.prefix(stableCoreCount))
+        var placedIDs = Set(stableCoreActions.map(\.id))
+        if let aiAction { placedIDs.insert(aiAction.id) }
+
+        // Pick the single best Smart Slot action not already visible in `stableCoreActions`
+        var smartSlotAction: ActionDescriptor?
+        for cand in candidates where !placedIDs.contains(cand.action.id) {
+            smartSlotAction = cand.action
+            placedIDs.insert(cand.action.id)
+            break
+        }
+
+        // Nothing clearly matched: the slot simply holds the user's next action, so the bar looks the same every time.
+        // (Usage habits and AI guesses no longer fill it; the AI button already names its content-picked operation.)
+        if smartSlotAction == nil,
+           let nextInUserOrder = primaryEligible.dropFirst(stableCoreCount).first(where: { !placedIDs.contains($0.id) }) {
+            smartSlotAction = nextInUserOrder
+            placedIDs.insert(nextInUserOrder.id)
+        }
+
+        var orderedResult = stableCoreActions
+        if let smartSlotAction {
+            orderedResult.append(smartSlotAction)
+        }
+
+        // Overflow menu (`•••`): secondary `special.*` contextual actions first, then remaining user-ordered actions
+        for cand in candidates where cand.action.id.hasPrefix("special.") && !placedIDs.contains(cand.action.id) {
+            orderedResult.append(cand.action)
+            placedIDs.insert(cand.action.id)
+        }
+        for action in primaryEligible where !placedIDs.contains(action.id) {
+            orderedResult.append(action)
+            placedIDs.insert(action.id)
+        }
+        for action in overflowPrompts where !placedIDs.contains(action.id) {
+            orderedResult.append(action)
+            placedIDs.insert(action.id)
+        }
+        if let aiAction {
+            // Last visible button: after everything when it all fits, else right before what folds into •••.
+            let fitsWithoutOverflow = orderedResult.count + 1 <= s.maxPrimaryActions
+            let lastVisibleIndex = max(0, s.maxPrimaryActions - 2) // `primarySplit` shows maxPrimary − 1 before •••
+            orderedResult.insert(aiAction, at: fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
+        }
+
+        // The AI button names what it will do: the semantic suggestion when there is one, else「发给 AI」.
+        // Carried in `children` so the click (mouse or number key) runs exactly what the label says.
+        if let suggested = aiMenu.suggested, let i = orderedResult.firstIndex(where: { $0.id == "builtin.ask_ai" }) {
+            orderedResult[i].title = suggested.title
+            orderedResult[i].icon = suggested.icon
+            orderedResult[i].children = [suggested]
+        }
+        return orderedResult
+    }
+
+    static let aiPickScore = 86
+
+    nonisolated static func stableCoreCount(maxPrimaryActions: Int) -> Int {
+        max(1, max(2, max(3, maxPrimaryActions) - 1) - 1)
+    }
+
+    /// Safety filters, global disables, editability and plugin `when:` / `match:` first; folders then take one slot each.
+    private func eligibleActions(for payload: CapturePayload, analysis: SmartContentAnalysis, using s: AppSettings) -> [ActionDescriptor] {
+        let pluginsByID = Dictionary(pluginStore.plugins.map { ("plugin.\($0.id)", $0) }, uniquingKeysWith: { a, _ in a })
+        let unfoldered = buildAllConfigurableActions(using: s).filter { action in
+            guard !s.disabledActionIDs.contains(action.id) else { return false }
+            guard action.supportedKinds.contains(payload.primaryKind) else { return false }
+            if action.requiresEditable && !payload.isEditable {
+                return false
+            }
+            return pluginsByID[action.id]?.matches(payload.text, analysis: payload.primaryKind == .text ? analysis : nil) ?? true
+        }
+        return Self.resolveFolders(unfoldered, folders: s.actionFolders)
+    }
+
+    /// What AI recognition may pick: top-level eligible actions (folder members stay in their folder) plus the AI
+    /// operations when 「问 AI」 is enabled. New plugins and prompts join automatically.
+    private func aiRecognitionPool(for payload: CapturePayload, eligible: [ActionDescriptor], using s: AppSettings) -> [ActionDescriptor] {
+        var pool = eligible.filter { $0.category != .folder && $0.category != .aiMenu }
+        if eligible.contains(where: { $0.id == "builtin.ask_ai" }) {
+            let ops = AIOperationMenu.build(
+                kind: payload.primaryKind, text: nil, isEditable: payload.isEditable,
+                appCategory: .general, analysis: SmartContentAnalysis(), userPrompts: s.promptActions
+            )
+            pool += ops.common + ops.custom
+        }
+        var seen = Set<String>()
+        return pool.filter { seen.insert($0.id).inserted }
+    }
+
+    /// nil when AI recognition should not run: local semantics already recognized the content, or nothing is left to pick.
+    func aiRecognitionRequest(for payload: CapturePayload, analysis: SmartContentAnalysis, shown actions: [ActionDescriptor], using s: AppSettings) -> AIActionRecognizer.Request? {
+        guard payload.primaryKind == .text, let text = payload.text, analysis.singleLookupWord == nil,
+              !actions.contains(where: { $0.isContextualSpecial && ($0.id.hasPrefix("special.") || $0.id.hasPrefix("plugin.")) }) else { return nil }
+        let visible = Set(actions.prefix(Self.stableCoreCount(maxPrimaryActions: s.maxPrimaryActions)).map(\.id))
+        let pool = aiRecognitionPool(for: payload, eligible: eligibleActions(for: payload, analysis: analysis, using: s), using: s)
+            .filter { !visible.contains($0.id) }
+        let habits = pool
+            .map { ($0.title, s.localUsageScore(for: $0.id, sourceBundleID: payload.sourceBundleID)) }
+            .filter { $0.1 >= 2 }
+            .sorted { $0.1 > $1.1 }
+            .prefix(3)
+            .map(\.0)
+        return AIActionRecognizer.makeRequest(
+            text: text,
+            appCategory: SourceAppCategory.classify(bundleID: payload.sourceBundleID),
+            isEditable: payload.isEditable,
+            semanticTags: analysis.summaryTags,
+            habits: Array(habits),
+            candidates: pool.map { .init(id: $0.id, title: $0.title) }
+        )
+    }
+
+    /// Runs after the capsule is shown and only refines the smart slot, so the capsule never waits on a model.
+    private func startAIRecognition(payload: CapturePayload, analysis: SmartContentAnalysis, shown actions: [ActionDescriptor]) {
+        activeAIRecognitionTask?.cancel()
+        let engine = settings.smartDetection.aiEngine
+        guard engine != .off, settings.smartDetection.isEnabled,
+              let request = aiRecognitionRequest(for: payload, analysis: analysis, shown: actions, using: settings) else { return }
+        let provider = settings.apiProviders.first { $0.id == settings.activeAPIProviderID }
+        activeAIRecognitionTask = Task { @MainActor [weak self] in
+            // A capsule dismissed within this pause never reaches the model.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            let picks = await AIActionRecognizer.recognize(request, engine: engine, provider: provider)
+            guard let self, !Task.isCancelled, !picks.isEmpty else { return }
+            self.applyAIPicks(picks, payload: payload, analysis: analysis)
+        }
+    }
+
+    private func applyAIPicks(_ picks: [String], payload: CapturePayload, analysis: SmartContentAnalysis) {
+        guard let panel = selectionPanel, panel.isVisible, currentTransientPayload?.id == payload.id,
+              !panel.frame.contains(NSEvent.mouseLocation), // never swap a button under the pointer
+              capsuleKeyNavState.filterQuery == nil,
+              (capsuleKeyNavState.highlightedIndex ?? 0) == 0 else { return }
+        let updated = buildOrderedActions(for: payload, analysis: analysis, aiPicks: picks)
+        guard updated != capsuleKeyNavState.allActions else { return }
+        capsuleKeyNavState.allActions = updated
+        currentPrimaryActions = ActionDescriptor.primarySplit(updated, maxPrimaryCount: settings.maxPrimaryActions).primary
+    }
+
+    /// A folder takes one slot holding its eligible members; members leave the top level; empty folders vanish.
+    nonisolated static func resolveFolders(_ actions: [ActionDescriptor], folders: [ActionFolder]) -> [ActionDescriptor] {
+        guard !folders.isEmpty else { return actions }
+        let memberIDs = Set(folders.flatMap(\.actionIDs))
+        let byID = Dictionary(actions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return actions.compactMap { action in
+            guard action.category == .folder else {
+                return memberIDs.contains(action.id) ? nil : action
+            }
+            var folder = action
+            folder.children = folders.first { $0.id == action.id }?.actionIDs.compactMap { byID[$0] } ?? []
+            return folder.children.isEmpty ? nil : folder
+        }
+    }
+
+    private func sortActionsByUserOrder(_ actions: [ActionDescriptor], using targetSettings: AppSettings? = nil) -> [ActionDescriptor] {
+        let s = targetSettings ?? settings
+        let orderMap = Dictionary(
+            s.actionOrder.enumerated().map { ($1, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return actions.enumerated().sorted { lhs, rhs in
+            let lRank = orderMap[lhs.element.id] ?? (10_000 + lhs.offset)
+            let rRank = orderMap[rhs.element.id] ?? (10_000 + rhs.offset)
+            return lRank < rRank
+        }.map(\.element)
+    }
+
+    // MARK: - AI Routes Construction (Strictly Respects Explicit User Enablement + Custom Targets)
+
+    /// Keychain, LaunchServices and $PATH lookups for the AI menu, reused for a few seconds: every capsule builds the
+    /// menu, and these cost 10–35 ms of main-thread IPC. Settings edits change the keys; key edits bump the revision.
+    private struct AIRouteLookups {
+        var createdAt: TimeInterval
+        var keychainRevision: Int
+        var pathRevision: Int
+        var executables: [String: Bool] = [:]
+        var apiConfigured: [String: Bool] = [:]
+        var targetsInput: [CustomDesktopAITargetConfig]?
+        var targets: [DesktopAIAppTarget] = []
+    }
+    private var aiRouteLookups: AIRouteLookups?
+
+    public func buildAIRouteMenuItems(for payload: CapturePayload) -> [AIRouteMenuItem] {
+        var routes: [AIRouteMenuItem] = []
+        let material = AIRecipient.material(text: payload.text, hasImage: payload.imageURL != nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        let pathRev = LoginShellPathResolver.shared.revision
+        var lookups = aiRouteLookups ?? AIRouteLookups(createdAt: now, keychainRevision: KeychainStore.revision, pathRevision: pathRev)
+        if now - lookups.createdAt > 20 || lookups.keychainRevision != KeychainStore.revision || lookups.pathRevision != pathRev {
+            lookups = AIRouteLookups(createdAt: now, keychainRevision: KeychainStore.revision, pathRevision: pathRev)
+        }
+        defer { aiRouteLookups = lookups }
+
+        for cli in settings.cliConfigs where cli.isEnabled {
+            let path = cli.executableNameOrPath
+            let isResolved = lookups.executables[path] ?? {
+                let found = LoginShellPathResolver.shared.resolveExecutable(path) != nil
+                lookups.executables[path] = found
+                return found
+            }()
+            if isResolved || cli.kind == .custom {
+                routes.append(AIRouteMenuItem(
+                    id: "route.cli.\(cli.id)",
+                    title: cli.name,
+                    subtitle: "\(cli.displayMode.title) · \(AIRecipient.cli(cli.executableNameOrPath))",
+                    symbolName: cli.displayMode == .terminalSession ? "terminal.fill" : "apple.terminal",
+                    trustBadge: cli.trustBadge,
+                    material: material
+                ))
+            }
+        }
+
+        for api in settings.apiProviders {
+            if payload.primaryKind == .image && !api.supportsVision { continue }
+            let cacheKey = "\(api.id)|\(api.baseURL)|\(api.model)|\(api.requiresAPIKey)"
+            let ready = lookups.apiConfigured[cacheKey] ?? {
+                let ok = api.isConfigured
+                lookups.apiConfigured[cacheKey] = ok
+                return ok
+            }()
+            if ready {
+                routes.append(AIRouteMenuItem(
+                    id: "route.api.\(api.id)",
+                    title: "\(api.displayName) (\(api.model))",
+                    subtitle: L("Inline streaming · \(AIRecipient.endpoint(api.baseURL))", "原位流式回复 · \(AIRecipient.endpoint(api.baseURL))"),
+                    symbolName: "bolt.horizontal.circle",
+                    trustBadge: .isolatedPureQA,
+                    material: material
+                ))
+            }
+        }
+
+        if lookups.targetsInput != settings.customDesktopAITargets {
+            lookups.targets = DesktopAppAIRunner.discoverTargets(customTargets: settings.customDesktopAITargets)
+            lookups.targetsInput = settings.customDesktopAITargets
+        }
+        for appTarget in lookups.targets {
+            let isCustom = settings.customDesktopAITargets.contains(where: { $0.id == appTarget.id })
+            guard isCustom || settings.enabledDesktopAIAppBundleIDs.contains(appTarget.bundleID) else { continue }
+            let webHost = appTarget.webFallbackURL?.host ?? appTarget.name
+            routes.append(AIRouteMenuItem(
+                id: "route.app.\(appTarget.id)",
+                title: appTarget.name,
+                subtitle: !appTarget.isInstalledLocally
+                    ? L("Open \(webHost) in browser", "打开网页 \(webHost)")
+                    : DesktopAppAIRunner.newChatEntry(bundleID: appTarget.bundleID) == .clipboardOnly
+                        ? L("Copy and open \(appTarget.name)", "复制后唤起 \(appTarget.name)")
+                        : (settings.desktopAIAutoSubmit
+                            ? L("Open \(appTarget.name), start chat & send", "打开 \(appTarget.name) 新开对话并发送")
+                            : L("Open \(appTarget.name) & paste into new chat", "打开 \(appTarget.name) 新开对话并填入")),
+                symbolName: "arrow.up.forward.app",
+                trustBadge: .externalApp,
+                material: material
+            ))
+        }
+
+        return routes
+    }
+
+    public func buildAIOperationMenu(for payload: CapturePayload, analysis: SmartContentAnalysis) -> AIOperationMenu {
+        AIOperationMenu.build(
+            kind: payload.primaryKind,
+            text: payload.text,
+            isEditable: payload.isEditable,
+            appCategory: SourceAppCategory.classify(bundleID: payload.sourceBundleID),
+            analysis: analysis,
+            userPrompts: settings.promptActions
+        )
+    }
+
+    /// Why the last `pickDefaultAIRoute` returned nil, when there is something more specific to say than "no route".
+    private var aiRouteUnavailableNote: String?
+
+    /// The user's preferred route; if it is unavailable, the first other route, announced so the switch is never silent.
+    /// A local model (Ollama on localhost) is never swapped for a cloud route: the text would leave the Mac.
+    private func pickDefaultAIRoute(for payload: CapturePayload) -> AIRouteMenuItem? {
+        aiRouteUnavailableNote = nil
+        let all = buildAIRouteMenuItems(for: payload)
+        if let preferred = settings.defaultAIRoute(in: all) { return preferred }
+        let preferredName: String
+        switch settings.preferredAIRoute {
+        case .autoCLI:
+            preferredName = L("AI CLI", "命令行 AI")
+        case .directAPI:
+            let provider = settings.apiProviders.first(where: { $0.id == settings.activeAPIProviderID })
+            preferredName = provider?.displayName ?? L("Direct API", "直连 API")
+            if let provider, Self.isLoopbackAddress(provider.baseURL) {
+                aiRouteUnavailableNote = L(
+                    "Local model \"\(provider.displayName)\" is unreachable. To keep your content off the cloud, PopAllInOne did not switch channels. Start the local service or change the default channel in Settings.",
+                    "本地模型「\(provider.displayName)」不可用；为不把内容发到云端，没有改用其他通道。请先启动它，或在设置里换默认通道"
+                )
+                return nil
+            }
+        case .desktopApp:
+            preferredName = L("Desktop AI App", "桌面 AI 客户端")
+        }
+        guard let fallback = all.first else { return nil }
+        ToastHUDController.shared.show(
+            message: L("\(preferredName) is unavailable; using \"\(fallback.title)\" this time", "\(preferredName) 当前不可用，本次改用「\(fallback.title)」"),
+            symbol: "arrow.triangle.branch",
+            tint: .orange,
+            duration: 3.2
+        )
+        return fallback
+    }
+
+    private static func isLoopbackAddress(_ raw: String) -> Bool {
+        guard let host = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else { return false }
+        return host == "localhost" || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
+    }
+
+    // MARK: - Action Execution Dispatcher
+
+    public func executeAction(_ action: ActionDescriptor, on payload: CapturePayload, isFromPersistentImageCard: Bool) {
+        settings.recordLocalActionUsage(actionID: action.id, sourceBundleID: payload.sourceBundleID)
+
+        // Color converter and native share sheet pop menus/sheets before dismissing panel cleanly
+        if action.id == "special.color", let color = currentSmartAnalysis.color {
+            presentColorFormatMenu(color: color)
+            return
+        }
+        if action.id == "builtin.share" {
+            presentNativeShareSheet(for: payload, fromPersistentCard: isFromPersistentImageCard)
+            return
+        }
+        if action.category == .textTransformMenu, let text = payload.text {
+            NativeFloatingMenuHelper.shared.presentEntries(textTransformMenuEntries(isMultiline: text.contains("\n")) { [weak self] op in
+                if !isFromPersistentImageCard { self?.dismissSelectionPanel() }
+                self?.executeTextTransform(op, on: payload)
+            })
+            return
+        }
+        if action.category == .folder {
+            NativeFloatingMenuHelper.shared.presentEntries(action.children.map { child in
+                .init(title: child.title) { [weak self] in
+                    self?.executeAction(child, on: payload, isFromPersistentImageCard: isFromPersistentImageCard)
+                }
+            })
+            return
+        }
+
+        if !isFromPersistentImageCard {
+            dismissSelectionPanel()
+        }
+
+        switch action.id {
+        case "special.install_plugin":
+            handleSelectionPluginInstallAttempt(rawText: payload.text ?? "")
+            return
+
+        case "special.open_url":
+            if let url = currentSmartAnalysis.url ?? payload.detectedURL {
+                openRespectingModifiers(url)
+            }
+            return
+
+        case "special.compose_email":
+            if let email = currentSmartAnalysis.email, let url = URL(string: "mailto:\(email)") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+
+        case "special.call_phone":
+            if let phone = currentSmartAnalysis.phoneNumber {
+                let digits = phone.filter { $0.isNumber || $0 == "+" }
+                if let url = URL(string: "tel:\(digits)") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            return
+
+        case "special.reveal_file":
+            if let fileURL = currentSmartAnalysis.existingLocalFileURL {
+                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            }
+            return
+
+        case "special.timestamp":
+            if let date = currentSmartAnalysis.timestampDate, let formatted = currentSmartAnalysis.timestampFormatted {
+                let output = currentSmartAnalysis.timestampIsISOInput
+                    ? "\(Int(date.timeIntervalSince1970))"
+                    : formatted
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(output, forType: .string)
+                ToastHUDController.shared.show(message: L("Copied converted time: \(output)", "已复制转换时间：\(output)"), symbol: "clock.fill")
+            }
+            return
+
+        case "special.math":
+            if let result = currentSmartAnalysis.mathFormattedResult {
+                applyTransformedOrCopy(result, on: payload, toastPrefix: L("Result", "计算结果"))
+            }
+            return
+
+        case "special.format_json":
+            if let pretty = currentSmartAnalysis.prettyJSON {
+                if payload.isEditable && payload.originToken != nil {
+                    applyTransformedOrCopy(pretty, on: payload, toastPrefix: L("Format JSON", "格式化 JSON"))
+                } else {
+                    presentStaticResultInStreamingPanel(title: L("Formatted JSON", "JSON 格式化"), text: "```json\n\(pretty)\n```", payload: payload)
+                }
+            }
+            return
+
+        case "special.decode_jwt":
+            if let md = currentSmartAnalysis.decodedJWTMarkdown {
+                presentStaticResultInStreamingPanel(title: L("Decoded JWT (Offline)", "JWT 离线解析"), text: md, payload: payload)
+            }
+            return
+
+        case "special.decode_url":
+            if let decoded = currentSmartAnalysis.decodedURLText {
+                applyTransformedOrCopy(decoded, on: payload, toastPrefix: L("URL Decode", "URL 解码"))
+            }
+            return
+
+        case "special.decode_base64":
+            if let decoded = currentSmartAnalysis.decodedBase64 {
+                if decoded.count > 90 || decoded.contains("\n") {
+                    presentStaticResultInStreamingPanel(title: L("Base64 Decode", "Base64 解码"), text: "```\n\(decoded)\n```", payload: payload)
+                } else {
+                    applyTransformedOrCopy(decoded, on: payload, toastPrefix: L("Base64 Decode", "Base64 解码"))
+                }
+            }
+            return
+
+        case "special.cron":
+            if let cronDesc = currentSmartAnalysis.cronDescription {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(cronDesc, forType: .string)
+                ToastHUDController.shared.show(message: L("Copied Cron schedule: \(cronDesc)", "已复制 Cron 周期说明：\(cronDesc)"), symbol: "clock.fill")
+            }
+            return
+
+        case "special.copy_clean_command":
+            if let cleanCmd = currentSmartAnalysis.cleanShellCommand {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(cleanCmd, forType: .string)
+                ToastHUDController.shared.show(message: L("Copied command without prompt: \(cleanCmd.prefix(40))", "已去提示符复制命令：\(cleanCmd.prefix(40))"), symbol: "terminal.fill")
+            }
+            return
+
+        case "special.join_lines_copy":
+            let joined = TextTransformations.joinWrappedLines(payload.text ?? "")
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(joined, forType: .string)
+            ToastHUDController.shared.show(message: L("Copied with line breaks joined (use Copy for raw lines)", "已合并断行并复制（原文仍可用「复制」）"), symbol: "text.justify.leading")
+            return
+
+        case "special.toggle_identifier_case":
+            if let ident = currentSmartAnalysis.identifierTransform {
+                applyTransformedOrCopy(ident.result, on: payload, toastPrefix: ident.title)
+            }
+            return
+
+        case "special.pangu_spacing":
+            if let raw = payload.text {
+                let spaced = TextTransformations.apply(.panguSpacing, to: raw)
+                applyTransformedOrCopy(spaced, on: payload, toastPrefix: L("Add CJK Spacing", "中英加空格"))
+            }
+            return
+
+        case "special.qr_code":
+            if let qr = payload.detectedQRCode {
+                if let url = URL(string: qr), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+                    openRespectingModifiers(url)
+                    ToastHUDController.shared.show(message: L("Opened QR code link", "已打开二维码链接"))
+                } else {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(qr, forType: .string)
+                    ToastHUDController.shared.show(message: L("Copied QR code text: \(qr.prefix(36))", "已复制二维码内容：\(qr.prefix(36))"))
+                }
+            }
+            return
+
+        case "builtin.copy":
+            if let text = payload.text {
+                let pb = NSPasteboard.general
+                // PopClip power-user shortcut: Shift+Click Copy appends to existing clipboard, NEVER leaking concealed password-manager entries!
+                let isShiftAppend = NSEvent.modifierFlags.contains(.shift)
+                let isConcealedClipboard = pb.types?.contains(PasteboardMarkers.concealed) == true
+                if isShiftAppend, !isConcealedClipboard, let existing = pb.string(forType: .string), !existing.isEmpty {
+                    let combined = existing + "\n" + text
+                    pb.clearContents()
+                    pb.setString(combined, forType: .string)
+                    ToastHUDController.shared.show(message: L("Appended to clipboard (⇧-click)", "已追加复制到剪贴板（⇧ 点击）"))
+                } else {
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                    ToastHUDController.shared.show(message: L("Copied text", "已复制文本"))
+                }
+            }
+            return
+
+        case "builtin.copy_quote":
+            guard let text = payload.text, !text.isEmpty else { return }
+            let plain = NSEvent.modifierFlags.contains(.option)
+            dismissSelectionPanel()
+            Task { @MainActor in
+                let source = await AXService.shared.sourceReference(for: payload.originToken)
+                let quote = plain ? QuoteFormatter.plain(text, source: source) : QuoteFormatter.markdown(text, source: source)
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(quote, forType: .string)
+                ToastHUDController.shared.show(
+                    message: source == nil
+                        ? L("No source URL found; copied quoted text only", "未找到可靠来源，已只复制引用正文")
+                        : (plain
+                            ? L("Copied plain-text quote with source", "已复制带来源的纯文本引用")
+                            : L("Copied Markdown quote (⌥-click for plain text)", "已复制 Markdown 引用（⌥ 点击为纯文本）")),
+                    symbol: "quote.opening"
+                )
+            }
+            return
+
+        case "builtin.cut":
+            if let text = payload.text {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                guard pb.setString(text, forType: .string) else {
+                    ToastHUDController.shared.show(message: L("Copy failed; original text was not deleted", "复制失败，未删除原文"), symbol: "exclamationmark.circle")
+                    return
+                }
+                Task { @MainActor in
+                    let outcome = await AXService.shared.safelyDeleteOriginalSelectionForCut(token: payload.originToken)
+                    if case .failedPreservingClipboard(let reason) = outcome {
+                        ToastHUDController.shared.show(message: reason, symbol: "exclamationmark.circle")
+                    }
+                }
+            }
+            return
+
+        case "builtin.paste":
+            if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                Task { @MainActor in
+                    let res = await AXService.shared.safelyReplaceOriginalSelection(token: payload.originToken, with: clip)
+                    if case .copiedBecauseContextChanged(let msg) = res {
+                        ToastHUDController.shared.show(message: msg, symbol: "exclamationmark.circle")
+                    }
+                }
+            }
+            return
+
+        case "builtin.copy_image":
+            if let url = payload.imageURL, let img = recentCaptures.loadNSImage(at: url) {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.writeObjects([img])
+                ToastHUDController.shared.show(message: L("Copied image to clipboard", "图片已复制到剪贴板"))
+            }
+            return
+
+        case "builtin.extract_ocr":
+            if let url = payload.imageURL,
+               let nsImage = recentCaptures.loadNSImage(at: url),
+               let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                let ocrProvider = settings.activeOCRProvider
+                let apiProviders = settings.apiProviders
+                let activeAPIID = settings.activeAPIProviderID
+                let targetPayloadID = payload.id
+                let expectedImageURL = url
+                let expectedAnchor = self.topImagePanel?.frame ?? payload.anchorRectOnScreen
+                ocrExtractGenerationID &+= 1
+                let myGenID = ocrExtractGenerationID
+
+                Task { @MainActor in
+                    do {
+                        let extracted = try await OCRServiceRouter.recognizeFullImage(
+                            cgImage: cgImage,
+                            provider: ocrProvider,
+                            apiProviders: apiProviders,
+                            activeAPIProviderID: activeAPIID
+                        )
+                        // Discard obsolete completion if user navigated, closed top card, applied redaction (imageURL changed), or started another extraction!
+                        guard self.ocrExtractGenerationID == myGenID else { return }
+                        if isFromPersistentImageCard {
+                            let stillShowingSameRevision = self.activeTopImageIndex >= 0
+                                && self.activeTopImageIndex < self.topImageStack.count
+                                && self.topImageStack[self.activeTopImageIndex].id == targetPayloadID
+                                && self.topImageStack[self.activeTopImageIndex].imageURL == expectedImageURL
+                            guard stillShowingSameRevision else { return }
+                        }
+                        if extracted.isEmpty {
+                            ToastHUDController.shared.show(message: L("No text detected in image", "图片中未识别到文字"), symbol: "text.magnifyingglass")
+                        } else {
+                            let anchor = self.topImagePanel?.frame ?? expectedAnchor
+                            let ocrPayload = CapturePayload(
+                                source: .brushOCR,
+                                text: extracted,
+                                fallbackImageURL: url,
+                                fallbackImageSize: payload.imageSize,
+                                isEditable: false,
+                                sourceBundleID: payload.sourceBundleID,
+                                sourceAppName: payload.sourceAppName,
+                                anchorRectOnScreen: anchor,
+                                screenFrame: payload.screenFrame
+                            )
+                            self.presentSelectionOrOCRCapsule(payload: ocrPayload, requiredOCRGeneration: myGenID)
+                        }
+                    } catch {
+                        guard self.ocrExtractGenerationID == myGenID else { return }
+                        ToastHUDController.shared.show(
+                            message: L("OCR failed: \(error.localizedDescription)", "OCR 提取失败：\(error.localizedDescription)"),
+                            symbol: "exclamationmark.triangle",
+                            tint: .orange,
+                            duration: 3.2
+                        )
+                    }
+                }
+            }
+            return
+
+        case "builtin.translate":
+            presentTranslationPanel(for: payload)
+            return
+
+        case "builtin.pin_image":
+            if let url = payload.imageURL {
+                let pt = topImagePanel.map { CGPoint(x: $0.frame.minX, y: $0.frame.minY) }
+                PinnedImageManager.shared.pinImage(at: url, initialScreenPoint: pt)
+                if isFromPersistentImageCard {
+                    closeCurrentTopImageCardItem()
+                }
+            }
+            return
+
+        case "builtin.save_image":
+            if let url = payload.imageURL {
+                saveImageWithPanel(from: url)
+            }
+            return
+
+        case "builtin.search":
+            executeSearch(with: settings.activeSearchEngine, on: payload)
+            return
+
+        case "builtin.save_to_note":
+            executeSaveToNote(target: settings.activeNoteTarget, on: payload)
+            return
+
+        case "builtin.lookup":
+            guard let text = payload.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+            if let word = DictionaryLookup.singleWord(in: text) {
+                showDictionaryOverlay(word, near: payload.anchorRectOnScreen)
+            } else if let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+               let url = URL(string: "dict://\(encoded)") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+
+        case "builtin.speak":
+            if let text = payload.text, !text.isEmpty {
+                TTSServicePlayer.shared.speak(text: text, provider: settings.activeTTSProvider)
+            }
+            return
+
+        case "special.manage_ai_prompts":
+            SettingsWindowController.shared.open(tab: SettingsWindowController.providersTab, providerSubTab: .ai)
+            return
+
+        case "builtin.ask_ai":
+            if let suggested = action.children.first {
+                executeAction(suggested, on: payload, isFromPersistentImageCard: isFromPersistentImageCard)
+                return
+            }
+            // Bare text carries no instruction, so it goes into the preferred (or first) AI app's input box; other routes only as fallback.
+            let routes = buildAIRouteMenuItems(for: payload)
+            let preferredApp = routes.first(where: { $0.id == "route.app.\(settings.preferredDesktopAIAppID)" })
+                ?? routes.first(where: { $0.id.hasPrefix("route.app.") })
+            if let route = preferredApp ?? pickDefaultAIRoute(for: payload) {
+                executeAIRoute(route, on: payload, customPromptTemplate: nil)
+            } else {
+                ToastHUDController.shared.show(
+                    message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Configure one in Settings › AI & Services › AI Connections.", "尚未启用可用 AI 通道，请在「设置 › AI 与服务 › AI 连接」中配置"),
+                    symbol: "sparkles"
+                )
+                SettingsWindowController.shared.open(tab: SettingsWindowController.providersTab, providerSubTab: .ai)
+            }
+            return
+
+        default:
+            break
+        }
+
+        // Custom Prompt Action Buttons and the AI hover menu's shipped operations
+        if let promptAction = AIOperationMenu.prompt(id: action.id, userPrompts: settings.promptActions, overrides: settings.aiPromptOverrides) {
+            if let route = pickDefaultAIRoute(for: payload) {
+                executeAIRoute(route, on: payload, customPromptTemplate: promptAction.promptTemplate, customTitle: promptAction.displayTitle)
+            } else {
+                ToastHUDController.shared.show(
+                    message: aiRouteUnavailableNote ?? L("No AI channel enabled yet.", "尚未启用可用 AI 通道"),
+                    symbol: "exclamationmark.triangle"
+                )
+            }
+            return
+        }
+
+        // Installed Custom Plugins
+        if action.id.hasPrefix("plugin.") {
+            let pid = String(action.id.dropFirst("plugin.".count))
+            if let plugin = pluginStore.plugins.first(where: { $0.id == pid }) {
+                runInstalledPlugin(plugin, on: payload)
+            }
+        }
+    }
+
+    // MARK: - Search, Text Transform, Color Menu & Native Share Helpers
+
+    /// Modifier clicks (PopClip 2024.3): ⌥ wraps the query in quotes for an exact-phrase search; ⇧ opens web searches in the background.
+    /// Search APIs (Firecrawl / Tavily / Exa / Brave / Serper / Custom REST) run in-place and render native results in a floating panel.
+    private func executeSearch(with engine: SearchEngineConfig, on payload: CapturePayload) {
+        // `activeSearchEngine` only hands back an unusable engine when no engine is both enabled and configured.
+        guard engine.isUsable else {
+            ToastHUDController.shared.show(
+                message: L("No search engine available. Enable and configure one in Settings › AI & Services › Search.", "没有可用的搜索引擎，请在「设置 › AI 与服务 › 搜索引擎」里启用并完成配置"),
+                symbol: "magnifyingglass",
+                tint: .orange,
+                duration: 3.2
+            )
+            return
+        }
+        guard let raw = payload.text else { return }
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let text = NSEvent.modifierFlags.contains(.option) ? "\"\(cleaned)\"" : cleaned
+
+        if engine.isAPI {
+            presentSearchPanel(query: text, engine: engine, near: payload)
+            return
+        }
+
+        guard let url = engine.buildURL(for: text) else { return }
+        openRespectingModifiers(url)
+    }
+
+    /// ⇧-click opens links and searches without stealing focus, so reading is not interrupted.
+    private func openRespectingModifiers(_ url: URL) {
+        guard NSEvent.modifierFlags.contains(.shift) else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.open(url, configuration: config)
+        ToastHUDController.shared.show(message: L("Opened in background (⇧-click)", "已在后台打开（⇧ 点击）"), symbol: "arrow.up.forward.square")
+    }
+
+    private func showAllNoteTargetsDisabledToast() {
+        ToastHUDController.shared.show(
+            message: L("All note targets are disabled. Enable one in Settings › AI & Services › Notes.", "所有笔记工具都已关闭，请在「设置 › AI 与服务 › 笔记同步」里启用一个"),
+            symbol: "note.text",
+            tint: .orange,
+            duration: 3.2
+        )
+    }
+
+    private func showNoteSaveError(_ error: Error) {
+        guard let err = error as? NoteIntegrationError else {
+            ToastHUDController.shared.show(
+                message: L("Save failed: \(error.localizedDescription)", "收藏失败：\(error.localizedDescription)"),
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange,
+                duration: 3.4
+            )
+            return
+        }
+        ToastHUDController.shared.show(message: err.localizedDescription, symbol: "exclamationmark.triangle.fill", tint: .orange, duration: 3.6)
+        switch err {
+        case .missingLocalDirectory, .missingNotionCredentials, .invalidNotionTargetID:
+            SettingsWindowController.shared.open(tab: SettingsWindowController.providersTab, providerSubTab: .notes)
+        default:
+            break
+        }
+    }
+
+    private func executeSaveToNote(target: NoteTargetConfig, on payload: CapturePayload) {
+        guard target.isEnabled else {
+            showAllNoteTargetsDisabledToast()
+            return
+        }
+        settings.recordLocalActionUsage(actionID: "builtin.save_to_note", sourceBundleID: payload.sourceBundleID)
+        let includeMeta = settings.includeSourceMetadataInNotes
+        Task { @MainActor in
+            do {
+                let msg: String
+                // A selection that is only a link: save that whole page as its own note (source in its frontmatter).
+                if let pageURL = WebClipService.clipURL(fromSelection: payload.text),
+                   WebClipService.supportedKinds.contains(target.kind) {
+                    let hostLabel = pageURL.host ?? L("webpage", "网页")
+                    ToastHUDController.shared.show(
+                        message: L("Clipping article from \"\(hostLabel)\"…", "正在抓取「\(hostLabel)」正文…"),
+                        symbol: "bookmark",
+                        duration: 2.4
+                    )
+                    let article = try await WebClipService.fetch(pageURL)
+                    msg = try await NoteIntegrationService.saveWebClip(article, to: target)
+                } else {
+                    // Anything else: the passage itself, with the page it came from as its source line.
+                    let source = includeMeta ? await AXService.shared.sourceReference(for: payload.originToken) : nil
+                    msg = try await NoteIntegrationService.save(payload: payload, to: target, includeSourceMetadata: includeMeta, source: source)
+                }
+                ToastHUDController.shared.show(message: msg, symbol: "checkmark.circle.fill", duration: 2.8)
+            } catch {
+                self.showNoteSaveError(error)
+            }
+        }
+    }
+
+    private func executeTextTransform(_ op: TextTransformOperation, on payload: CapturePayload) {
+        guard let raw = payload.text else { return }
+        Task { @MainActor in
+            // Sorting, regex and Pangu passes over a long log can take a while: keep them off the main thread.
+            let transformed = await Task.detached(priority: .userInitiated) { TextTransformations.apply(op, to: raw) }.value
+            // Guard against erasing non-empty selections with empty or no-op identifier transforms (e.g. emoji/punctuation -> snake_case)
+            if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ToastHUDController.shared.show(
+                    message: L("Selection has no characters convertible to \"\(op.title)\"", "选中内容不包含可转换为「\(op.title)」的有效字符"),
+                    symbol: "info.circle"
+                )
+                return
+            }
+            self.applyTransformedOrCopy(transformed, on: payload, toastPrefix: op.title)
+        }
+    }
+
+    private func applyTransformedOrCopy(_ output: String, on payload: CapturePayload, toastPrefix: String) {
+        if payload.isEditable, let token = payload.originToken {
+            Task { @MainActor in
+                let outcome = await AXService.shared.safelyReplaceOriginalSelection(token: token, with: output)
+                switch outcome {
+                case .replacedInPlace:
+                    ToastHUDController.shared.show(message: L("Replaced in place (\(toastPrefix))", "已原地替换（\(toastPrefix)）"))
+                case .copiedBecauseContextChanged(let msg):
+                    ToastHUDController.shared.show(message: msg, symbol: "shield.lefthalf.filled")
+                }
+            }
+        } else {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(output, forType: .string)
+            let preview = output.count > 36 ? String(output.prefix(36)) + "…" : output
+            ToastHUDController.shared.show(message: L("Copied \(toastPrefix): \(preview)", "已复制 \(toastPrefix)：\(preview)"))
+        }
+    }
+
+    private func showDictionaryOverlay(_ word: String, near anchor: CGRect) {
+        // AppKit closes the overlay when its host is ordered out. Keep a click-through
+        // host at the selection after the action bar and its keyboard monitor are gone.
+        let font = NSFont.systemFont(ofSize: 14)
+        let text = NSAttributedString(string: word, attributes: [.font: font])
+        let size = text.size()
+        let center = CGPoint(x: anchor.midX, y: anchor.midY)
+        let visible = AXService.screenContaining(appKitPoint: center)?.visibleFrame ?? NSScreen.main?.visibleFrame ?? anchor
+        let frame = CGRect(
+            x: max(visible.minX, min(center.x - size.width / 2, visible.maxX - size.width)),
+            y: max(visible.minY, min(center.y - size.height / 2, visible.maxY - size.height)),
+            width: size.width, height: size.height
+        )
+        let panel = FloatingTransientPanel(contentRect: frame)
+        panel.ignoresMouseEvents = true
+        lookupPanel = panel
+        panel.orderFrontRegardless()
+        panel.contentView?.showDefinition(
+            for: text, range: NSRange(location: 0, length: text.length),
+            options: [.presentationType: NSView.DefinitionPresentationType.overlay]
+        ) { _ in NSPoint(x: 0, y: -font.descender) }
+    }
+
+    /// Lists every action this payload may show; picking one pins or unpins it for the source app.
+    /// NSMenu type-select doubles as the search box.
+    /// 「在句中解释」: sends only the containing sentence and the term to the user's default AI route.
+    public func explainInSentence(term: String, source: TranslationSessionViewModel) {
+        let word = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sentence = SentenceContext.sentence(containing: word, in: source.sourceText) else {
+            // Only a bare word: keep the system dictionary, never guess a context or read the page.
+            if let encoded = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed), !word.isEmpty,
+               let url = URL(string: "dict://\(encoded)") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        var payload = source.payload
+        payload.text = sentence
+        payload.imageURL = nil
+        payload.isEditable = false
+        payload.originToken = nil
+        guard let route = pickDefaultAIRoute(for: payload) else {
+            ToastHUDController.shared.show(
+                message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Enable one in Settings first.", "还没有可用的 AI 通道，请先在设置中启用"),
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange
+            )
+            return
+        }
+        executeAIRoute(
+            route,
+            on: payload,
+            customPromptTemplate: SentenceContext.prompt(term: word, sentence: sentence),
+            customTitle: L("Explain in Context", "句中解释")
+        )
+    }
+
+    public func repeatLastOCRRegion() {
+        Task { await brushController.rerunLastOCRRegion() }
+    }
+
+    private func presentColorFormatMenu(color: DetectedColorValue) {
+        let copyVal: (String, String) -> Void = { [weak self] label, value in
+            self?.dismissSelectionPanel()
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(value, forType: .string)
+            ToastHUDController.shared.show(message: L("Copied \(label): \(value)", "已复制 \(label)：\(value)"), symbol: "paintpalette.fill")
+        }
+        NativeFloatingMenuHelper.shared.presentEntries([
+            .init(title: L("Copy HEX", "复制 HEX"), subtitle: color.hexString, symbol: "number") { copyVal("HEX", color.hexString) },
+            .init(title: L("Copy RGB", "复制 RGB"), subtitle: color.rgbString, symbol: "paintpalette") { copyVal("RGB", color.rgbString) },
+            .init(title: L("Copy HSL", "复制 HSL"), subtitle: color.hslString, symbol: "circle.lefthalf.filled") { copyVal("HSL", color.hslString) },
+            .init(title: L("Copy OKLCH", "复制 OKLCH"), subtitle: color.oklchString, symbol: "circle.hexagongrid") { copyVal("OKLCH", color.oklchString) },
+            .init(title: L("Copy SwiftUI Color", "复制 SwiftUI Color"), subtitle: color.swiftUIString, symbol: "swift") { copyVal("SwiftUI", color.swiftUIString) }
+        ])
+    }
+
+    private func presentNativeShareSheet(for payload: CapturePayload, fromPersistentCard: Bool) {
+        var items: [Any] = []
+        if payload.primaryKind == .image, let url = payload.imageURL, let img = recentCaptures.loadNSImage(at: url) {
+            items.append(img)
+        } else if let text = payload.text, !text.isEmpty {
+            items.append(text)
+        }
+        guard !items.isEmpty else { return }
+
+        let anchorWindow = fromPersistentCard ? topImagePanel : selectionPanel
+        guard let view = anchorWindow?.contentView else {
+            if let text = payload.text {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+            return
+        }
+        let picker = NSSharingServicePicker(items: items)
+        let localRect = CGRect(x: view.bounds.midX - 10, y: view.bounds.midY - 10, width: 20, height: 20)
+        picker.show(relativeTo: localRect, of: view, preferredEdge: .minY)
+    }
+
+    // MARK: - Dedicated Bob-Style Translation Window
+
+    private func presentTranslationPanel(for payload: CapturePayload) {
+        dismissTranslationPanel()
+        let vm = TranslationSessionViewModel(payload: payload, settings: settings)
+        self.activeTranslationVM = vm
+        self.lastTranslationAnchorPayload = payload
+        presentTranslationPanel(vm: vm, near: payload)
+        vm.runTranslation(settings: settings)
+    }
+
+    public func presentPreviewTranslation(payload: CapturePayload) {
+        dismissTranslationPanel()
+        let vm = TranslationSessionViewModel(payload: payload, settings: settings)
+        vm.setPreviewResult(
+            translated: "PopAllInOne is a native macOS productivity tool featuring Liquid Glass aesthetics, single-stroke desktop brush OCR, and customizable service providers.",
+            detectedCode: "zh-Hans"
+        )
+        self.activeTranslationVM = vm
+        self.lastTranslationAnchorPayload = payload
+        presentTranslationPanel(vm: vm, near: payload)
+    }
+
+    private func presentTranslationPanel(vm: TranslationSessionViewModel, near payload: CapturePayload) {
+        let panel = FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 450, height: 260))
+        panel.onCloseRequest = { [weak self, weak panel] in
+            guard let self, self.translationPanel === panel else { return }
+            self.dismissTranslationPanel()
+        }
+        let view = TranslationPopoverView(
+            vm: vm,
+            settings: settings,
+            onClose: { [weak self] in
+                self?.dismissTranslationPanel()
+            },
+            onSaveToNote: { [weak self] combined in
+                guard let self else { return }
+                var notePayload = vm.payload
+                notePayload.text = combined
+                self.executeSaveToNote(target: self.settings.activeNoteTarget, on: notePayload)
+            }
+        )
+        let hosting = FirstMouseHostingView(rootView: view)
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+
+        let screen = AXService.screenContaining(appKitPoint: CGPoint(x: payload.anchorRectOnScreen.midX, y: payload.anchorRectOnScreen.midY))
+            ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? payload.screenFrame
+
+        let x = min(max(payload.anchorRectOnScreen.midX - size.width * 0.5, visible.minX + 10), visible.maxX - size.width - 10)
+        var y = payload.anchorRectOnScreen.minY - size.height - 6
+        if y < visible.minY + 12 {
+            y = min(visible.maxY - size.height - 12, payload.anchorRectOnScreen.maxY + 8)
+        }
+
+        panel.setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: true)
+        panel.contentView = hosting
+        panel.orderFrontRegardless()
+        self.translationPanel = panel
+    }
+
+    // MARK: - Security-Graded Plugin Selection & Package Install
+
+    /// Opens `.paio` files from Finder, a browser download, drag-and-drop, or the Workshop picker.
+    /// Every plugin goes through the mandatory full-source review window before it is saved.
+    public func importPluginPackageFiles(_ urls: [URL]) {
+        var errors: [String] = []
+        for url in urls where url.isFileURL {
+            do {
+                let file = try PluginPackageIO.load(from: url)
+                PluginReviewWindowController.shared.presentReview(for: file.plugin, source: file.source)
+            } catch {
+                errors.append(L("\(url.lastPathComponent): \(error.localizedDescription)", "\(url.lastPathComponent)：\(error.localizedDescription)"))
+            }
+        }
+        if let firstError = errors.first {
+            let suffix = errors.count > 1
+                ? L(" (\(errors.count - 1) more failed)", "（另有 \(errors.count - 1) 个文件失败）")
+                : ""
+            ToastHUDController.shared.show(
+                message: L("Cannot install \(firstError)\(suffix)", "无法安装 \(firstError)\(suffix)"),
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange,
+                duration: 4.0
+            )
+        }
+    }
+
+    private func handleSelectionPluginInstallAttempt(rawText: String) {
+        do {
+            let declarativePlugin = try PluginParser.parseForSelectionInstall(rawText)
+            if let onShowPluginReviewDialog {
+                onShowPluginReviewDialog(declarativePlugin, .selectionSnippet)
+            } else {
+                PluginReviewWindowController.shared.presentReview(for: declarativePlugin, source: .selectionSnippet)
+            }
+        } catch let PluginParseError.scriptBlockedFromSelectionInstall(scriptPlugin) {
+            ToastHUDController.shared.show(
+                message: L(
+                    "Script plugins cannot be installed directly from selection; opened in Plugins so you can inspect the code before saving",
+                    "含脚本的插件不能划选安装，已在插件页打开，看过代码后可以保存"
+                ),
+                symbol: "lock.shield.fill",
+                duration: 3.8
+            )
+            onOpenSettingsTab?(SettingsWindowController.workshopTab, scriptPlugin.rawSource)
+        } catch {
+            ToastHUDController.shared.show(
+                message: error.localizedDescription,
+                symbol: "exclamationmark.triangle.fill",
+                duration: 3.2
+            )
+        }
+    }
+
+    private func runInstalledPlugin(_ plugin: PluginDefinition, on payload: CapturePayload) {
+        switch plugin.execution {
+        case .openURL(let template):
+            if let url = PluginRunner.renderURLTemplate(template, text: payload.text ?? "") {
+                NSWorkspace.shared.open(url)
+            } else {
+                ToastHUDController.shared.show(message: L("Invalid URL template", "无效的 URL 模板"), symbol: "exclamationmark.triangle")
+            }
+
+        case .aiPrompt(let template):
+            if let route = pickDefaultAIRoute(for: payload) {
+                executeAIRoute(route, on: payload, customPromptTemplate: template.replacingOccurrences(of: PluginParser.placeholder, with: "{{input}}"), customTitle: plugin.name)
+            } else {
+                ToastHUDController.shared.show(
+                    message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Enable one in Settings first.", "还没有可用的 AI 通道，请先在设置中启用"),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: .orange
+                )
+            }
+
+        case .shell, .python, .appleScript, .javaScript:
+            Task { @MainActor in
+                do {
+                    let output = try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload)
+                    await self.handlePluginOutput(output, mode: plugin.outputHandling, pluginName: plugin.name, payload: payload)
+                } catch {
+                    ToastHUDController.shared.show(message: error.localizedDescription, symbol: "xmark.octagon.fill", duration: 3.5)
+                }
+            }
+        }
+    }
+
+    private func handlePluginOutput(_ output: String, mode: PluginOutputHandling, pluginName: String, payload: CapturePayload) async {
+        switch mode {
+        case .none:
+            ToastHUDController.shared.show(message: L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成"))
+        case .copy:
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(output, forType: .string)
+            ToastHUDController.shared.show(message: L("\"\(pluginName)\" output copied to clipboard", "「\(pluginName)」输出已复制到剪贴板"))
+        case .replace:
+            let outcome = await AXService.shared.safelyReplaceOriginalSelection(token: payload.originToken, with: output)
+            if case .copiedBecauseContextChanged(let reason) = outcome {
+                ToastHUDController.shared.show(message: reason, symbol: "shield.lefthalf.filled")
+            } else {
+                ToastHUDController.shared.show(message: L("Replaced original text", "已替换原文"))
+            }
+        case .toast:
+            let msg = output.isEmpty ? L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成") : String(output.prefix(120))
+            ToastHUDController.shared.show(message: msg)
+        case .panel:
+            presentStaticResultInStreamingPanel(title: pluginName, text: output, payload: payload)
+        }
+    }
+
+    // MARK: - AI Route Execution
+
+    public func executeAIRoute(
+        _ route: AIRouteMenuItem,
+        on payload: CapturePayload,
+        customPromptTemplate: String?,
+        customTitle: String? = nil,
+        secretsReviewed: Bool = false
+    ) {
+        // Suspected keys / tokens / passwords never leave silently: mask (default) or send as is, by explicit choice.
+        if !secretsReviewed, let text = payload.text {
+            let (masked, count) = SensitiveImageDetector.maskSecrets(in: text)
+            if count > 0 {
+                let maskToken = SensitiveImageDetector.maskPlaceholder
+                NativeFloatingMenuHelper.shared.presentEntries([
+                    .header(L("Selection contains \(count) suspected secret(s)", "选中内容含 \(count) 处疑似密钥或密码")),
+                    .init(
+                        title: L("Redact and Send", "遮盖后发送"),
+                        subtitle: L("Replace with \(maskToken) and send to \(route.title)", "替换为 \(maskToken)，发给 \(route.title)"),
+                        symbol: "eye.slash"
+                    ) { [weak self] in
+                        var safe = payload
+                        safe.text = masked
+                        self?.executeAIRoute(route, on: safe, customPromptTemplate: customPromptTemplate, customTitle: customTitle, secretsReviewed: true)
+                    },
+                    .init(title: L("Send Unmodified", "仍然原样发送"), subtitle: route.subtitle, symbol: "exclamationmark.triangle") { [weak self] in
+                        self?.executeAIRoute(route, on: payload, customPromptTemplate: customPromptTemplate, customTitle: customTitle, secretsReviewed: true)
+                    }
+                ])
+                return
+            }
+        }
+        let initialPrompt = composePrompt(payload: payload, template: customPromptTemplate)
+
+        if route.id.hasPrefix("route.app.") {
+            let targetID = String(route.id.dropFirst("route.app.".count))
+            if let target = DesktopAppAIRunner.discoverTargets(customTargets: settings.customDesktopAITargets).first(where: { $0.id == targetID }) {
+                // 预设 Prompt 或开了「自动发送」：带指令新开对话直接发送；否则只把原文填进输入框
+                let autoSubmit = customPromptTemplate != nil || settings.desktopAIAutoSubmit
+                DesktopAppAIRunner.send(
+                    text: autoSubmit ? initialPrompt : (payload.text ?? ""),
+                    imageURL: payload.imageURL,
+                    autoSubmit: autoSubmit,
+                    to: target
+                )
+            }
+            return
+        }
+
+        if route.id.hasPrefix("route.cli.") {
+            let cliID = String(route.id.dropFirst("route.cli.".count))
+            guard let cli = settings.cliConfigs.first(where: { $0.id == cliID && $0.isEnabled }) else {
+                ToastHUDController.shared.show(
+                    message: L("Selected AI CLI tool is disabled or missing. Enable it in Settings first.", "所选 AI CLI 工具已停用或不存在，请在设置中确认后启用"),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: .orange
+                )
+                return
+            }
+
+            if cli.displayMode == .terminalSession {
+                do {
+                    try CLIAIRunner.launchInTerminal(
+                        cli: cli,
+                        prompt: initialPrompt,
+                        imageURL: payload.imageURL,
+                        preferredTerminalBundleID: settings.preferredTerminalBundleID
+                    )
+                } catch {
+                    ToastHUDController.shared.show(message: error.localizedDescription, symbol: "exclamationmark.triangle")
+                }
+                return
+            }
+
+            let title = customTitle.map { "\($0) · \(cli.name)" } ?? cli.name
+            let expectedExec = cli.executableNameOrPath
+            let expectedTemplate = cli.customCommandTemplate
+            let expectedMode = cli.displayMode
+            let vm = StreamingSessionViewModel(channelTitle: title, trustBadge: cli.trustBadge, payload: payload)
+            vm.runnerClosure = { [weak self] messages, onChunk in
+                // Re-validate LIVE CLI configuration before EVERY turn (including follow-ups!) so disabling or editing revokes execution immediately!
+                let liveCLI: CLIToolConfig = try await MainActor.run {
+                    guard let self,
+                          let current = self.settings.cliConfigs.first(where: { $0.id == cliID }),
+                          current.isEnabled,
+                          current.executableNameOrPath == expectedExec,
+                          current.customCommandTemplate == expectedTemplate,
+                          current.displayMode == expectedMode else {
+                        throw NSError(
+                            domain: "PopAllInOne.CLI",
+                            code: 403,
+                            userInfo: [NSLocalizedDescriptionKey: L("CLI tool \"\(cli.name)\" was disabled, deleted, or modified. Start a new session to continue.", "CLI 工具「\(cli.name)」已被停用、删除或修改，已阻止继续执行。请重新发起对话。")]
+                        )
+                    }
+                    return current
+                }
+                let fullConversationPrompt = Self.flattenConversationForCLI(messages)
+                try await CLIAIRunner.streamHeadless(
+                    cli: liveCLI,
+                    prompt: fullConversationPrompt,
+                    imageURL: payload.imageURL,
+                    onChunk: onChunk
+                )
+            }
+            presentStreamingPanel(vm: vm, near: payload)
+            vm.startInitialPrompt(initialPrompt)
+            return
+        }
+
+        if route.id.hasPrefix("route.api.") {
+            let apiID = String(route.id.dropFirst("route.api.".count))
+            guard let provider = settings.apiProviders.first(where: { $0.id == apiID }) else { return }
+
+            let title = customTitle.map { "\($0) · \(provider.displayName)" } ?? "\(provider.displayName) (\(provider.model))"
+            let vm = StreamingSessionViewModel(channelTitle: title, trustBadge: .isolatedPureQA, payload: payload)
+            vm.runnerClosure = { messages, onChunk in
+                try await DirectAPIAIRunner.stream(
+                    provider: provider,
+                    messages: messages,
+                    imageURL: payload.imageURL,
+                    onChunk: onChunk
+                )
+            }
+            presentStreamingPanel(vm: vm, near: payload)
+            vm.startInitialPrompt(initialPrompt)
+        }
+    }
+
+    public func generatePluginDraftViaAI(requirement: String) async throws -> String {
+        let metaPrompt = PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: requirement)
+        let dummyPayload = CapturePayload(
+            source: .mouseSelection,
+            text: requirement,
+            anchorRectOnScreen: .zero,
+            screenFrame: NSScreen.main?.frame ?? .zero
+        )
+        guard let route = pickDefaultAIRoute(for: dummyPayload) else {
+            throw NSError(
+                domain: "PopAllInOne.Studio",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: aiRouteUnavailableNote ?? L("No CLI or Direct API channel available. Enable a CLI or save an API key in Settings › AI & Services › AI Connections.", "未找到可用的 CLI 或直连 API 通道，请先在「设置 › AI 与服务 › AI 连接」启用 CLI 或配置 API Key")]
+            )
+        }
+
+        var collected = ""
+        if route.id.hasPrefix("route.cli.") {
+            let cliID = String(route.id.dropFirst("route.cli.".count))
+            guard let cli = settings.cliConfigs.first(where: { $0.id == cliID && $0.isEnabled }) else {
+                throw NSError(domain: "PopAllInOne.Studio", code: 403, userInfo: [NSLocalizedDescriptionKey: L("CLI tool is not enabled or configured.", "CLI 工具未启用或未配置")])
+            }
+            let box = LockedStringBuffer()
+            try await CLIAIRunner.streamHeadless(cli: cli, prompt: metaPrompt, imageURL: nil) { chunk in
+                box.append(chunk)
+            }
+            collected = box.value
+        } else if route.id.hasPrefix("route.api.") {
+            let apiID = String(route.id.dropFirst("route.api.".count))
+            guard let provider = settings.apiProviders.first(where: { $0.id == apiID }) else {
+                throw NSError(domain: "PopAllInOne.Studio", code: 404, userInfo: [NSLocalizedDescriptionKey: L("API provider is not configured.", "API 未配置")])
+            }
+            let box = LockedStringBuffer()
+            try await DirectAPIAIRunner.stream(provider: provider, messages: [("user", metaPrompt)], imageURL: nil) { chunk in
+                box.append(chunk)
+            }
+            collected = box.value
+        } else {
+            throw NSError(
+                domain: "PopAllInOne.Studio",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: L("One-click generation requires an enabled local CLI or Direct API. You can also click \"Copy Prompt for AI\" and paste it into any AI assistant.", "内置一步生成需要启用本地 CLI 或直连 API；也可以点「复制给外部 AI」，粘贴到你常用的 AI 里")]
+            )
+        }
+
+        if let markerRange = collected.range(of: #"(?m)^paio \d+[ \t]*$"#, options: .regularExpression) {
+            var sub = String(collected[markerRange.lowerBound...])
+            if let closingFence = sub.range(of: "```") {
+                sub = String(sub[..<closingFence.lowerBound])
+            }
+            return sub.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return collected.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Streaming Panel Presentation Helpers
+
+    private func presentStreamingPanel(vm: StreamingSessionViewModel, near payload: CapturePayload) {
+        activeStreamingVM?.stopStreaming()
+        streamingPanel?.orderOut(nil)
+        self.activeStreamingVM = vm
+        self.lastStreamingAnchorPayload = payload
+
+        let panel = FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 450, height: 320))
+        panel.onCloseRequest = { [weak self, weak panel] in
+            guard let self, self.streamingPanel === panel else { return }
+            self.dismissStreamingPanel()
+        }
+        let view = StreamingResultPopoverView(
+            vm: vm,
+            settings: settings,
+            onRequestKeyWindow: { [weak panel] in
+                panel?.makeKeyAndOrderFront(nil)
+            },
+            onClose: { [weak self] in
+                self?.dismissStreamingPanel()
+            }
+        )
+
+        installResultView(in: panel, near: payload) { _ in view }
+        panel.orderFrontRegardless()
+        self.streamingPanel = panel
+    }
+
+    private func dismissSearchPanel() {
+        searchSession?.cancel()
+        searchSession = nil
+        searchPanel?.orderOut(nil)
+        searchPanel = nil
+    }
+
+    private func presentSearchPanel(query: String, engine: SearchEngineConfig, near payload: CapturePayload) {
+        dismissSearchPanel()
+        let session = SearchSession(query: query, engine: engine)
+        let panel = FloatingTransientPanel(contentRect: .zero)
+        searchPanel = panel
+        searchSession = session
+        panel.onCloseRequest = { [weak self, weak panel] in
+            guard let self, self.searchPanel === panel else { return }
+            self.dismissSearchPanel()
+        }
+        let open: (URL) -> Void = { [weak self] url in self?.openRespectingModifiers(url) }
+        panel.handleSearchKey = { [weak session, weak panel] event in
+            guard let session, (panel?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+            switch event.keyCode {
+            case 53: panel?.onCloseRequest?()
+            case 125, 126: session.move(event.keyCode == 125 ? 1 : -1)
+            case 36, 76:
+                guard let url = session.selectedURL else { return false }
+                open(url)
+            default: return false
+            }
+            return true
+        }
+        installResultView(in: panel, near: payload) { available in
+            SearchResultsPanel(session: session, settings: settings, available: available,
+                               open: open, close: { [weak panel] in panel?.onCloseRequest?() })
+        }
+        panel.makeKeyAndOrderFront(nil)
+        session.submit()
+    }
+
+    private func installResultView<V: View>(in panel: FloatingTransientPanel, near payload: CapturePayload,
+                                            content: (CGSize) -> V) {
+        let referenceRect: CGRect
+        if payload.primaryKind == .image, let topPanel = topImagePanel, topPanel.isVisible {
+            referenceRect = topPanel.frame
+        } else {
+            referenceRect = payload.anchorRectOnScreen
+        }
+
+        let screen = AXService.screenContaining(appKitPoint: CGPoint(x: referenceRect.midX, y: referenceRect.midY))
+            ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? payload.screenFrame
+
+        let hosting = FirstMouseHostingView(rootView: content(visible.size))
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+
+        let x = min(max(referenceRect.midX - size.width * 0.5, visible.minX + 10), visible.maxX - size.width - 10)
+        var y = referenceRect.minY - size.height - 6
+        if y < visible.minY + 12 {
+            y = min(visible.maxY - size.height - 12, referenceRect.maxY + 8)
+        }
+
+        panel.setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: true)
+        panel.contentView = hosting
+    }
+
+    private func presentStaticResultInStreamingPanel(title: String, text: String, payload: CapturePayload) {
+        let vm = StreamingSessionViewModel(channelTitle: title, trustBadge: .isolatedPureQA, payload: payload)
+        vm.setStaticResult(text)
+        presentStreamingPanel(vm: vm, near: payload)
+    }
+
+    public func presentPreviewStreamingMarkdown(payload: CapturePayload) {
+        let vm = StreamingSessionViewModel(channelTitle: "Claude Code CLI", trustBadge: .isolatedPureQA, payload: payload)
+        vm.runnerClosure = { _, onChunk in
+            onChunk(L("Follow-up received. This is a simulated streaming response.", "收到追问，这是模拟流式回复。"))
+        }
+        vm.setStaticResult(L(
+            """
+            ### Key Benefits of NSEvent Global Monitoring
+
+            - **No Input Monitoring permission required**: Mouse drag and click events work immediately on launch and are never silently disabled by WindowServer.
+            - **Zero cursor lag**: Never blocks the HID event dispatch pipeline.
+
+            ```swift
+            let monitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            ) { event in
+                // Read pointer coordinates and modifier flags synchronously
+            }
+            ```
+            """,
+            """
+            ### NSEvent 全局监听的核心优势
+
+            - **无需输入监控权限**：鼠标拖拽与点击事件在应用启动瞬间即生效，不会被 WindowServer 静默禁用。
+            - **零系统鼠标卡顿**：不会阻塞 HID 事件派发管线。
+
+            ```swift
+            let monitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            ) { event in
+                // 同步读取坐标与修饰键状态
+            }
+            ```
+            """
+        ))
+        presentStreamingPanel(vm: vm, near: payload)
+    }
+
+    private func composePrompt(payload: CapturePayload, template: String?) -> String {
+        let content = payload.text ?? ""
+        if let template, !template.isEmpty {
+            if template.contains("{{input}}") || template.contains("{{text}}") {
+                return template
+                    .replacingOccurrences(of: "{{input}}", with: content)
+                    .replacingOccurrences(of: "{{text}}", with: content)
+            }
+            return content.isEmpty ? template : "\(template)\n\n\(content)"
+        }
+        if payload.primaryKind == .image {
+            return L(
+                "Explain or extract the key information from this screenshot (format text or tables cleanly; if it shows code or an error, explain the cause and suggest a fix):",
+                "请解释或提取这张截图中的关键信息（若是文字或表格请整理为整洁格式，若是代码或报错请指出原因与修复建议）："
+            )
+        }
+        return L(
+            "Explain, summarize, or help me with the following content:\n\n\(content)",
+            "请帮我解释、总结或处理以下内容：\n\n\(content)"
+        )
+    }
+
+    private static func flattenConversationForCLI(_ messages: [(role: String, text: String)]) -> String {
+        if messages.count == 1 {
+            return messages[0].text
+        }
+        return messages.map { msg in
+            let tag = msg.role == "assistant"
+                ? L("Previous Assistant Reply", "助手先前回复")
+                : L("User Request", "用户请求")
+            return "[\(tag)]\n\(msg.text)"
+        }.joined(separator: "\n\n")
+    }
+
+    private func saveImageWithPanel(from sourceURL: URL) {
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.png]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        savePanel.nameFieldStringValue = "PopAllInOne_\(formatter.string(from: Date())).png"
+        NSApp.activate(ignoringOtherApps: true)
+        let decryptKey = recentCaptures.imageDecryptionKey(for: sourceURL)
+        savePanel.begin { response in
+            guard response == .OK, let dest = savePanel.url else { return }
+            try? FileManager.default.removeItem(at: dest)
+            if let pngBytes = try? CaptureImageCodec.readPNGData(at: sourceURL, key: decryptKey) {
+                try? pngBytes.write(to: dest, options: .atomic)
+            } else {
+                try? FileManager.default.copyItem(at: sourceURL, to: dest)
+            }
+            Task { @MainActor in
+                ToastHUDController.shared.show(message: L("Image saved", "图片已保存"))
+            }
+        }
+    }
+}
+
+// MARK: - Helpers & Native Non-Activating Panels
+
+private final class CapsulePlacementFlag {
+    var isAbove: Bool = true
+}
+
+/// Lock-protected monotonic epoch counter readable off-MainActor with zero `DispatchQueue.main.sync` deadlock risk!
+private final class AtomicEpochBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64 = 0
+
+    var current: UInt64 {
+        lock.withLock { value }
+    }
+
+    @discardableResult
+    func next() -> UInt64 {
+        lock.withLock {
+            value &+= 1
+            return value
+        }
+    }
+}
+
+private final class LockedStringBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = ""
+    func append(_ s: String) {
+        lock.withLock { storage += s }
+    }
+    var value: String {
+        lock.withLock { storage }
+    }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+/// Base for every borderless floating panel. With no close button, NSWindow disables File › 关闭窗口 for them,
+/// so ⌘W only beeped; here it runs the same path as the panel's own ✕ (`onCloseRequest`, else plain hide).
+class CommandWClosablePanel: NSPanel {
+    var onCloseRequest: (() -> Void)?
+    var onMouseDown: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { onMouseDown?() }
+        super.sendEvent(event)
+    }
+
+    override func performClose(_ sender: Any?) {
+        if let onCloseRequest { onCloseRequest() } else { orderOut(nil) }
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action == #selector(performClose(_:)) || super.validateMenuItem(menuItem)
+    }
+}
+
+final class FloatingTransientPanel: CommandWClosablePanel {
+    var handleSearchKey: ((NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleSearchKey?(event) == true { return }
+        super.sendEvent(event)
+    }
+
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = false
+        self.level = .popUpMenu
+        self.becomesKeyOnlyIfNeeded = true
+        // The app stays inactive behind these panels; AppKit hides `.help` tooltips of inactive apps by default.
+        self.allowsToolTipsWhenApplicationIsInactive = true
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        self.isReleasedWhenClosed = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Bottom-clamped growth: when SwiftUI content grows (streamed AI reply, expanded translation source),
+    /// Auto Layout resizes the window through here with its TOP edge pinned, pushing the footer below the Dock.
+    /// Shift every frame back into the visible area (Easydict #1434 / #1445).
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        func overlap(_ s: NSScreen) -> CGFloat {
+            let i = s.frame.intersection(frameRect)
+            return i.width * i.height
+        }
+        let screen = NSScreen.screens.max { overlap($0) < overlap($1) }
+        let target = screen.map { frameRect.shifted(into: $0.visibleFrame.insetBy(dx: 6, dy: 6)) } ?? frameRect
+        super.setFrame(target, display: flag)
+    }
+}
+
+extension CGRect {
+    /// Moves (never resizes) the rect inside `bounds`. When it is larger, the top-left wins so the header stays reachable.
+    func shifted(into bounds: CGRect) -> CGRect {
+        var r = self
+        r.origin.x = max(bounds.minX, min(r.origin.x, bounds.maxX - r.width))
+        r.origin.y = min(bounds.maxY - r.height, max(r.origin.y, bounds.minY))
+        return r
+    }
+}
+
+private final class FloatingPersistentPanel: CommandWClosablePanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = false
+        self.level = .floating
+        self.isMovableByWindowBackground = true
+        // A click on the card takes keyboard focus (the user chose this), so ⌘W and Esc reach it; still non-activating.
+        self.becomesKeyOnlyIfNeeded = false
+        // The app stays inactive behind these panels; AppKit hides `.help` tooltips of inactive apps by default.
+        self.allowsToolTipsWhenApplicationIsInactive = true
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        self.isReleasedWhenClosed = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Default AI route (shared by the capsule and the 动作栏 settings)
+
+extension AppSettings {
+    /// The route these settings make the default among the available `routes`; nil when it is not among them.
+    public func defaultAIRoute(in routes: [AIRouteMenuItem]) -> AIRouteMenuItem? {
+        let activeAPI = routes.first { $0.id == "route.api.\(activeAPIProviderID)" }
+        switch preferredAIRoute {
+        case .autoCLI:
+            let firstCLI = cliConfigs.lazy.compactMap { cli in routes.first { $0.id == "route.cli.\(cli.id)" } }.first
+            return firstCLI ?? activeAPI
+        case .directAPI:
+            return activeAPI
+        case .desktopApp:
+            return routes.first { $0.id == "route.app.\(preferredDesktopAIAppID)" } ?? routes.first { $0.id.hasPrefix("route.app.") }
+        }
+    }
+
+    /// Makes one route the default. A CLI moves to the top of the list, so every「first enabled CLI」reader
+    /// (capsule, AI translation) agrees; an API becomes the active provider; a desktop app is pinned.
+    public func setDefaultAIRoute(_ routeID: String) {
+        if routeID.hasPrefix("route.cli.") {
+            let id = String(routeID.dropFirst("route.cli.".count))
+            var configs = cliConfigs
+            if let index = configs.firstIndex(where: { $0.id == id }) {
+                configs.insert(configs.remove(at: index), at: 0)
+                cliConfigs = configs
+            }
+            preferredAIRoute = .autoCLI
+        } else if routeID.hasPrefix("route.api.") {
+            activeAPIProviderID = String(routeID.dropFirst("route.api.".count))
+            preferredAIRoute = .directAPI
+        } else if routeID.hasPrefix("route.app.") {
+            preferredDesktopAIAppID = String(routeID.dropFirst("route.app.".count))
+            preferredAIRoute = .desktopApp
+        }
+    }
+}

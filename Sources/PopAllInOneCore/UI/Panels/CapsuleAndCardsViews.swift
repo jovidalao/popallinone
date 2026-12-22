@@ -1,0 +1,2008 @@
+import SwiftUI
+import AppKit
+import CoreImage
+import UniformTypeIdentifiers
+
+// MARK: - AI Quick Route Option Shown in `[发给 AI ▾]` Native NSMenu
+
+public struct AIRouteMenuItem: Identifiable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let symbolName: String
+    public let trustBadge: AITrustBadge
+    /// What this send carries (e.g. "文字 120 字 · 截图 1 张"); same for every route built for one payload.
+    public let material: String
+
+    public init(id: String, title: String, subtitle: String, symbolName: String, trustBadge: AITrustBadge, material: String = "") {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.symbolName = symbolName
+        self.trustBadge = trustBadge
+        self.material = material
+    }
+}
+
+// MARK: - Native NSMenu Presenter Helper (Immune to Non-Activating NSPanel Dismissal!)
+
+@MainActor
+public final class NativeFloatingMenuHelper: NSObject {
+    public static let shared = NativeFloatingMenuHelper()
+    private var handlers: [() -> Void] = []
+    private weak var openMenu: NSMenu?
+    private var anchorRow: CGRect = .null
+    private var anchorBar: CGRect = .null
+
+    public struct MenuEntry {
+        public let title: String
+        public let subtitle: String?
+        public let symbol: String?
+        public let isSeparator: Bool
+        public var isHeader = false
+        public var children: [MenuEntry] = []
+        public let action: () -> Void
+
+        public init(title: String, subtitle: String? = nil, symbol: String? = nil, action: @escaping () -> Void) {
+            self.title = title
+            self.subtitle = subtitle
+            self.symbol = symbol
+            self.isSeparator = false
+            self.action = action
+        }
+
+        public static var separator: MenuEntry {
+            MenuEntry(isSeparator: true)
+        }
+
+        /// An item that opens a nested menu.
+        public static func submenu(_ title: String, symbol: String? = nil, _ children: [MenuEntry]) -> MenuEntry {
+            var entry = MenuEntry(title: title, symbol: symbol, action: {})
+            entry.children = children
+            return entry
+        }
+
+        /// A non-clickable caption line.
+        public static func header(_ title: String) -> MenuEntry {
+            var entry = MenuEntry(title: title, action: {})
+            entry.isHeader = true
+            return entry
+        }
+
+        private init(isSeparator: Bool) {
+            self.title = ""
+            self.subtitle = nil
+            self.symbol = nil
+            self.isSeparator = isSeparator
+            self.action = {}
+        }
+    }
+
+    /// With `anchor`, the menu drops below it (above when the screen ends) and closes once the pointer slides
+    /// sideways onto a neighbouring capsule button, like a menu bar; without, it opens at the pointer.
+    public func presentEntries(_ entries: [MenuEntry], below anchor: NSView? = nil) {
+        handlers.removeAll()
+        let menu = buildMenu(entries)
+        guard let anchor, let window = anchor.window else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        let row = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let floor = window.screen?.visibleFrame.minY ?? -.greatestFiniteMagnitude
+        let fitsBelow = row.minY - 4 - menu.size.height >= floor
+        let origin = NSPoint(x: row.minX, y: fitsBelow ? row.minY - 4 : row.maxY + 4 + menu.size.height)
+
+        openMenu = menu
+        anchorRow = row
+        anchorBar = window.frame
+        // `.common` includes the event-tracking mode the open menu runs in.
+        let watcher = Timer(timeInterval: 0.08, target: self, selector: #selector(closeIfPointerSlidSideways), userInfo: nil, repeats: true)
+        RunLoop.main.add(watcher, forMode: .common)
+        menu.popUp(positioning: nil, at: origin, in: nil)
+        watcher.invalidate()
+    }
+
+    @objc private func closeIfPointerSlidSideways() {
+        let p = NSEvent.mouseLocation
+        if p.y >= anchorRow.minY, p.y <= anchorRow.maxY, p.x >= anchorBar.minX, p.x <= anchorBar.maxX, !anchorRow.contains(p) {
+            openMenu?.cancelTracking()
+        }
+    }
+
+    private func buildMenu(_ entries: [MenuEntry]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in entries {
+            if entry.isSeparator {
+                menu.addItem(.separator())
+                continue
+            }
+            if entry.isHeader {
+                menu.addItem(.sectionHeader(title: entry.title))
+                continue
+            }
+            let mi = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+            if let subtitle = entry.subtitle, !subtitle.isEmpty {
+                if #available(macOS 14.4, *) {
+                    mi.subtitle = subtitle
+                } else {
+                    mi.title = "\(entry.title) · \(subtitle)"
+                }
+            }
+            if let symbol = entry.symbol,
+               let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) {
+                img.isTemplate = true
+                mi.image = img
+            }
+            if entry.children.isEmpty {
+                mi.action = #selector(handleMenuSelection(_:))
+                mi.target = self
+                mi.tag = handlers.count
+                handlers.append(entry.action)
+            } else {
+                mi.submenu = buildMenu(entry.children)
+            }
+            menu.addItem(mi)
+        }
+        return menu
+    }
+
+    public func presentMenu(items: [(title: String, subtitle: String?, symbol: String?, action: () -> Void)]) {
+        presentEntries(items.map { MenuEntry(title: $0.title, subtitle: $0.subtitle, symbol: $0.symbol, action: $0.action) })
+    }
+
+    @objc private func handleMenuSelection(_ sender: NSMenuItem) {
+        guard handlers.indices.contains(sender.tag) else { return }
+        handlers[sender.tag]()
+    }
+}
+
+// MARK: - Capsule Action Bar View (Floating Capsule OR Embedded Integrated Toolbar)
+
+/// "Title · hint · hint" → bold title, hints on a quieter second line.
+private struct CapsuleTooltipBubble: View {
+    let text: String
+    let appearance: AppearancePreset
+
+    var body: some View {
+        let parts = text.components(separatedBy: " · ")
+        let foreground = popForegroundColor(for: appearance)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(parts[0])
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(foreground.opacity(0.92))
+            if parts.count > 1 {
+                Text(parts.dropFirst().joined(separator: " · "))
+                    .font(.system(size: 11))
+                    .foregroundStyle(foreground.opacity(0.56))
+            }
+        }
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .popNativeSurface(preset: appearance, shape: .roundedCard(8))
+    }
+}
+
+/// Hover tips live in their own borderless window at the system help level, placed in screen
+/// coordinates and clamped to the screen: never clipped by the card / capsule window, never behind it.
+/// System `.help` is no substitute: these panels belong to a background app, which AppKit won't show tips for.
+@MainActor
+final class HoverTipController {
+    static let shared = HoverTipController()
+    private static let pad: CGFloat = 8 // room for the bubble's shadow
+    private static let maxWidth: CGFloat = 280
+
+    private let panel: NSPanel
+    private let hosting = NSHostingController(rootView: AnyView(EmptyView()))
+    private weak var owner: NSView?
+    private var monitors: [Any] = []
+
+    private init() {
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = NSWindow.Level(Int(CGWindowLevelForKey(.helpWindow)))
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.isReleasedWhenClosed = false
+        panel.contentView = hosting.view
+    }
+
+    func show(_ text: String, appearance: AppearancePreset, from view: NSView, above: Bool) {
+        guard let window = view.window, window.isVisible else { return }
+        ChannelHoverMenu.shared.hide()
+        owner = view
+        hosting.rootView = AnyView(CapsuleTooltipBubble(text: text, appearance: appearance).padding(Self.pad))
+        panel.appearance = window.effectiveAppearance
+        let size = hosting.sizeThatFits(in: CGSize(width: Self.maxWidth + Self.pad * 2, height: 400))
+        let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let screen = window.screen ?? NSScreen.main
+        panel.setFrame(Self.frame(size: size, anchor: anchor, above: above, visible: screen?.visibleFrame ?? .infinite), display: true)
+        panel.orderFrontRegardless()
+        if monitors.isEmpty {
+            // Like system tooltips: any click, scroll or key press dismisses, even if the owner never sees mouse-exit.
+            let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
+            monitors.append(NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                self?.hide()
+                return event
+            } as Any)
+            monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.hide() }
+            } as Any)
+        }
+    }
+
+    /// With `from`, hides only that view's tip: entering the next button can arrive before leaving the last.
+    func hide(from view: NSView? = nil) {
+        if let view, view !== owner { return }
+        owner = nil
+        panel.orderOut(nil)
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+    }
+
+    /// Centered on the anchor, on the preferred side unless that runs off screen, then clamped inside `visible`.
+    static func frame(size: CGSize, anchor: CGRect, above: Bool, visible: CGRect) -> CGRect {
+        let gap: CGFloat = 4 - pad
+        let aboveY = anchor.maxY + gap, belowY = anchor.minY - gap - size.height
+        var y = above ? aboveY : belowY
+        if above, y + size.height > visible.maxY { y = belowY }
+        if !above, y < visible.minY { y = aboveY }
+        let x = anchor.midX - size.width / 2
+        return CGRect(origin: CGPoint(x: x, y: y), size: size).shifted(into: visible)
+    }
+}
+
+/// Tracking-area anchor: knows its own screen rect and gets enter / exit even in non-activating panels.
+private struct HoverTipAnchor: NSViewRepresentable {
+    let text: String
+    let appearance: AppearancePreset
+    let above: Bool
+
+    final class TipView: NSView {
+        var text = ""
+        var preset: AppearancePreset = .light
+        var above = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) {
+            HoverTipController.shared.show(text, appearance: preset, from: self, above: above)
+        }
+        override func mouseExited(with event: NSEvent) { HoverTipController.shared.hide(from: self) }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { HoverTipController.shared.hide(from: self) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+    }
+
+    func makeNSView(context: Context) -> TipView { TipView() }
+    func updateNSView(_ view: TipView, context: Context) {
+        view.text = text
+        view.preset = appearance
+        view.above = above
+    }
+    static func dismantleNSView(_ view: TipView, coordinator: ()) {
+        HoverTipController.shared.hide(from: view)
+    }
+}
+
+extension View {
+    /// Custom hover tip for views inside PopAllInOne's floating panels (see `HoverTipController`).
+    func popHoverTip(_ text: String, appearance: AppearancePreset, above: Bool = false) -> some View {
+        background(HoverTipAnchor(text: text, appearance: appearance, above: above))
+    }
+}
+
+public enum CapsuleTooltipPlacement {
+    case top
+    case bottom
+}
+
+/// Per-app options from the capsule's own `•••` menu, mildest first.
+public enum CapsuleQuietOption {
+    case pause15Minutes
+    /// Stops auto-popup in this app; the summon shortcut still works.
+    case disableHere
+}
+
+public struct CapsuleActionBarView: View {
+    public let actions: [ActionDescriptor]
+    public let maxPrimaryCount: Int
+    public let appearance: AppearancePreset
+    public let tooltipPlacement: CapsuleTooltipPlacement
+    public let embeddedInCard: Bool
+    public let aiRoutes: [AIRouteMenuItem]
+    public let aiOperations: AIOperationMenu
+    public let searchEngines: [SearchEngineConfig]
+    public let noteTargets: [NoteTargetConfig]
+    public let activeNoteTargetName: String?
+    public let activeSearchEngineName: String?
+    public let wordCountBadge: String?
+    /// Full stats line shown at the top of the `•••` menu (inline badge only appears for longer selections).
+    public let statsSummary: String?
+    public let showKeyboardIndexBadges: Bool
+    public let highlightedIndex: Int?
+    public let onTriggerAction: (ActionDescriptor) -> Void
+    public let onTriggerAIRoute: (AIRouteMenuItem) -> Void
+    public let onTriggerSearchEngine: (SearchEngineConfig) -> Void
+    public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
+    public let onTriggerTextTransform: (TextTransformOperation) -> Void
+    public let onCopyWordCountStats: (() -> Void)?
+    public let disableSourceAppTitle: String?
+    public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
+    /// Line operations (join / sort / dedupe) are only offered for multi-line text.
+    public let isMultilineText: Bool
+
+    /// Window-like corners instead of a pill: outer radius = button radius + inset, so both curves stay concentric.
+    static let barInset: CGFloat = 3
+    static let buttonRadius: CGFloat = 10
+    /// One fixed size, icon-only buttons (names show as a hover tooltip; smart-slot buttons keep their label).
+    static let buttonHeight: CGFloat = 32
+    static let iconSize: CGFloat = 15
+    static let buttonHPadding: CGFloat = 9
+    static var buttonShape: RoundedRectangle { RoundedRectangle(cornerRadius: buttonRadius, style: .continuous) }
+
+    public init(
+        actions: [ActionDescriptor],
+        maxPrimaryCount: Int,
+        appearance: AppearancePreset,
+        tooltipPlacement: CapsuleTooltipPlacement = .top,
+        embeddedInCard: Bool = false,
+        aiRoutes: [AIRouteMenuItem],
+        aiOperations: AIOperationMenu = AIOperationMenu(),
+        searchEngines: [SearchEngineConfig] = [],
+        noteTargets: [NoteTargetConfig] = [],
+        activeNoteTargetName: String? = nil,
+        activeSearchEngineName: String? = nil,
+        wordCountBadge: String? = nil,
+        statsSummary: String? = nil,
+        showKeyboardIndexBadges: Bool = false,
+        highlightedIndex: Int? = nil,
+        onTriggerAction: @escaping (ActionDescriptor) -> Void,
+        onTriggerAIRoute: @escaping (AIRouteMenuItem) -> Void,
+        onTriggerSearchEngine: @escaping (SearchEngineConfig) -> Void = { _ in },
+        onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in },
+        onTriggerTextTransform: @escaping (TextTransformOperation) -> Void = { _ in },
+        onCopyWordCountStats: (() -> Void)? = nil,
+        disableSourceAppTitle: String? = nil,
+        onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
+        isMultilineText: Bool = true
+    ) {
+        self.isMultilineText = isMultilineText
+        self.actions = actions
+        self.maxPrimaryCount = maxPrimaryCount
+        self.appearance = appearance
+        self.tooltipPlacement = tooltipPlacement
+        self.embeddedInCard = embeddedInCard
+        self.aiRoutes = aiRoutes
+        self.aiOperations = aiOperations
+        self.searchEngines = searchEngines
+        self.noteTargets = noteTargets
+        self.activeNoteTargetName = activeNoteTargetName
+        self.activeSearchEngineName = activeSearchEngineName
+        self.wordCountBadge = wordCountBadge
+        self.statsSummary = statsSummary
+        self.showKeyboardIndexBadges = showKeyboardIndexBadges
+        self.highlightedIndex = highlightedIndex
+        self.onTriggerAction = onTriggerAction
+        self.onTriggerAIRoute = onTriggerAIRoute
+        self.onTriggerSearchEngine = onTriggerSearchEngine
+        self.onTriggerNoteTarget = onTriggerNoteTarget
+        self.onTriggerTextTransform = onTriggerTextTransform
+        self.onCopyWordCountStats = onCopyWordCountStats
+        self.disableSourceAppTitle = disableSourceAppTitle
+        self.onDisableForSourceApp = onDisableForSourceApp
+    }
+
+    private var primaryActions: [ActionDescriptor] {
+        ActionDescriptor.primarySplit(actions, maxPrimaryCount: maxPrimaryCount).primary
+    }
+
+    private var overflowActions: [ActionDescriptor] {
+        ActionDescriptor.primarySplit(actions, maxPrimaryCount: maxPrimaryCount).overflow
+    }
+
+    public var body: some View {
+        let barContent = HStack(spacing: 2) {
+            ForEach(Array(primaryActions.enumerated()), id: \.element.id) { idx, action in
+                let keyHint = (showKeyboardIndexBadges && idx < 9) ? "\(idx + 1)" : nil
+                let isFocused = (highlightedIndex == idx)
+
+                // Subtle hairline divider marking the dedicated contextual Smart Slot after stable high-frequency buttons
+                if idx > 0 && action.isContextualSpecial && !primaryActions[idx - 1].isContextualSpecial {
+                    Rectangle()
+                        .fill(popForegroundColor(for: appearance).opacity(0.14))
+                        .frame(width: 0.7, height: CapsuleActionBarView.buttonHeight * 0.45)
+                        .padding(.horizontal, 1.5)
+                }
+
+                switch action.category {
+                case .aiMenu:
+                    let hasMenu = !aiOperations.isEmpty || !aiRoutes.isEmpty
+                    channelButton(
+                        action: action,
+                        keyHint: keyHint,
+                        isFocused: isFocused,
+                        fallback: action.title,
+                        entries: hasMenu ? aiMenuEntries(askAI: action) : []
+                    )
+
+                case .searchMenu:
+                    let engines = searchEngines.filter(\.isUsable)
+                    let name = activeSearchEngineName ?? engines.first?.displayName ?? L("Default Engine", "默认引擎")
+                    channelButton(
+                        action: action, keyHint: keyHint, isFocused: isFocused,
+                        fallback: L("Search with \(name)", "\(name) 搜索"),
+                        entries: engines.count > 1 ? engines.map { engine in
+                            .init(title: engine.displayName, subtitle: engine.isAPI ? L("Inline API", "API 浮窗") : nil, symbol: engine.symbolName) {
+                                onTriggerSearchEngine(engine)
+                            }
+                        } : []
+                    )
+
+                case .noteMenu:
+                    let targets = noteTargets.filter(\.isEnabled)
+                    let name = activeNoteTargetName ?? targets.first?.displayName ?? L("Apple Notes", "Apple 备忘录")
+                    channelButton(
+                        action: action, keyHint: keyHint, isFocused: isFocused,
+                        fallback: L("Save to \(name)", "收藏到 \(name)"),
+                        entries: targets.count > 1 ? targets.map { target in
+                            .init(title: target.displayName, symbol: target.kind.symbolName) { onTriggerNoteTarget(target) }
+                        } : []
+                    )
+
+                case .textTransformMenu:
+                    plainButton(
+                        action: action,
+                        keyHint: keyHint,
+                        isFocused: isFocused,
+                        tooltip: L("Text Transform: case, script conversion, line joins & formatting", "文本变换：大小写、简繁、合并断行与排版")
+                    ) {
+                        presentTextTransformMenu()
+                    }
+
+                case .folder:
+                    plainButton(
+                        action: action,
+                        keyHint: keyHint,
+                        isFocused: isFocused,
+                        tooltip: L("\(action.title) (\(action.children.count) actions)", "\(action.title)（\(action.children.count) 个动作）")
+                    ) {
+                        presentFolderMenu(action)
+                    }
+
+                default:
+                    plainButton(action: action, keyHint: keyHint, isFocused: isFocused, tooltip: action.title) {
+                        onTriggerAction(action)
+                    }
+                }
+            }
+
+            // Keep ••• when nothing overflows too: pause / per-app quieting live there and must stay reachable.
+            if !overflowActions.isEmpty || (disableSourceAppTitle != nil && onDisableForSourceApp != nil) {
+                OverflowCapsuleButton(
+                    appearance: appearance,
+                    onTap: {
+                        var entries: [NativeFloatingMenuHelper.MenuEntry] = []
+                        if let statsSummary, let onCopyWordCountStats {
+                            entries.append(.init(title: statsSummary, symbol: "number") {
+                                onCopyWordCountStats()
+                            })
+                            entries.append(.separator)
+                        }
+                        let enabledNotes = noteTargets.filter(\.isEnabled)
+                        for item in overflowActions {
+                            let sym: String?
+                            if case .sfSymbol(let s) = item.icon { sym = s } else { sym = nil }
+                            if item.category == .folder {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                    DispatchQueue.main.async { presentFolderMenu(item) }
+                                })
+                            } else if item.category == .textTransformMenu {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                    DispatchQueue.main.async { presentTextTransformMenu() }
+                                })
+                            } else if item.category == .noteMenu && enabledNotes.count > 1 {
+                                let defaultName = activeNoteTargetName ?? enabledNotes.first?.displayName ?? L("Notes", "笔记")
+                                entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym) {
+                                    onTriggerAction(item)
+                                })
+                                for target in enabledNotes where target.displayName != defaultName {
+                                    entries.append(.init(title: L("Save to \(target.displayName)", "收藏到 \(target.displayName)"), symbol: target.kind.symbolName) {
+                                        onTriggerNoteTarget(target)
+                                    })
+                                }
+                            } else {
+                                entries.append(.init(title: item.title, symbol: sym) {
+                                    onTriggerAction(item)
+                                })
+                            }
+                        }
+                        if let appTitle = disableSourceAppTitle, let onQuiet = onDisableForSourceApp {
+                            if !entries.isEmpty { entries.append(.separator) }
+                            entries.append(.init(title: L("Pause Auto-Popup for 15 Minutes", "暂停自动弹出 15 分钟"), symbol: "pause.circle") {
+                                onQuiet(.pause15Minutes)
+                            })
+                            entries.append(.init(title: L("Disable Auto-Popup in \"\(appTitle)\"", "在「\(appTitle)」中停用自动弹出"), symbol: "hand.raised.slash") {
+                                onQuiet(.disableHere)
+                            })
+                        }
+                        NativeFloatingMenuHelper.shared.presentEntries(entries)
+                    }
+                )
+                .popHoverTip(L("More Actions", "更多动作"), appearance: appearance, above: tooltipPlacement == .top)
+            }
+
+            if let wordCountBadge, !wordCountBadge.isEmpty {
+                Rectangle()
+                    .fill(popForegroundColor(for: appearance).opacity(0.16))
+                    .frame(width: 0.7, height: CapsuleActionBarView.buttonHeight * 0.45)
+                    .padding(.horizontal, 2)
+
+                Button {
+                    onCopyWordCountStats?()
+                } label: {
+                    Text(wordCountBadge)
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(popForegroundColor(for: appearance).opacity(0.64))
+                        .padding(.horizontal, 6)
+                        .frame(height: CapsuleActionBarView.buttonHeight)
+                        .contentShape(Self.buttonShape)
+                }
+                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Self.buttonShape)))
+                .accessibilityLabel(L("Word Count: \(wordCountBadge)", "字数统计：\(wordCountBadge)"))
+                .accessibilityHint(L("Click to copy detailed word count report", "点击复制详细字数报告"))
+                .popHoverTip(L("Copy Detailed Word Count", "复制详细字数统计"), appearance: appearance, above: tooltipPlacement == .top)
+            }
+        }
+
+        Group {
+            if embeddedInCard {
+                barContent
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+            } else {
+                barContent
+                    .padding(Self.barInset)
+                    .popNativeSurface(preset: appearance, shape: .roundedCard(Self.buttonRadius + Self.barInset), hoverAim: true)
+            }
+        }
+    }
+
+    private func plainButton(
+        action: ActionDescriptor,
+        keyHint: String?,
+        isFocused: Bool,
+        tooltip: String,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        CapsuleActionButton(
+            action: action,
+            appearance: appearance,
+            keyHint: keyHint,
+            isKeyboardFocused: isFocused,
+            onTap: onTap
+        )
+        .popHoverTip(tooltip, appearance: appearance, above: tooltipPlacement == .top)
+    }
+
+    @ViewBuilder
+    private func channelButton(
+        action: ActionDescriptor,
+        keyHint: String?,
+        isFocused: Bool,
+        fallback: String,
+        entries: [NativeFloatingMenuHelper.MenuEntry]
+    ) -> some View {
+        if entries.isEmpty {
+            plainButton(action: action, keyHint: keyHint, isFocused: isFocused, tooltip: fallback) {
+                onTriggerAction(action)
+            }
+        } else {
+            CapsuleActionButton(action: action, appearance: appearance, keyHint: keyHint, isKeyboardFocused: isFocused) {
+                ChannelHoverMenu.shared.hide()
+                onTriggerAction(action)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(popForegroundColor(for: appearance).opacity(0.38))
+                    .frame(width: 3, height: 3)
+                    .offset(x: -5, y: -5)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                ChannelHoverAnchor { anchor in
+                    ChannelHoverMenu.shared.show(entries, from: anchor, appearance: appearance)
+                }
+            }
+            .accessibilityAction(named: L("Show More Options", "显示更多选项")) {
+                NativeFloatingMenuHelper.shared.presentEntries(entries)
+            }
+        }
+    }
+
+    /// Recommended / Common / Custom operations run on the preferred route; the routes themselves sit in "Send to".
+    private func aiMenuEntries(askAI: ActionDescriptor) -> [NativeFloatingMenuHelper.MenuEntry] {
+        var entries: [NativeFloatingMenuHelper.MenuEntry] = []
+        func section(_ title: String, _ items: [ActionDescriptor]) {
+            guard !items.isEmpty else { return }
+            entries.append(.header(title))
+            entries += items.map { item in .init(title: item.title, symbol: item.icon.registryKey) { onTriggerAction(item) } }
+        }
+        section(L("Recommended", "推荐"), aiOperations.recommended)
+        section(L("Common", "常用"), aiOperations.common)
+        section(L("Custom", "自定义"), aiOperations.custom)
+        let manage = ActionDescriptor.manageAIPrompts
+        entries.append(.init(title: manage.title, symbol: manage.icon.registryKey) { onTriggerAction(manage) })
+        entries.append(.separator)
+        var plainAskAI = askAI
+        plainAskAI.children = [] // the button may carry a suggestion; this entry always sends the bare text
+        entries.append(.init(title: L("Send Directly to AI", "直接发给 AI"), symbol: "sparkles") { onTriggerAction(plainAskAI) })
+        if !aiRoutes.isEmpty {
+            let material = aiRoutes.first?.material ?? ""
+            let header: [NativeFloatingMenuHelper.MenuEntry] = material.isEmpty
+                ? []
+                : [.header(L("Sending: \(material)", "本次发送：\(material)"))]
+            entries.append(.submenu(L("Send to", "发送到"), symbol: "paperplane", header + aiRoutes.map { route in
+                .init(title: route.title, subtitle: "\(route.trustBadge.label) · \(route.subtitle)", symbol: route.symbolName) { onTriggerAIRoute(route) }
+            }))
+        }
+        return entries
+    }
+
+    private func presentFolderMenu(_ folder: ActionDescriptor) {
+        NativeFloatingMenuHelper.shared.presentEntries(folder.children.map { child in
+            let sym: String?
+            if case .sfSymbol(let s) = child.icon { sym = s } else { sym = nil }
+            return .init(title: child.title, symbol: sym) { onTriggerAction(child) }
+        })
+    }
+
+    private func presentTextTransformMenu() {
+        NativeFloatingMenuHelper.shared.presentEntries(textTransformMenuEntries(isMultiline: isMultilineText, onPick: onTriggerTextTransform))
+    }
+}
+
+/// One menu for the mouse button, the keyboard (Return on a filtered capsule) and folders, so they can't drift apart.
+@MainActor
+func textTransformMenuEntries(isMultiline: Bool, onPick: @escaping (TextTransformOperation) -> Void) -> [NativeFloatingMenuHelper.MenuEntry] {
+    var entries: [NativeFloatingMenuHelper.MenuEntry] = []
+    let groups: [[TextTransformOperation]] = [
+        [.uppercase, .lowercase, .titleCase, .camelCase, .snakeCase, .kebabCase],
+        [.panguSpacing, .toTraditionalChinese, .toSimplifiedChinese],
+        [.joinLines, .collapseWhitespace, .sortLines, .deduplicateLines],
+        [.wrapMarkdownBold, .wrapInlineCode, .wrapCodeBlock, .wrapChineseQuotes, .wrapCornerBrackets]
+    ]
+    // Line operations only mean something on multi-line text.
+    let lineOps: Set<TextTransformOperation> = [.joinLines, .sortLines, .deduplicateLines]
+    for (gIdx, group) in groups.enumerated() {
+        for op in group where isMultiline || !lineOps.contains(op) {
+            entries.append(.init(title: op.title, symbol: op.symbolName) { onPick(op) })
+        }
+        if gIdx < groups.count - 1 {
+            entries.append(.separator)
+        }
+    }
+    return entries
+}
+
+private struct OverflowCapsuleButton: View {
+    let appearance: AppearancePreset
+    let onTap: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let fg = popForegroundColor(for: appearance)
+        Button(action: onTap) {
+            PopIconView("ellipsis", size: CapsuleActionBarView.iconSize, color: fg, bold: true)
+                .frame(height: CapsuleActionBarView.buttonHeight)
+                .padding(.horizontal, CapsuleActionBarView.buttonHPadding)
+                .background(CapsuleActionBarView.buttonShape.fill(isHovered ? Color.primary.opacity(0.12) : Color.clear))
+                .contentShape(CapsuleActionBarView.buttonShape)
+        }
+        .buttonStyle(PopTactileButtonStyle(hoverShape: nil))
+        .accessibilityLabel(L("More Actions", "更多动作"))
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Tracking areas receive hover events even though clicks pass through to the button.
+struct ChannelHoverAnchor: NSViewRepresentable {
+    let action: (NSView) -> Void
+
+    func makeNSView(context: Context) -> CatcherView { CatcherView(action: action) }
+    func updateNSView(_ view: CatcherView, context: Context) { view.action = action }
+
+    final class CatcherView: NSView {
+        /// Close to the system submenu delay: long enough that sweeping across the bar or a quick click never opens it.
+        static let hoverDelay: TimeInterval = 0.22
+        var action: (NSView) -> Void
+        private var hoverWork: DispatchWorkItem?
+
+        init(action: @escaping (NSView) -> Void) {
+            self.action = action
+            super.init(frame: .zero)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func mouseEntered(with event: NSEvent) {
+            guard ChannelHoverMenu.shared.prepareHover(from: self) else { return }
+            hoverWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.window?.isVisible == true else { return }
+                self.action(self)
+            }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDelay, execute: work)
+        }
+        override func mouseExited(with event: NSEvent) { hoverWork?.cancel() }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                hoverWork?.cancel()
+                ChannelHoverMenu.shared.hide(from: self)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            if NSApp.currentEvent?.type == .leftMouseDown { hoverWork?.cancel() }
+            return nil
+        }
+    }
+}
+
+private struct CapsuleActionButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let action: ActionDescriptor
+    let appearance: AppearancePreset
+    let keyHint: String?
+    let isKeyboardFocused: Bool
+    let onTap: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let fg = action.isContextualSpecial ? Color.accentColor : popForegroundColor(for: appearance)
+
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                if let swatchHex = action.swatchColorHex, let nsColor = NSColor.fromHex(swatchHex) {
+                    Circle()
+                        .fill(Color(nsColor: nsColor))
+                        .frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
+                } else {
+                    actionIconView(action: action, size: CapsuleActionBarView.iconSize, color: fg)
+                }
+
+                if action.isContextualSpecial || action.category == .aiMenu {
+                    Text(action.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(fg)
+            .frame(height: CapsuleActionBarView.buttonHeight)
+            .padding(.leading, CapsuleActionBarView.buttonHPadding)
+            .padding(.trailing, CapsuleActionBarView.buttonHPadding)
+            .background(
+                CapsuleActionBarView.buttonShape
+                    .fill(
+                        isKeyboardFocused
+                            ? Color.accentColor.opacity(0.20)
+                            : (isHovered ? Color.primary.opacity(0.12) : Color.clear)
+                    )
+            )
+            .overlay(
+                CapsuleActionBarView.buttonShape
+                    .inset(by: 0.5)
+                    .stroke(isKeyboardFocused ? Color.accentColor.opacity(0.75) : Color.clear, lineWidth: 1)
+            )
+            // Compact transient corner keycap overlay in keyboard mode (preserves exact capsule width!)
+            .overlay(alignment: .topTrailing) {
+                if let keyHint {
+                    Text(keyHint)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(isKeyboardFocused ? Color.white : fg.opacity(0.78))
+                        .frame(minWidth: 12, minHeight: 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .fill(isKeyboardFocused ? Color.accentColor : Color.primary.opacity(0.16))
+                        )
+                        // Sits on the corner (into the bar inset), not over the icon or the smart-slot label.
+                        .offset(x: 3, y: -3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(CapsuleActionBarView.buttonShape)
+        }
+        .buttonStyle(PopTactileButtonStyle(hoverShape: nil))
+        .accessibilityLabel(action.title)
+        .accessibilityHint(L("Click to run \(action.title)", "点击执行\(action.title)"))
+        .animation(reduceMotion ? nil : PopMotion.hoverFeedback, value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+}
+
+@ViewBuilder
+private func actionIconView(action: ActionDescriptor, size: CGFloat, color: Color) -> some View {
+    switch action.icon {
+    case .sfSymbol(let sym):
+        let key = action.id.hasPrefix("builtin.") || action.id.hasPrefix("special.") ? action.id : sym
+        PopIconView(key, size: size, color: color, bold: true)
+    case .kubai(let kubaiName):
+        PopIconView(kubaiName, size: size, color: color, bold: true)
+    case .textBadge(let text):
+        Text(text)
+            .font(.system(size: size - 1, weight: .bold, design: .rounded))
+    }
+}
+
+// MARK: - Selection + Bob-Style Adjacent OCR Result Mini-Window
+
+public struct SelectionAndOCRPopupView: View {
+    public let payload: CapturePayload
+    public let actions: [ActionDescriptor]
+    public let aiRoutes: [AIRouteMenuItem]
+    public let aiOperations: AIOperationMenu
+    public let wordCountBadge: String?
+    public let statsSummary: String?
+    public let showKeyboardHints: Bool
+    @ObservedObject public var keyboardNavState: CapsuleKeyboardNavState
+    @ObservedObject public var settings: AppSettings
+    public let onUpdateOCRText: (String) -> Void
+    public let onSwitchOCRToImageMode: () -> Void
+    public let onRequestPanelKeyFocus: () -> Void
+    public let onRequestPanelResize: () -> Void
+    public let onTriggerAction: (ActionDescriptor) -> Void
+    public let onTriggerAIRoute: (AIRouteMenuItem) -> Void
+    public let onTriggerSearchEngine: (SearchEngineConfig) -> Void
+    public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
+    public let onTriggerTextTransform: (TextTransformOperation) -> Void
+    public let onCopyWordCountStats: () -> Void
+    public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
+    /// Toggles brush-OCR accumulation; returns the new excerpt count (nil = off).
+    public let onToggleAccumulate: (String) -> Int?
+    public let onClose: () -> Void
+
+    @State private var editableOCRText: String
+    @State private var isEditingOCR: Bool = false
+    @State private var didCopyPreview: Bool = false
+    @State private var accumulatedCount: Int?
+    @FocusState private var isEditorFocused: Bool
+
+    private static let ocrFont = NSFont.systemFont(ofSize: 13)
+    private static let ocrLineSpacing: CGFloat = 3.5
+
+    public init(
+        payload: CapturePayload,
+        actions: [ActionDescriptor],
+        aiRoutes: [AIRouteMenuItem],
+        aiOperations: AIOperationMenu = AIOperationMenu(),
+        wordCountBadge: String?,
+        statsSummary: String? = nil,
+        showKeyboardHints: Bool,
+        keyboardNavState: CapsuleKeyboardNavState,
+        settings: AppSettings,
+        accumulatedCount: Int? = nil,
+        onUpdateOCRText: @escaping (String) -> Void,
+        onSwitchOCRToImageMode: @escaping () -> Void,
+        onRequestPanelKeyFocus: @escaping () -> Void,
+        onRequestPanelResize: @escaping () -> Void,
+        onTriggerAction: @escaping (ActionDescriptor) -> Void,
+        onTriggerAIRoute: @escaping (AIRouteMenuItem) -> Void,
+        onTriggerSearchEngine: @escaping (SearchEngineConfig) -> Void,
+        onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in },
+        onTriggerTextTransform: @escaping (TextTransformOperation) -> Void,
+        onCopyWordCountStats: @escaping () -> Void,
+        onToggleAccumulate: @escaping (String) -> Int? = { _ in nil },
+        onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
+        onClose: @escaping () -> Void = {}
+    ) {
+        self.onClose = onClose
+        self.payload = payload
+        self.actions = actions
+        self.aiRoutes = aiRoutes
+        self.aiOperations = aiOperations
+        self.wordCountBadge = wordCountBadge
+        self.statsSummary = statsSummary
+        self.showKeyboardHints = showKeyboardHints
+        self.keyboardNavState = keyboardNavState
+        self.settings = settings
+        self.onUpdateOCRText = onUpdateOCRText
+        self.onSwitchOCRToImageMode = onSwitchOCRToImageMode
+        self.onRequestPanelKeyFocus = onRequestPanelKeyFocus
+        self.onRequestPanelResize = onRequestPanelResize
+        self.onTriggerAction = onTriggerAction
+        self.onTriggerAIRoute = onTriggerAIRoute
+        self.onTriggerSearchEngine = onTriggerSearchEngine
+        self.onTriggerNoteTarget = onTriggerNoteTarget
+        self.onTriggerTextTransform = onTriggerTextTransform
+        self.onCopyWordCountStats = onCopyWordCountStats
+        self.onDisableForSourceApp = onDisableForSourceApp
+        self.onToggleAccumulate = onToggleAccumulate
+        self._editableOCRText = State(initialValue: payload.text ?? "")
+        self._accumulatedCount = State(initialValue: accumulatedCount)
+    }
+
+    private var isOCR: Bool { payload.source == .brushOCR }
+    private var isSelection: Bool { payload.source == .mouseSelection || payload.source == .keyboardSelection }
+    /// The coordinator's live list (AI recognition may update it); previews pass `actions` only.
+    private var liveActions: [ActionDescriptor] { keyboardNavState.allActions.isEmpty ? actions : keyboardNavState.allActions }
+
+    public var body: some View {
+        let _ = settings.appLanguage
+        VStack(alignment: .center, spacing: 6) {
+            if isOCR {
+                ocrCard
+            } else if !liveActions.isEmpty {
+                actionBar(embedded: false)
+            }
+
+            if showKeyboardHints {
+                if let query = keyboardNavState.filterQuery {
+                    ActionFilterListView(
+                        query: query,
+                        results: keyboardNavState.filteredActions,
+                        highlighted: keyboardNavState.filterIndex,
+                        settings: settings,
+                        onPick: onTriggerAction
+                    )
+                } else {
+                    Text(L("1–9 Direct · ←→ Navigate · Type letters or / to search all actions", "1–9 直达 · ←→ 选择 · 输入字母、拼音或 / 搜索全部动作"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .environment(\.locale, settings.effectiveLocale)
+        .onChange(of: keyboardNavState.allActions) { onRequestPanelResize() }
+    }
+
+    private func actionBar(embedded: Bool) -> some View {
+        CapsuleActionBarView(
+            actions: liveActions,
+            maxPrimaryCount: settings.maxPrimaryActions,
+            appearance: settings.appearancePreset,
+            tooltipPlacement: .top,
+            embeddedInCard: embedded,
+            aiRoutes: aiRoutes,
+            aiOperations: aiOperations,
+            searchEngines: settings.searchEngines,
+            noteTargets: settings.noteTargets,
+            activeNoteTargetName: settings.activeNoteTarget.displayName,
+            activeSearchEngineName: settings.activeSearchEngine.displayName,
+            wordCountBadge: settings.showsWordCountBadge && !embedded ? wordCountBadge : nil,
+            statsSummary: statsSummary,
+            showKeyboardIndexBadges: showKeyboardHints,
+            highlightedIndex: keyboardNavState.highlightedIndex,
+            onTriggerAction: onTriggerAction,
+            onTriggerAIRoute: onTriggerAIRoute,
+            onTriggerSearchEngine: onTriggerSearchEngine,
+            onTriggerNoteTarget: onTriggerNoteTarget,
+            onTriggerTextTransform: onTriggerTextTransform,
+            onCopyWordCountStats: onCopyWordCountStats,
+            disableSourceAppTitle: isSelection ? payload.sourceAppName : nil,
+            onDisableForSourceApp: isSelection ? onDisableForSourceApp : nil,
+            isMultilineText: (payload.text ?? "").contains("\n")
+        )
+    }
+
+    /// Short codes shrink the card to 330pt (default bar plus a 6-character smart label), paragraphs grow to 360pt (measured, not guessed).
+    private var cardWidth: CGFloat {
+        let sample = String(editableOCRText.prefix(2000)) as NSString
+        let longestLine = sample.size(withAttributes: [.font: Self.ocrFont]).width
+        return min(360, max(330, ceil(longestLine) + 38)) // 24 card padding + 5 text inset + editor slack
+    }
+
+    /// Same height in read and edit mode, so tapping into the text never makes the card jump.
+    private func bodyHeight(width: CGFloat) -> CGFloat {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = Self.ocrLineSpacing
+        let rect = (editableOCRText.isEmpty ? " " : editableOCRText as NSString).boundingRect(
+            with: CGSize(width: width - 10, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: Self.ocrFont, .paragraphStyle: style]
+        )
+        return min(120, max(22, ceil(rect.height) + 6))
+    }
+
+    private var ocrCard: some View {
+        let fg = popForegroundColor(for: settings.appearancePreset)
+        let width = cardWidth
+        let textWidth = width - 24
+        let height = bodyHeight(width: textWidth)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                if let accumulatedCount {
+                    Text(L("Appending · \(accumulatedCount) clips", "累加中 · \(accumulatedCount) 段"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                if settings.activeOCRProvider.kind != .appleVision {
+                    Text("· \(settings.activeOCRProvider.kind.shortLabel)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.accentColor.opacity(0.85))
+                }
+
+                Spacer(minLength: 4)
+
+                if isEditingOCR {
+                    headerButton("check", help: L("Done Editing (⌘↩)", "完成修改（⌘↩）"), tint: .accentColor) { finishEditing() }
+                        .keyboardShortcut(.return, modifiers: .command)
+                } else {
+                    headerButton("special.join_lines_copy", help: L("Join Line Breaks (PDF columns / OCR unwrap)", "合并断行（PDF 双栏 / OCR 去换行）"), tint: fg.opacity(0.75)) {
+                        editableOCRText = TextTransformations.joinWrappedLines(editableOCRText)
+                        onUpdateOCRText(editableOCRText)
+                        onRequestPanelResize()
+                    }
+                    headerButton(
+                        "layers-plus",
+                        help: accumulatedCount == nil
+                            ? L("Append Mode: subsequent highlights append to this card", "累加：之后每次涂抹都追加到这张卡")
+                            : L("Stop Appending", "停止累加"),
+                        tint: accumulatedCount == nil ? fg.opacity(0.75) : .accentColor
+                    ) {
+                        accumulatedCount = onToggleAccumulate(editableOCRText)
+                    }
+                    headerButton(didCopyPreview ? "check" : "copy", help: L("Copy All Recognized Text", "复制全部识别文本"), tint: didCopyPreview ? .green : fg.opacity(0.75)) {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(editableOCRText, forType: .string)
+                        didCopyPreview = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { didCopyPreview = false }
+                    }
+                    if payload.fallbackImageURL != nil {
+                        headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
+                    }
+                }
+                headerButton("x", help: L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), tint: fg.opacity(0.68), action: onClose)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 9)
+            .padding(.bottom, 6)
+            .zIndex(1) // hover tips hang below the header, over the content
+
+            Group {
+                if isEditingOCR {
+                    TextEditor(text: $editableOCRText)
+                        .font(.system(size: 13))
+                        .lineSpacing(Self.ocrLineSpacing)
+                        .focused($isEditorFocused)
+                        .scrollContentBackground(.hidden)
+                        // Its NSScrollView keeps a non-hiding legacy scroller (a blank white bar) unless told otherwise.
+                        .scrollIndicators(height >= 120 ? .automatic : .never)
+                        .onChange(of: editableOCRText) { _, newValue in
+                            onUpdateOCRText(newValue)
+                        }
+                } else {
+                    ScrollView(.vertical, showsIndicators: height >= 120) {
+                        Text(editableOCRText)
+                            .font(.system(size: 13))
+                            .lineSpacing(Self.ocrLineSpacing)
+                            .foregroundStyle(fg)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 5)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { beginEditing() }
+                    .popHoverTip(L("Click to edit recognized text directly", "可直接在这里改正识别错字"), appearance: settings.appearancePreset)
+                }
+            }
+            .frame(width: textWidth, height: height)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
+            if !liveActions.isEmpty {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 0.5)
+                actionBar(embedded: true)
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(width: width)
+        .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.lg))
+    }
+
+    private func headerButton(_ key: String, help: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            PopIconView(key, size: 13, color: tint)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PopTactileButtonStyle())
+        .accessibilityLabel(help)
+        .popHoverTip(help, appearance: settings.appearancePreset)
+    }
+
+    private func beginEditing() {
+        isEditingOCR = true
+        onRequestPanelKeyFocus()
+        DispatchQueue.main.async { isEditorFocused = true }
+    }
+
+    private func finishEditing() {
+        onUpdateOCRText(editableOCRText)
+        isEditingOCR = false
+        isEditorFocused = false
+        onRequestPanelResize()
+    }
+}
+
+/// Raycast-style result list under a keyboard-summoned capsule (↑↓ move, ↩ run, Esc clears).
+private struct ActionFilterListView: View {
+    let query: String
+    let results: [ActionDescriptor]
+    let highlighted: Int
+    @ObservedObject var settings: AppSettings
+    let onPick: (ActionDescriptor) -> Void
+
+    var body: some View {
+        let fg = popForegroundColor(for: settings.appearancePreset)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(query.isEmpty ? L("Type action name…", "输入名称或拼音首字母…") : query)
+                    .font(.system(size: 13, weight: .medium))
+                    .opacity(query.isEmpty ? 0.5 : 1)
+                Spacer()
+                Text("↑↓ ↩ · Esc")
+                    .font(.system(size: 10))
+                    .opacity(0.5)
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+
+            if results.isEmpty {
+                Text(L("No matching actions", "没有匹配的动作"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(fg.opacity(0.5))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
+            ForEach(Array(results.enumerated()), id: \.element.id) { idx, action in
+                HStack(spacing: 8) {
+                    actionIconView(action: action, size: 13, color: fg)
+                        .frame(width: 18)
+                    Text(action.title)
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .foregroundStyle(fg)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(idx == highlighted ? Color.accentColor.opacity(0.22) : Color.clear)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture { onPick(action) }
+            }
+        }
+        .padding(6)
+        .frame(width: 270)
+        .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.md))
+    }
+}
+
+@MainActor
+public final class CapsuleKeyboardNavState: ObservableObject {
+    public static let maxFilterResults = 8
+
+    @Published public var highlightedIndex: Int?
+    /// Non-nil while the keyboard-summoned capsule is filtering ALL actions (typed letters or `/`, Raycast-style).
+    @Published public var filterQuery: String?
+    @Published public var filterIndex = 0
+    /// Published: AI recognition replaces the smart slot after the capsule is already on screen.
+    @Published public var allActions: [ActionDescriptor] = []
+
+    public init(highlightedIndex: Int? = nil) {
+        self.highlightedIndex = highlightedIndex
+    }
+
+    public var filteredActions: [ActionDescriptor] {
+        guard let filterQuery else { return [] }
+        return Array(ActionSearch.filter(allActions, query: filterQuery).prefix(Self.maxFilterResults))
+    }
+}
+
+// MARK: - Fail-Closed Image Privacy Redaction & Highlight Annotation Engine
+
+public enum ImageAnnotationTool: String, CaseIterable, Identifiable {
+    case opaqueMask
+    case mosaic
+    case highlightBox
+
+    public var id: String { rawValue }
+    /// Toolbar text: solid vs outline rectangles have no clear line-icon equivalent.
+    public var shortTitle: String {
+        switch self {
+        case .opaqueMask: return L("Mask", "遮盖")
+        case .mosaic: return L("Mosaic", "马赛克")
+        case .highlightBox: return L("Box", "红框")
+        }
+    }
+    public var title: String {
+        switch self {
+        case .opaqueMask: return L("Solid Mask", "纯色遮盖")
+        case .mosaic: return L("Mosaic", "马赛克")
+        case .highlightBox: return L("Red Box Highlight", "红框标注")
+        }
+    }
+}
+
+public struct NormalizedImageAnnotation: Identifiable, Equatable {
+    public let id = UUID()
+    public let tool: ImageAnnotationTool
+    /// Normalized 0...1 top-left origin rect strictly relative to the actual displayed image content!
+    public let normalizedRect: CGRect
+
+    public init(tool: ImageAnnotationTool, normalizedRect: CGRect) {
+        self.tool = tool
+        self.normalizedRect = normalizedRect
+    }
+}
+
+public enum ImageRedactionError: LocalizedError, Equatable {
+    case invalidSourceImage
+    case contextCreationFailed
+    case redactionFilterFailed
+    case maskTooSmall
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidSourceImage:
+            return L("Cannot read source image for redaction; aborted to prevent leaking unredacted pixels.", "无法读取待脱敏的原图，已中止操作以防泄露未脱敏画面")
+        case .contextCreationFailed:
+            return L("Failed to create redaction rendering context; aborted.", "脱敏渲染上下文创建失败，已中止操作")
+        case .redactionFilterFailed:
+            return L("Mosaic filter rendering failed; aborted saving to guarantee unredacted pixels never leave.", "马赛克滤镜渲染失败，已中止保存以确保未脱敏图像不会流出")
+        case .maskTooSmall:
+            return L("One or more redaction boxes are too small to cover content reliably. Drag a larger box and apply again.", "存在尺寸过小无法有效遮盖的选区，请重新框选后再应用脱敏")
+        }
+    }
+}
+
+public enum ImageAnnotationRenderer {
+    /// Computes exact aspect-fit content frame inside a bounding container so portrait/panoramic gestures never drift!
+    public static func aspectFitRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, containerSize.width > 0, containerSize.height > 0 else {
+            return CGRect(origin: .zero, size: containerSize)
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - w) * 0.5,
+            y: (containerSize.height - h) * 0.5,
+            width: w,
+            height: h
+        )
+    }
+
+    /// Fail-closed renderer: throws on ANY rendering failure rather than silently returning an unredacted image!
+    public static func render(
+        baseImage: NSImage,
+        annotations: [NormalizedImageAnnotation],
+        forceFilterFailureForTesting: Bool = false
+    ) throws -> CGImage {
+        guard let cgBase = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw ImageRedactionError.invalidSourceImage
+        }
+        guard !annotations.isEmpty else { return cgBase }
+
+        let width = cgBase.width
+        let height = cgBase.height
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            throw ImageRedactionError.contextCreationFailed
+        }
+
+        ctx.draw(cgBase, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+        let ciFull = CIImage(cgImage: cgBase)
+        let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
+
+        for item in annotations {
+            let nr = item.normalizedRect
+            let pxRect = CGRect(
+                x: nr.minX * CGFloat(width),
+                y: (1.0 - nr.maxY) * CGFloat(height),
+                width: nr.width * CGFloat(width),
+                height: nr.height * CGFloat(height)
+            ).integral.intersection(fullBounds)
+            // Fail closed: never silently skip a requested privacy mask!
+            guard pxRect.width >= 4 && pxRect.height >= 4 else {
+                throw ImageRedactionError.maskTooSmall
+            }
+
+            switch item.tool {
+            case .opaqueMask:
+                // Irreversible opaque privacy block (zero underlying pixel leakage!)
+                ctx.saveGState()
+                let maskPath = CGPath(roundedRect: pxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+                ctx.addPath(maskPath)
+                ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0).cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+
+            case .mosaic:
+                if forceFilterFailureForTesting {
+                    throw ImageRedactionError.redactionFilterFailed
+                }
+                let blockScale = max(12.0, min(CGFloat(width), CGFloat(height)) * 0.036)
+                let croppedCI = ciFull.cropped(to: pxRect)
+                guard let filter = CIFilter(name: "CIPixellate") else {
+                    throw ImageRedactionError.redactionFilterFailed
+                }
+                filter.setValue(croppedCI, forKey: kCIInputImageKey)
+                filter.setValue(blockScale, forKey: kCIInputScaleKey)
+                guard let output = filter.outputImage?.cropped(to: pxRect),
+                      let mosaicCG = ciContext.createCGImage(output, from: pxRect) else {
+                    throw ImageRedactionError.redactionFilterFailed
+                }
+                ctx.draw(mosaicCG, in: pxRect)
+
+            case .highlightBox:
+                ctx.saveGState()
+                let lw = max(3.5, CGFloat(min(width, height)) * 0.011)
+                let path = CGPath(roundedRect: pxRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+                ctx.addPath(path)
+                ctx.setStrokeColor(NSColor(srgbRed: 0.96, green: 0.24, blue: 0.22, alpha: 0.96).cgColor)
+                ctx.setLineWidth(lw)
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+        }
+
+        guard let result = ctx.makeImage() else {
+            throw ImageRedactionError.contextCreationFailed
+        }
+        return result
+    }
+}
+
+// MARK: - Unified Single-Surface Persistent Top Image Card (Closes ONLY on ✕)
+
+public struct TopImageFloatingCardView: View {
+    public let payload: CapturePayload
+    public let nsImage: NSImage
+    public let stackIndex: Int
+    public let stackCount: Int
+    public let actions: [ActionDescriptor]
+    public let aiRoutes: [AIRouteMenuItem]
+    public let aiOperations: AIOperationMenu
+    @ObservedObject public var settings: AppSettings
+    public let onNavigateStack: (Int) -> Void
+    public let onPinToDesktop: () -> Void
+    public let onExplicitClose: () -> Void
+    /// Returns `true` ONLY after the redacted PNG has been persisted and swapped into the active card.
+    public let onUpdateAnnotatedImage: (CGImage) -> Bool
+    public let onTriggerAction: (ActionDescriptor) -> Void
+    public let onTriggerAIRoute: (AIRouteMenuItem) -> Void
+    public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
+    /// Tells the coordinator not to rebuild the card (which would drop unapplied marks) while redaction is open.
+    public var onAnnotatingChanged: (Bool) -> Void = { _ in }
+
+    @State private var showLargePreview = false
+    @State private var isAnnotating = false
+    /// Background on-device scan result for the current image; `nil` while scanning.
+    @State private var detectedRegions: [DetectedSensitiveRegion]?
+    @State private var sensitiveScanFailed = false
+    @State private var annotationTool: ImageAnnotationTool = .opaqueMask
+    @State private var pendingAnnotations: [NormalizedImageAnnotation] = []
+    @State private var activeDragStart: CGPoint?
+    @State private var activeDragCurrent: CGPoint?
+    @State private var isHoveringImage = false
+
+    private static let cardWidth: CGFloat = 308
+
+    public init(
+        payload: CapturePayload,
+        nsImage: NSImage,
+        stackIndex: Int,
+        stackCount: Int,
+        actions: [ActionDescriptor],
+        aiRoutes: [AIRouteMenuItem],
+        aiOperations: AIOperationMenu = AIOperationMenu(),
+        settings: AppSettings,
+        onNavigateStack: @escaping (Int) -> Void,
+        onPinToDesktop: @escaping () -> Void,
+        onExplicitClose: @escaping () -> Void,
+        onUpdateAnnotatedImage: @escaping (CGImage) -> Bool = { _ in true },
+        onTriggerAction: @escaping (ActionDescriptor) -> Void,
+        onTriggerAIRoute: @escaping (AIRouteMenuItem) -> Void,
+        onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in }
+    ) {
+        self.payload = payload
+        self.nsImage = nsImage
+        self.stackIndex = stackIndex
+        self.stackCount = stackCount
+        self.actions = actions
+        self.aiRoutes = aiRoutes
+        self.aiOperations = aiOperations
+        self.settings = settings
+        self.onNavigateStack = onNavigateStack
+        self.onPinToDesktop = onPinToDesktop
+        self.onExplicitClose = onExplicitClose
+        self.onUpdateAnnotatedImage = onUpdateAnnotatedImage
+        self.onTriggerAction = onTriggerAction
+        self.onTriggerAIRoute = onTriggerAIRoute
+        self.onTriggerNoteTarget = onTriggerNoteTarget
+    }
+
+    public var body: some View {
+        let _ = settings.appLanguage
+        let fg = popForegroundColor(for: settings.appearancePreset)
+
+        VStack(spacing: 0) {
+            Color.clear.frame(width: 0, height: 0)
+                .onChange(of: isAnnotating) { _, editing in onAnnotatingChanged(editing) }
+            // Single clean header strip above image (never obscures captured content!)
+            HStack(spacing: 6) {
+                if stackCount > 1 && !isAnnotating {
+                    HStack(spacing: 3) {
+                        Button {
+                            onNavigateStack(-1)
+                        } label: {
+                            PopIconView("chevron-left", size: 12, color: fg.opacity(0.85))
+                                .frame(width: 18, height: 20)
+                        }
+                        .buttonStyle(PopTactileButtonStyle())
+                        .disabled(stackIndex <= 0)
+                        .accessibilityLabel(L("Previous Screenshot", "上一张截图"))
+
+                        Text("\(stackIndex + 1)/\(stackCount)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(fg.opacity(0.75))
+
+                        Button {
+                            onNavigateStack(1)
+                        } label: {
+                            PopIconView("chevron-right", size: 12, color: fg.opacity(0.85))
+                                .frame(width: 18, height: 20)
+                        }
+                        .buttonStyle(PopTactileButtonStyle())
+                        .disabled(stackIndex >= stackCount - 1)
+                        .accessibilityLabel(L("Next Screenshot", "下一张截图"))
+                    }
+                } else if isAnnotating {
+                    HStack(spacing: 4) {
+                        if detectedRegions == nil {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(annotatingHint)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(sensitiveScanFailed ? Color.orange : Color.accentColor)
+                            .lineLimit(1)
+                    }
+                }
+
+                // Empty header space is the card's drag handle (the image itself drags out as a file).
+                Color.clear
+                    .frame(minWidth: 8, maxWidth: .infinity, minHeight: 22, maxHeight: 22)
+                    .overlay(WindowDragArea())
+
+                if !isAnnotating {
+                    Button {
+                        pendingAnnotations.removeAll()
+                        mergeDetectedIntoPending()
+                        isAnnotating = true
+                    } label: {
+                        let detected = detectedRegions?.count ?? 0
+                        HStack(spacing: 3.5) {
+                            if detected > 0 {
+                                PopIconView("shield-alert", size: 12, color: .orange)
+                                Text(L("\(detected) Found · Redact", "检出 \(detected) 处 · 一键打码"))
+                                    .font(.system(size: 11, weight: .medium))
+                            } else {
+                                PopIconView("redact", size: 12, color: fg.opacity(0.82))
+                                Text(L("Redact", "打码"))
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                        }
+                        .foregroundStyle(detected > 0 ? Color.orange : fg.opacity(0.84))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(detected > 0 ? Color.orange.opacity(0.14) : Color.primary.opacity(0.07), in: Capsule())
+                    }
+                    .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Capsule())))
+                    .accessibilityLabel(detectedCountLabel.map { L("Redact & Annotate, \($0)", "打码与标注，\($0)") } ?? L("Redact & Annotate", "打码与标注"))
+                    .popHoverTip(
+                        detectedCountLabel.map {
+                            L("Redact & Annotate: \($0). Click to auto-box and review (drag & export lock while editing)", "打码与标注：\($0)，点击自动框出后逐个核对（编辑时暂停拖出和导出）")
+                        } ?? L("Redact & Annotate: mask sensitive info or draw red boxes (drag & export lock while editing)", "打码与标注：遮盖敏感信息或画红框（编辑时暂停拖出和导出）"),
+                        appearance: settings.appearancePreset
+                    )
+
+                    Button(action: onPinToDesktop) {
+                        PopIconView("pin", size: 13, color: fg.opacity(0.72))
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(PopTactileButtonStyle())
+                    .accessibilityLabel(L("Float on Desktop", "钉在桌面"))
+                    .popHoverTip(L("Float on Desktop: always-on-top reference image, draggable and translucent", "钉在桌面：置顶贴图，可拖动、半透明对照"), appearance: settings.appearancePreset)
+                }
+
+                Button(action: onExplicitClose) {
+                    PopIconView("x", size: 13, color: fg.opacity(0.68))
+                        .frame(width: 22, height: 22)
+                        .background(Color.primary.opacity(0.07), in: Circle())
+                }
+                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
+                .accessibilityLabel(L("Close Screenshot Card", "关闭截图卡片"))
+                .popHoverTip(L("Close Screenshot Card", "关闭截图卡片"), appearance: settings.appearancePreset)
+            }
+            .padding(.horizontal, 11)
+            .padding(.top, 9)
+            .padding(.bottom, 6)
+            .zIndex(1) // hover tips hang below the header, over the content
+
+            // Clean unobstructed screenshot canvas with exact aspect-fit gesture normalization!
+            GeometryReader { geo in
+                let contentRect = ImageAnnotationRenderer.aspectFitRect(imageSize: nsImage.size, in: geo.size)
+                ZStack(alignment: .topLeading) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: contentRect.width, height: contentRect.height)
+                        .clipShape(RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
+                        .position(x: contentRect.midX, y: contentRect.midY)
+
+                    if isAnnotating {
+                        ZStack {
+                            ForEach(pendingAnnotations) { ann in
+                                annotationPreviewShape(ann, in: contentRect)
+                            }
+                            if let s = activeDragStart, let e = activeDragCurrent {
+                                let norm = normalizeDrag(start: s, end: e, contentRect: contentRect)
+                                if norm.width > 0.005 && norm.height > 0.005 {
+                                    annotationPreviewShape(
+                                        NormalizedImageAnnotation(tool: annotationTool, normalizedRect: norm),
+                                        in: contentRect
+                                    )
+                                }
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { val in
+                                    if activeDragStart == nil { activeDragStart = val.startLocation }
+                                    activeDragCurrent = val.location
+                                }
+                                .onEnded { val in
+                                    if hypot(val.location.x - val.startLocation.x, val.location.y - val.startLocation.y) < 3 {
+                                        // Click on a box removes it (drop auto-detected false positives without undoing everything after it)
+                                        removeAnnotation(at: val.location, contentRect: contentRect)
+                                    } else {
+                                        let norm = normalizeDrag(start: val.startLocation, end: val.location, contentRect: contentRect)
+                                        if norm.width >= 0.015 && norm.height >= 0.015 {
+                                            pendingAnnotations.append(NormalizedImageAnnotation(tool: annotationTool, normalizedRect: norm))
+                                        }
+                                    }
+                                    activeDragStart = nil
+                                    activeDragCurrent = nil
+                                }
+                        )
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if isHoveringImage && !isAnnotating {
+                        Text(L("↖ Drag to any app · Click to zoom", "↖ 拖到任意应用 · 点击放大"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                            .padding(6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onHover { isHoveringImage = $0 }
+                .if(!isAnnotating) { view in
+                    view
+                        .onDrag {
+                            if let url = payload.imageURL {
+                                return CaptureImageCodec.makeDragItemProvider(
+                                    for: url,
+                                    key: RecentCapturesStore.shared.imageDecryptionKey(for: url)
+                                )
+                            }
+                            return NSItemProvider(object: nsImage)
+                        }
+                        .onTapGesture {
+                            showLargePreview.toggle()
+                        }
+                }
+            }
+            .frame(width: Self.cardWidth, height: previewHeight(targetWidth: Self.cardWidth))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 0.7)
+
+            // Integrated bottom bar: Switches cleanly between Redaction Editor and Outgoing Actions (never leaks unredacted image during editing!)
+            if isAnnotating {
+                // One compact row (no size jump vs. the action bar): tools | undo · cancel · apply
+                HStack(spacing: 4) {
+                    ForEach(ImageAnnotationTool.allCases) { tool in
+                        Button {
+                            annotationTool = tool
+                        } label: {
+                            Text(tool.shortTitle)
+                                .font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 6)
+                                .frame(height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(annotationTool == tool ? Color.accentColor.opacity(0.22) : Color.clear)
+                                )
+                                .foregroundStyle(annotationTool == tool ? Color.accentColor : fg.opacity(0.8))
+                        }
+                        .buttonStyle(PopTactileButtonStyle())
+                        .accessibilityLabel(tool.title)
+                        .popHoverTip(tool.title, appearance: settings.appearancePreset, above: true)
+                    }
+
+                    Button {
+                        _ = pendingAnnotations.popLast()
+                    } label: {
+                        PopIconView("undo-2", size: 13, color: fg.opacity(0.8))
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(PopTactileButtonStyle())
+                    .disabled(pendingAnnotations.isEmpty)
+                    .accessibilityLabel(L("Undo", "撤销"))
+                    .popHoverTip(L("Undo Last Box", "撤销上一处"), appearance: settings.appearancePreset, above: true)
+
+                    Spacer(minLength: 4)
+
+                    Button(L("Cancel", "取消")) {
+                        pendingAnnotations.removeAll()
+                        isAnnotating = false
+                    }
+                    .buttonStyle(PopSecondaryButtonStyle())
+                    .controlSize(.small)
+
+                    Button(L("Apply", "应用")) {
+                        applyAnnotationsFailClosed()
+                    }
+                    .buttonStyle(PopPrimaryButtonStyle())
+                    .controlSize(.small)
+                    .disabled(pendingAnnotations.isEmpty)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            } else {
+                CapsuleActionBarView(
+                    actions: actions,
+                    maxPrimaryCount: settings.maxPrimaryActions,
+                    appearance: settings.appearancePreset,
+                    tooltipPlacement: .top,
+                    embeddedInCard: true,
+                    aiRoutes: aiRoutes,
+                    aiOperations: aiOperations,
+                    noteTargets: settings.noteTargets,
+                    activeNoteTargetName: settings.activeNoteTarget.displayName,
+                    onTriggerAction: onTriggerAction,
+                    onTriggerAIRoute: onTriggerAIRoute,
+                    onTriggerNoteTarget: onTriggerNoteTarget
+                )
+                .padding(.vertical, 3)
+            }
+        }
+        .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.xl))
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+        .environment(\.locale, settings.effectiveLocale)
+        .popover(isPresented: $showLargePreview, arrowEdge: .bottom) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: 640, maxHeight: 500)
+                .padding(10)
+                // The card's app stays in the background, so the popover's click-outside dismissal never fires.
+                .contentShape(Rectangle())
+                .onTapGesture { showLargePreview = false }
+                .onExitCommand { showLargePreview = false }
+                .overlay(alignment: .topTrailing) {
+                    Button { showLargePreview = false } label: {
+                        PopIconView("x", size: 13, color: .white)
+                            .frame(width: 24, height: 24)
+                            .background(Color.black.opacity(0.55), in: Circle())
+                    }
+                    .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
+                    .accessibilityLabel(L("Close Preview", "关闭预览"))
+                    .padding(16)
+                }
+        }
+        .onChange(of: payload.id) { _, _ in
+            pendingAnnotations.removeAll()
+            isAnnotating = false
+        }
+        // Pre-scan as soon as the card shows (cancelled automatically on image change / close), so Redact is instant.
+        .task(id: payload.imageURL) {
+            await runBackgroundSensitiveScan()
+        }
+    }
+
+    private var annotatingHint: String {
+        guard let regions = detectedRegions else { return L("Scanning for sensitive info on-device…", "正在本地识别敏感信息…") }
+        if sensitiveScanFailed { return L("Auto-scan failed; drag to select boxes", "自动识别失败，请拖拽框选") }
+        if regions.isEmpty { return L("Drag across regions to redact or highlight", "拖拽框选区域以打码或标注") }
+        return L("\(regions.count) boxed · Click box to remove, drag to add", "已框出 \(regions.count) 处 · 点框移除，拖拽补充")
+    }
+
+    private var detectedCountLabel: String? {
+        guard let regions = detectedRegions, !regions.isEmpty else { return nil }
+        var seen = Set<String>()
+        let sep = L(", ", "、")
+        let categories = regions.map(\.category).filter { seen.insert($0).inserted }.joined(separator: sep)
+        return L("Detected \(regions.count) sensitive item(s) (\(categories))", "检测到 \(regions.count) 处敏感信息（\(categories)）")
+    }
+
+    private func runBackgroundSensitiveScan() async {
+        detectedRegions = nil
+        sensitiveScanFailed = false
+        guard let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            sensitiveScanFailed = true
+            detectedRegions = []
+            return
+        }
+        let result: Result<[DetectedSensitiveRegion], Error> = await Task.detached(priority: .utility) {
+            Result { try SensitiveImageDetector.detectSensitiveRegions(in: cgImage) }
+        }.value
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .success(let regions):
+            detectedRegions = regions
+        case .failure:
+            sensitiveScanFailed = true
+            detectedRegions = []
+        }
+        if isAnnotating {
+            mergeDetectedIntoPending()
+        }
+    }
+
+    /// Pre-fills detected regions as masks (highlight boxes never count as redaction).
+    private func mergeDetectedIntoPending() {
+        let tool: ImageAnnotationTool = (annotationTool == .highlightBox) ? .opaqueMask : annotationTool
+        for region in detectedRegions ?? [] where !pendingAnnotations.contains(where: { $0.normalizedRect == region.normalizedRect }) {
+            pendingAnnotations.append(NormalizedImageAnnotation(tool: tool, normalizedRect: region.normalizedRect))
+        }
+    }
+
+    private func removeAnnotation(at location: CGPoint, contentRect: CGRect) {
+        let p = CGPoint(
+            x: (location.x - contentRect.minX) / max(contentRect.width, 1),
+            y: (location.y - contentRect.minY) / max(contentRect.height, 1)
+        )
+        // 4pt slop so thin text boxes are still clickable
+        let slopX = 4 / max(contentRect.width, 1)
+        let slopY = 4 / max(contentRect.height, 1)
+        if let idx = pendingAnnotations.lastIndex(where: { $0.normalizedRect.insetBy(dx: -slopX, dy: -slopY).contains(p) }) {
+            pendingAnnotations.remove(at: idx)
+        }
+    }
+
+    private func previewHeight(targetWidth: CGFloat) -> CGFloat {
+        let aspect = max(0.35, min(2.4, nsImage.size.height / max(nsImage.size.width, 1)))
+        return min(max(targetWidth * aspect, 110), 200)
+    }
+
+    private func normalizeDrag(start: CGPoint, end: CGPoint, contentRect: CGRect) -> CGRect {
+        let clampedX1 = min(max(start.x, contentRect.minX), contentRect.maxX)
+        let clampedY1 = min(max(start.y, contentRect.minY), contentRect.maxY)
+        let clampedX2 = min(max(end.x, contentRect.minX), contentRect.maxX)
+        let clampedY2 = min(max(end.y, contentRect.minY), contentRect.maxY)
+        let rx = min(clampedX1, clampedX2) - contentRect.minX
+        let ry = min(clampedY1, clampedY2) - contentRect.minY
+        let rw = abs(clampedX2 - clampedX1)
+        let rh = abs(clampedY2 - clampedY1)
+        return CGRect(
+            x: rx / max(contentRect.width, 1),
+            y: ry / max(contentRect.height, 1),
+            width: rw / max(contentRect.width, 1),
+            height: rh / max(contentRect.height, 1)
+        )
+    }
+
+    private func applyAnnotationsFailClosed() {
+        guard !pendingAnnotations.isEmpty else {
+            isAnnotating = false
+            return
+        }
+        do {
+            let rendered = try ImageAnnotationRenderer.render(baseImage: nsImage, annotations: pendingAnnotations)
+            // Keep editing locked until disk persistence & active card replacement both succeed!
+            guard onUpdateAnnotatedImage(rendered) else {
+                ToastHUDController.shared.show(
+                    message: L("Failed to save redacted image; editing remains locked to prevent leaking the original", "打码图片保存失败，已保持编辑锁定以防泄露原图"),
+                    symbol: "xmark.shield.fill",
+                    tint: .red,
+                    duration: 3.8
+                )
+                return
+            }
+            pendingAnnotations.removeAll()
+            isAnnotating = false
+        } catch {
+            ToastHUDController.shared.show(message: error.localizedDescription, symbol: "xmark.shield.fill", tint: .red, duration: 3.6)
+        }
+    }
+
+    @ViewBuilder
+    private func annotationPreviewShape(_ ann: NormalizedImageAnnotation, in contentRect: CGRect) -> some View {
+        let rect = CGRect(
+            x: contentRect.minX + ann.normalizedRect.minX * contentRect.width,
+            y: contentRect.minY + ann.normalizedRect.minY * contentRect.height,
+            width: ann.normalizedRect.width * contentRect.width,
+            height: ann.normalizedRect.height * contentRect.height
+        )
+        Group {
+            switch ann.tool {
+            case .opaqueMask:
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(red: 0.08, green: 0.09, blue: 0.11))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.35), lineWidth: 1))
+            case .mosaic:
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.black.opacity(0.55))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    )
+            case .highlightBox:
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color.red, lineWidth: 2.2)
+            }
+        }
+        .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+        .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func `if`<Transform: View>(_ condition: Bool, transform: (Self) -> Transform) -> some View {
+        if condition {
+            transform(self)
+        } else {
+            self
+        }
+    }
+}
+
+// MARK: - Lightweight Toast Notification HUD
+
+@MainActor
+public final class ToastHUDController {
+    public static let shared = ToastHUDController()
+
+    private var panel: NSPanel?
+    private var dismissWorkItem: DispatchWorkItem?
+    private var lastMessage: String?
+
+    public var currentWindowID: CGWindowID? {
+        guard let panel, panel.isVisible else { return nil }
+        return CGWindowID(panel.windowNumber)
+    }
+
+    private init() {}
+
+    public func show(
+        message: String,
+        symbol: String = "checkmark.circle.fill",
+        tint: Color = .accentColor,
+        duration: TimeInterval = 2.4,
+        aboveBrushOverlay: Bool = false
+    ) {
+        dismissWorkItem?.cancel()
+        panel?.orderOut(nil)
+        lastMessage = message
+
+        let view = HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(message)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .popNativeSurface(preset: AppSettings.shared.appearancePreset, shape: .capsule)
+        .padding(10)
+
+        let hosting = NSHostingView(rootView: view)
+        hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
+        let screen = AXService.screenContaining(appKitPoint: NSEvent.mouseLocation) ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = CGRect(
+            x: visible.midX - fitting.width * 0.5,
+            y: visible.minY + 48,
+            width: fitting.width,
+            height: fitting.height
+        )
+
+        // One panel for every toast: a new NSPanel costs a WindowServer round trip (7–21 ms) per toast.
+        let hud = reusablePanel
+        hud.setFrame(frame, display: false)
+        // The brush overlay sits at .screenSaver: a hint shown while it is up must go above it.
+        hud.level = aboveBrushOverlay ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .statusBar
+        hud.contentView = hosting
+        hud.orderFrontRegardless()
+        self.panel = hud
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.hide()
+        }
+        self.dismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    /// Hides the toast now if it still shows `message` (a newer toast is left alone).
+    public func dismiss(ifShowing message: String) {
+        guard panel != nil, lastMessage == message else { return }
+        dismissWorkItem?.cancel()
+        hide()
+    }
+
+    private func hide() {
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+        panel = nil
+    }
+
+    private lazy var reusablePanel: NSPanel = {
+        let hud = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        hud.isOpaque = false
+        hud.backgroundColor = .clear
+        hud.hasShadow = false
+        hud.ignoresMouseEvents = true
+        hud.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hud.isReleasedWhenClosed = false
+        return hud
+    }()
+}

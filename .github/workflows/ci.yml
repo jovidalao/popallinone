@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # macOS 26 SDK is required for the Liquid Glass (`.glassEffect`) code paths.
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash  # -eo pipefail, so a failing build is not hidden by tee
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & test (warnings fail the build, see AGENTS.md)
+        run: |
+          swift build --build-tests 2>&1 | tee build.log
+          if grep -E "^/.*: warning:" build.log | grep -v "/.build/checkouts/"; then
+            echo "::error::Compiler warnings found"; exit 1
+          fi
+          swift test --skip-build

@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+node_modules/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+# Never commit signing material
+*.p8
+*.p12
+*.key
+.env
