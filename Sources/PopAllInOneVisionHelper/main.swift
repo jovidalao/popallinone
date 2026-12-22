@@ -4,6 +4,11 @@ import PopAllInOneVision
 // One Vision request per process, then exit: the model caches die with it instead of staying in the app.
 // With argv[1] it loads the text model first and then waits: the app starts it while a stroke is still being drawn.
 // Reads only argv/stdin and writes only stdout. No files, no screen capture, no TCC-protected API.
+// System frameworks may print to stdout (Espresso does in virtual machines), which would corrupt the reply: keep the real
+// stdout for it and send everything else to stderr.
+let replyOutput = FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true)
+dup2(STDERR_FILENO, STDOUT_FILENO)
+
 var reply: VisionHelperReply
 do {
     if CommandLine.arguments.count > 1 {
@@ -14,11 +19,5 @@ do {
 } catch {
     reply = VisionHelperReply(error: error.localizedDescription)
 }
-// A reply that cannot be encoded is reported as a failure, never as "nothing found" (fail closed).
-var output = Data()
-do {
-    output = try JSONEncoder().encode(reply)
-} catch {
-    output = (try? JSONEncoder().encode(VisionHelperReply(error: "Unusable Vision result: \(error)"))) ?? Data()
-}
-FileHandle.standardOutput.write(output)
+// Unencodable reply → empty stdout → the app reports a failure (fail closed).
+replyOutput.write((try? JSONEncoder().encode(reply)) ?? Data())
