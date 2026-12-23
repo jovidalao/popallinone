@@ -84,8 +84,10 @@ public final class AppSettings: ObservableObject {
             "com.google.GeminiMacOS",
             "com.yetone.alma",
             "com.alma.app",
-            "app.alma.desktop"
+            "app.alma.desktop",
+            "com.bot.pc.doubao"
         ]
+        public var hasAddedDoubaoV1: Bool = true
         public var customDesktopAITargets: [CustomDesktopAITargetConfig] = []
         /// 投喂桌面 AI 客户端时填好内容后自动回车发送（无预设 Prompt 时附带默认指令）
         public var desktopAIAutoSubmit: Bool = false
@@ -214,6 +216,10 @@ public final class AppSettings: ObservableObject {
             preferredDesktopAIAppID = (try? c.decodeIfPresent(String.self, forKey: .preferredDesktopAIAppID)) ?? d.preferredDesktopAIAppID
             aiPromptOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .aiPromptOverrides)) ?? d.aiPromptOverrides
             enabledDesktopAIAppBundleIDs = (try? c.decodeIfPresent([String].self, forKey: .enabledDesktopAIAppBundleIDs)) ?? d.enabledDesktopAIAppBundleIDs
+            // Known since this version; once only, so switching it off stays off.
+            if (try? c.decodeIfPresent(Bool.self, forKey: .hasAddedDoubaoV1)) != true, !enabledDesktopAIAppBundleIDs.contains("com.bot.pc.doubao") {
+                enabledDesktopAIAppBundleIDs.append("com.bot.pc.doubao")
+            }
             customDesktopAITargets = (try? c.decodeIfPresent([CustomDesktopAITargetConfig].self, forKey: .customDesktopAITargets)) ?? d.customDesktopAITargets
             desktopAIAutoSubmit = (try? c.decodeIfPresent(Bool.self, forKey: .desktopAIAutoSubmit)) ?? d.desktopAIAutoSubmit
             magpieRemovedByUser = (try? c.decodeIfPresent(Bool.self, forKey: .magpieRemovedByUser)) ?? d.magpieRemovedByUser
@@ -1242,6 +1248,16 @@ public final class AppSettings: ObservableObject {
     public func isShortcutOnly(for bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return appRules.first(where: { $0.bundleIdentifier == bundleID })?.shortcutOnly ?? false
+    }
+
+    public var hasWebsiteRules: Bool { appRules.contains { $0.websiteHost != nil } }
+
+    public func isWebsiteQuiet(_ host: String) -> Bool { appRules.contains { $0.covers(host: host) } }
+
+    /// Stops the automatic popup on a website; the summon shortcut still works there.
+    public func setWebsiteQuiet(_ on: Bool, host: String) {
+        appRules.removeAll { $0.covers(host: host) }
+        if on { appRules.append(.website(host)) }
     }
 
     public var isSelectionPaused: Bool {

@@ -13,6 +13,7 @@ struct ShortcutsSettingsTab: View {
         [
             (L("Selection & Action Bar", "划词与动作栏"), L("Summon the Action Bar via keyboard or toggle auto-popup in any app.", "在任意应用中通过快捷键呼出动作栏或临时暂停自动弹窗。"), [.keyboardSummon, .toggleSelectionPopup]),
             (L("Translation", "翻译"), L("No shortcut is set at first, so none of your keys is taken.", "默认没有设置快捷键，不占用你的按键。"), [.translate, .translateReplace]),
+            (L("AI", "AI"), nil, [.askQuestion, .proofreadReplace]),
             (L("Screen Brush", "屏幕画笔"), L("Press once to summon Screen Brush — no need to hold.", "按一下唤醒屏幕画笔，无需长按。"), [.smartBrush, .forceScreenshot, .forceOCR, .repeatLastOCR]),
             (L("History & Windows", "历史与窗口"), nil, [.showHistory, .reopenLastCapture, .openSettings])
         ]
@@ -64,6 +65,23 @@ struct ShortcutsSettingsTab: View {
                 (L("Esc / Right-click", "Esc / 右键"), L("Cancel", "取消")),
                 (L("Press brush hotkey again", "再按画笔快捷键"), L("Cancel", "取消"))
             ]),
+            (L("After Circling", "画圈截图后"), "crop", [
+                (L("Arrow keys", "方向键"), L("Move the frame", "移动选区")),
+                (L("⇧-Arrow keys", "⇧-方向键"), L("Move further", "大步移动")),
+                ("↩", L("Done", "完成")),
+                ("⌘C", L("Copy", "复制"))
+            ]),
+            (L("Annotating a Screenshot", "标注截图"), "pencil", [
+                ("↩", L("Done", "完成")),
+                ("⌘C", L("Copy and finish", "复制并完成")),
+                ("⌘Z", L("Undo", "撤销")),
+                ("Esc", L("Cancel", "取消"))
+            ]),
+            (L("Asking AI", "向 AI 提问"), "questionmark.bubble", [
+                ("↩", L("Send", "发送")),
+                ("⇧↩", L("New line", "换行")),
+                ("Esc", L("Close", "关闭"))
+            ]),
             (L("Settings Window", "设置窗口"), "gearshape", [
                 ("⌘F", L("Search settings", "搜索设置")),
                 ("⌘W", L("Close window", "关闭窗口"))
@@ -113,7 +131,7 @@ struct ShortcutsSettingsTab: View {
             ) {
                 PopSettingsRow(
                     L("Fixed In-Panel Shortcuts", "查看面板内固定快捷键"),
-                    subtitle: L("Keys for the Action Bar, translation window, History panel, Screen Brush, and Settings", "包含动作栏、翻译窗、历史记录面板、屏幕画笔与设置窗口"),
+                    subtitle: L("Keys for the Action Bar, translation, History, Screen Brush, annotating, asking AI, and Settings", "包含动作栏、翻译窗、历史记录、屏幕画笔、标注、提问与设置窗口"),
                     icon: "command",
                     showDivider: showsLocalShortcuts
                 ) {

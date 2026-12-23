@@ -13,14 +13,20 @@ public struct AIRouteMenuItem: Identifiable {
     public let trustBadge: AITrustBadge
     /// What this send carries (e.g. "文字 120 字 · 截图 1 张"); same for every route built for one payload.
     public let material: String
+    /// The answer comes back to us (API, headless CLI), so it can fill a panel or replace the selection. False when another app or a terminal takes over.
+    public let answersHere: Bool
+    /// An AI app on this Mac, as opposed to its website.
+    public let isInstalledApp: Bool
 
-    public init(id: String, title: String, subtitle: String, symbolName: String, trustBadge: AITrustBadge, material: String = "") {
+    public init(id: String, title: String, subtitle: String, symbolName: String, trustBadge: AITrustBadge, material: String = "", answersHere: Bool = false, isInstalledApp: Bool = false) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.symbolName = symbolName
         self.trustBadge = trustBadge
         self.material = material
+        self.answersHere = answersHere
+        self.isInstalledApp = isInstalledApp
     }
 }
 
@@ -307,10 +313,12 @@ public enum CapsuleTooltipPlacement {
 }
 
 /// Per-app options from the capsule's own `•••` menu, mildest first.
-public enum CapsuleQuietOption {
+public enum CapsuleQuietOption: Equatable {
     case pause15Minutes
     /// Stops auto-popup in this app; the summon shortcut still works.
     case disableHere
+    /// The same for the website the selection is on, or back on.
+    case toggleWebsite(String)
 }
 
 public struct CapsuleActionBarView: View {
@@ -338,6 +346,8 @@ public struct CapsuleActionBarView: View {
     public let onCopyWordCountStats: (() -> Void)?
     public let disableSourceAppTitle: String?
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
+    /// Asked when the menu opens: the address is read after the capsule is up.
+    public let sourceWebsite: () -> CapsuleKeyboardNavState.Website?
     /// Line operations (join / sort / dedupe) are only offered for multi-line text.
     public let isMultilineText: Bool
 
@@ -374,8 +384,10 @@ public struct CapsuleActionBarView: View {
         onCopyWordCountStats: (() -> Void)? = nil,
         disableSourceAppTitle: String? = nil,
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
+        sourceWebsite: @escaping () -> CapsuleKeyboardNavState.Website? = { nil },
         isMultilineText: Bool = true
     ) {
+        self.sourceWebsite = sourceWebsite
         self.isMultilineText = isMultilineText
         self.actions = actions
         self.maxPrimaryCount = maxPrimaryCount
@@ -531,6 +543,16 @@ public struct CapsuleActionBarView: View {
                             entries.append(.init(title: L("Pause Auto-Popup for 15 Minutes", "暂停自动弹出 15 分钟"), symbol: "pause.circle") {
                                 onQuiet(.pause15Minutes)
                             })
+                            if let site = sourceWebsite() {
+                                entries.append(.init(
+                                    title: site.isQuiet
+                                        ? L("Resume Auto-Popup on \(site.host)", "在 \(site.host) 恢复自动弹出")
+                                        : L("Disable Auto-Popup on \(site.host)", "在 \(site.host) 停用自动弹出"),
+                                    symbol: site.isQuiet ? "globe" : "hand.raised.slash"
+                                ) {
+                                    onQuiet(.toggleWebsite(site.host))
+                                })
+                            }
                             entries.append(.init(title: L("Disable Auto-Popup in \"\(appTitle)\"", "在「\(appTitle)」中停用自动弹出"), symbol: "hand.raised.slash") {
                                 onQuiet(.disableHere)
                             })
@@ -638,6 +660,9 @@ public struct CapsuleActionBarView: View {
             entries.append(.header(title))
             entries += items.map { item in .init(title: item.title, symbol: item.icon.registryKey) { onTriggerAction(item) } }
         }
+        let ask = ActionDescriptor.askQuestion()
+        entries.append(.init(title: ask.title, symbol: ask.icon.registryKey) { onTriggerAction(ask) })
+        section(L("Edit in Place · \(aiOperations.inPlaceEngine ?? "")", "直接改原文 · \(aiOperations.inPlaceEngine ?? "")"), aiOperations.inPlace)
         section(L("Recommended", "推荐"), aiOperations.recommended)
         section(L("Common", "常用"), aiOperations.common)
         section(L("Custom", "自定义"), aiOperations.custom)
@@ -996,6 +1021,7 @@ public struct SelectionAndOCRPopupView: View {
             onCopyWordCountStats: onCopyWordCountStats,
             disableSourceAppTitle: isSelection ? payload.sourceAppName : nil,
             onDisableForSourceApp: isSelection ? onDisableForSourceApp : nil,
+            sourceWebsite: { [keyboardNavState] in keyboardNavState.sourceWebsite },
             isMultilineText: (payload.text ?? "").contains("\n")
         )
     }
@@ -1214,50 +1240,105 @@ public final class CapsuleKeyboardNavState: ObservableObject {
     /// Published: AI recognition replaces the smart slot after the capsule is already on screen.
     @Published public var allActions: [ActionDescriptor] = []
 
+    public struct Website {
+        public let host: String
+        /// The automatic popup is off there.
+        public let isQuiet: Bool
+    }
+    /// The page the selection is on, once it has been read.
+    public var sourceWebsite: Website?
+
     public init(highlightedIndex: Int? = nil) {
         self.highlightedIndex = highlightedIndex
     }
 
     public var filteredActions: [ActionDescriptor] {
         guard let filterQuery else { return [] }
-        return Array(ActionSearch.filter(allActions, query: filterQuery).prefix(Self.maxFilterResults))
+        let found = ActionSearch.filter(allActions, query: filterQuery)
+        guard !filterQuery.isEmpty, allActions.contains(where: { $0.id == "builtin.ask_ai" }) else { return Array(found.prefix(Self.maxFilterResults)) }
+        return found.prefix(Self.maxFilterResults - 1) + [.askQuestion(filterQuery)]
     }
 }
 
 // MARK: - Fail-Closed Image Privacy Redaction & Highlight Annotation Engine
 
 public enum ImageAnnotationTool: String, CaseIterable, Identifiable {
-    case opaqueMask
-    case mosaic
+    case arrow
     case highlightBox
+    case text
+    case number
+    case mosaic
+    case opaqueMask
 
     public var id: String { rawValue }
-    /// Toolbar text: solid vs outline rectangles have no clear line-icon equivalent.
     public var shortTitle: String {
         switch self {
-        case .opaqueMask: return L("Mask", "遮盖")
+        case .arrow: return L("Arrow", "箭头")
+        case .highlightBox: return L("Box", "方框")
+        case .text: return L("Text", "文字")
+        case .number: return L("Number", "序号")
         case .mosaic: return L("Mosaic", "马赛克")
-        case .highlightBox: return L("Box", "红框")
+        case .opaqueMask: return L("Mask", "遮盖")
         }
     }
     public var title: String {
         switch self {
-        case .opaqueMask: return L("Solid Mask", "纯色遮盖")
-        case .mosaic: return L("Mosaic", "马赛克")
+        case .arrow: return L("Arrow", "箭头")
         case .highlightBox: return L("Red Box Highlight", "红框标注")
+        case .text: return L("Text Label", "文字标注")
+        case .number: return L("Numbered Step", "步骤序号")
+        case .mosaic: return L("Mosaic", "马赛克")
+        case .opaqueMask: return L("Solid Mask", "纯色遮盖")
         }
     }
+    var symbol: String {
+        switch self {
+        case .arrow: return "arrow.up.right"
+        case .highlightBox: return "rectangle"
+        case .text: return "textformat"
+        case .number: return "1.circle"
+        case .mosaic: return "checkerboard.rectangle"
+        case .opaqueMask: return "rectangle.fill"
+        }
+    }
+    /// The others are drawn by dragging.
+    var isPlacedByClick: Bool { self == .text || self == .number }
 }
 
 public struct NormalizedImageAnnotation: Identifiable, Equatable {
-    public let id = UUID()
+    public private(set) var id = UUID()
     public let tool: ImageAnnotationTool
-    /// Normalized 0...1 top-left origin rect strictly relative to the actual displayed image content!
-    public let normalizedRect: CGRect
+    /// Normalized 0...1 top-left origin, strictly relative to the actual displayed image content! An arrow points at `to`;
+    /// a label or number sits at `from`.
+    public let from: CGPoint
+    public let to: CGPoint
+    public let text: String
+
+    public var normalizedRect: CGRect {
+        CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y))
+    }
+
+    public init(tool: ImageAnnotationTool, from: CGPoint, to: CGPoint, text: String = "") {
+        self.tool = tool
+        self.from = from
+        self.to = to
+        self.text = text
+    }
 
     public init(tool: ImageAnnotationTool, normalizedRect: CGRect) {
-        self.tool = tool
-        self.normalizedRect = normalizedRect
+        self.init(tool: tool, from: normalizedRect.origin, to: CGPoint(x: normalizedRect.maxX, y: normalizedRect.maxY))
+    }
+
+    func rect(in size: CGSize) -> CGRect {
+        let r = normalizedRect
+        return CGRect(x: r.minX * size.width, y: r.minY * size.height, width: r.width * size.width, height: r.height * size.height)
+    }
+
+    func moved(by d: CGSize) -> Self {
+        func shifted(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x + d.width, 0), 1), y: min(max(p.y + d.height, 0), 1)) }
+        var copy = Self(tool: tool, from: shifted(from), to: shifted(to), text: text)
+        copy.id = id
+        return copy
     }
 }
 
@@ -1330,62 +1411,168 @@ public enum ImageAnnotationRenderer {
         let ciFull = CIImage(cgImage: cgBase)
         let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
 
-        for item in annotations {
-            let nr = item.normalizedRect
-            let pxRect = CGRect(
-                x: nr.minX * CGFloat(width),
-                y: (1.0 - nr.maxY) * CGFloat(height),
-                width: nr.width * CGFloat(width),
-                height: nr.height * CGFloat(height)
-            ).integral.intersection(fullBounds)
-            // Fail closed: never silently skip a requested privacy mask!
-            guard pxRect.width >= 4 && pxRect.height >= 4 else {
-                throw ImageRedactionError.maskTooSmall
+        // Masks go over mosaics: the mosaic is made from the original, and would show through where the two overlap.
+        for item in annotations where item.tool == .mosaic {
+            let pxRect = try redactedPixels(item, width: width, height: height)
+            if forceFilterFailureForTesting { throw ImageRedactionError.redactionFilterFailed }
+            guard let output = pixellated(ciFull.cropped(to: pxRect), imageSize: fullBounds.size)?.cropped(to: pxRect),
+                  let mosaicCG = ciContext.createCGImage(output, from: pxRect) else {
+                throw ImageRedactionError.redactionFilterFailed
             }
-
-            switch item.tool {
-            case .opaqueMask:
-                // Irreversible opaque privacy block (zero underlying pixel leakage!)
-                ctx.saveGState()
-                let maskPath = CGPath(roundedRect: pxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-                ctx.addPath(maskPath)
-                ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0).cgColor)
-                ctx.fillPath()
-                ctx.restoreGState()
-
-            case .mosaic:
-                if forceFilterFailureForTesting {
-                    throw ImageRedactionError.redactionFilterFailed
-                }
-                let blockScale = max(12.0, min(CGFloat(width), CGFloat(height)) * 0.036)
-                let croppedCI = ciFull.cropped(to: pxRect)
-                guard let filter = CIFilter(name: "CIPixellate") else {
-                    throw ImageRedactionError.redactionFilterFailed
-                }
-                filter.setValue(croppedCI, forKey: kCIInputImageKey)
-                filter.setValue(blockScale, forKey: kCIInputScaleKey)
-                guard let output = filter.outputImage?.cropped(to: pxRect),
-                      let mosaicCG = ciContext.createCGImage(output, from: pxRect) else {
-                    throw ImageRedactionError.redactionFilterFailed
-                }
-                ctx.draw(mosaicCG, in: pxRect)
-
-            case .highlightBox:
-                ctx.saveGState()
-                let lw = max(3.5, CGFloat(min(width, height)) * 0.011)
-                let path = CGPath(roundedRect: pxRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-                ctx.addPath(path)
-                ctx.setStrokeColor(NSColor(srgbRed: 0.96, green: 0.24, blue: 0.22, alpha: 0.96).cgColor)
-                ctx.setLineWidth(lw)
-                ctx.strokePath()
-                ctx.restoreGState()
-            }
+            ctx.draw(mosaicCG, in: pxRect)
         }
+        for item in annotations where item.tool == .opaqueMask { _ = try redactedPixels(item, width: width, height: height) }
+
+        // From here on y grows downwards, as on the screen.
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+        drawMasks(annotations, in: ctx, size: fullBounds.size)
+        drawMarks(annotations, in: ctx, size: fullBounds.size, unit: unit(for: fullBounds.size))
 
         guard let result = ctx.makeImage() else {
             throw ImageRedactionError.contextCreationFailed
         }
         return result
+    }
+
+    /// The pixels to hide, from the bottom. Fail closed: never silently skip a requested privacy mask!
+    private static func redactedPixels(_ item: NormalizedImageAnnotation, width: Int, height: Int) throws -> CGRect {
+        let nr = item.normalizedRect
+        let pxRect = CGRect(
+            x: nr.minX * CGFloat(width),
+            y: (1.0 - nr.maxY) * CGFloat(height),
+            width: nr.width * CGFloat(width),
+            height: nr.height * CGFloat(height)
+        ).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard pxRect.width >= 4 && pxRect.height >= 4 else { throw ImageRedactionError.maskTooSmall }
+        return pxRect
+    }
+
+    private static func pixellated(_ image: CIImage, imageSize: CGSize) -> CIImage? {
+        guard let filter = CIFilter(name: "CIPixellate") else { return nil }
+        filter.setValue(image, forKey: kCIInputImageKey)
+        filter.setValue(max(12.0, min(imageSize.width, imageSize.height) * 0.036), forKey: kCIInputScaleKey)
+        return filter.outputImage
+    }
+
+    /// The whole image as a mosaic, for the editor to show through the boxes.
+    static func pixellated(_ image: CGImage) -> CGImage? {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        return pixellated(CIImage(cgImage: image), imageSize: full.size).flatMap { CIContext().createCGImage($0, from: full) }
+    }
+
+    // MARK: Marks (shared by the saved image and the editor's preview, so both look the same)
+
+    static let red = NSColor(srgbRed: 0.93, green: 0.22, blue: 0.20, alpha: 1)
+    static let fontUnits: CGFloat = 5.5
+
+    /// Stroke width in pixels; everything else is a multiple of it, so marks keep their weight on small and full-screen captures.
+    static func unit(for pixelSize: CGSize) -> CGFloat { max(3.5, sqrt(pixelSize.width * pixelSize.height) * 0.0065) }
+
+    static func inDrawingOrder(_ annotations: [NormalizedImageAnnotation]) -> [NormalizedImageAnnotation] {
+        [ImageAnnotationTool.mosaic, .opaqueMask, .highlightBox, .arrow, .text, .number].flatMap { tool in annotations.filter { $0.tool == tool } }
+    }
+
+    /// Irreversible opaque privacy blocks (zero underlying pixel leakage!). `ctx`: y grows downwards.
+    static func drawMasks(_ annotations: [NormalizedImageAnnotation], in ctx: CGContext, size: CGSize, isPreview: Bool = false) {
+        for mask in annotations where mask.tool == .opaqueMask {
+            let path = CGPath(rect: isPreview ? mask.rect(in: size) : mask.rect(in: size).integral, transform: nil)
+            ctx.addPath(path)
+            ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0).cgColor)
+            ctx.fillPath()
+            guard isPreview else { continue }
+            ctx.addPath(path) // on a dark screenshot a mask would otherwise be invisible while editing
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.35).cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokePath()
+        }
+    }
+
+    /// Boxes, arrows, labels and numbers. `ctx`: y grows downwards.
+    static func drawMarks(_ annotations: [NormalizedImageAnnotation], in ctx: CGContext, size: CGSize, unit: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: unit * 0.8, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+        defer {
+            ctx.restoreGState()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        for mark in inDrawingOrder(annotations) {
+            switch mark.tool {
+            case .mosaic, .opaqueMask: break
+            case .highlightBox:
+                let rect = mark.rect(in: size), corner = min(unit * 1.4, rect.width / 2, rect.height / 2)
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                ctx.setStrokeColor(red.cgColor)
+                ctx.setLineWidth(unit)
+                ctx.strokePath()
+            case .arrow:
+                ctx.addPath(arrow(from: CGPoint(x: mark.from.x * size.width, y: mark.from.y * size.height),
+                                  to: CGPoint(x: mark.to.x * size.width, y: mark.to.y * size.height), unit: unit))
+                ctx.setFillColor(red.cgColor)
+                ctx.fillPath()
+            case .text, .number:
+                let rect = labelRect(mark, size: size, unit: unit)
+                let corner = mark.tool == .number ? rect.height / 2 : min(unit * 1.4, rect.height / 2)
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                ctx.setFillColor(red.cgColor)
+                ctx.fillPath()
+                // Numbers follow their order, so taking one away leaves no gap.
+                let index = annotations.filter { $0.tool == .number }.firstIndex { $0.id == mark.id } ?? 0
+                let label = attributed(mark.tool == .number ? "\(index + 1)" : mark.text, unit: unit)
+                let box = label.boundingRect(with: CGSize(width: rect.width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin)
+                ctx.saveGState()
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                label.draw(with: CGRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: ceil(box.width), height: ceil(box.height)), options: .usesLineFragmentOrigin)
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    private static func attributed(_ text: String, unit: CGFloat) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: unit * fontUnits, weight: .semibold), .foregroundColor: NSColor.white])
+    }
+
+    /// A label starts at the place it was put and stays inside the image; a number is centred on it.
+    static func labelRect(_ mark: NormalizedImageAnnotation, size: CGSize, unit: CGFloat) -> CGRect {
+        let at = CGPoint(x: mark.from.x * size.width, y: mark.from.y * size.height)
+        if mark.tool == .number {
+            let d = unit * 7.6
+            return CGRect(x: at.x - d / 2, y: at.y - d / 2, width: d, height: d)
+        }
+        let pad = CGSize(width: unit * 1.6, height: unit * 0.8)
+        let text = attributed(mark.text, unit: unit).boundingRect(with: CGSize(width: max(size.width - pad.width * 2, 1), height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin)
+        let w = ceil(text.width) + pad.width * 2, h = ceil(text.height) + pad.height * 2
+        return CGRect(x: max(0, min(at.x, size.width - w)), y: max(0, min(at.y - h / 2, size.height - h)), width: w, height: h)
+    }
+
+    private static func arrow(from a: CGPoint, to b: CGPoint, unit: CGFloat) -> CGPath {
+        let length = max(hypot(b.x - a.x, b.y - a.y), 1)
+        let along = CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length)
+        let head = min(unit * 5, length * 0.6), half = head * 0.52, shaft = head * 0.17
+        func p(_ t: CGFloat, _ side: CGFloat) -> CGPoint { CGPoint(x: a.x + along.dx * t - along.dy * side, y: a.y + along.dy * t + along.dx * side) }
+        let path = CGMutablePath()
+        path.addLines(between: [p(0, shaft * 0.5), p(length - head * 0.86, shaft), p(length - head, half), p(length, 0), p(length - head, -half), p(length - head * 0.86, -shaft), p(0, -shaft * 0.5)])
+        path.closeSubpath()
+        return path
+    }
+
+    /// Outlines only count near their line, so that something can still be put inside a box.
+    static func hits(_ mark: NormalizedImageAnnotation, at p: CGPoint, size: CGSize, unit: CGFloat) -> Bool {
+        let slop = max(6, unit)
+        switch mark.tool {
+        case .mosaic, .opaqueMask: return mark.rect(in: size).insetBy(dx: -4, dy: -4).contains(p)
+        case .text, .number: return labelRect(mark, size: size, unit: unit).insetBy(dx: -2, dy: -2).contains(p)
+        case .highlightBox:
+            let rect = mark.rect(in: size)
+            return rect.insetBy(dx: -slop, dy: -slop).contains(p) && !rect.insetBy(dx: slop, dy: slop).contains(p)
+        case .arrow:
+            let a = CGPoint(x: mark.from.x * size.width, y: mark.from.y * size.height), b = CGPoint(x: mark.to.x * size.width, y: mark.to.y * size.height)
+            let d = CGVector(dx: b.x - a.x, dy: b.y - a.y), squared = max(d.dx * d.dx + d.dy * d.dy, 1)
+            let t = max(0, min(1, ((p.x - a.x) * d.dx + (p.y - a.y) * d.dy) / squared))
+            return hypot(p.x - a.x - t * d.dx, p.y - a.y - t * d.dy) <= slop * 1.5
+        }
     }
 }
 
@@ -1403,23 +1590,15 @@ public struct TopImageFloatingCardView: View {
     public let onNavigateStack: (Int) -> Void
     public let onPinToDesktop: () -> Void
     public let onExplicitClose: () -> Void
-    /// Returns `true` ONLY after the redacted PNG has been persisted and swapped into the active card.
-    public let onUpdateAnnotatedImage: (CGImage) -> Bool
+    /// Opens the editor, with what was found so far (nil: still looking).
+    let onAnnotate: ([DetectedSensitiveRegion]?) -> Void
     public let onTriggerAction: (ActionDescriptor) -> Void
     public let onTriggerAIRoute: (AIRouteMenuItem) -> Void
     public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
-    /// Tells the coordinator not to rebuild the card (which would drop unapplied marks) while redaction is open.
-    public var onAnnotatingChanged: (Bool) -> Void = { _ in }
 
     @State private var showLargePreview = false
-    @State private var isAnnotating = false
     /// Background on-device scan result for the current image; `nil` while scanning.
     @State private var detectedRegions: [DetectedSensitiveRegion]?
-    @State private var sensitiveScanFailed = false
-    @State private var annotationTool: ImageAnnotationTool = .opaqueMask
-    @State private var pendingAnnotations: [NormalizedImageAnnotation] = []
-    @State private var activeDragStart: CGPoint?
-    @State private var activeDragCurrent: CGPoint?
     @State private var isHoveringImage = false
 
     private static let cardWidth: CGFloat = 308
@@ -1436,7 +1615,7 @@ public struct TopImageFloatingCardView: View {
         onNavigateStack: @escaping (Int) -> Void,
         onPinToDesktop: @escaping () -> Void,
         onExplicitClose: @escaping () -> Void,
-        onUpdateAnnotatedImage: @escaping (CGImage) -> Bool = { _ in true },
+        onAnnotate: @escaping ([DetectedSensitiveRegion]?) -> Void = { _ in },
         onTriggerAction: @escaping (ActionDescriptor) -> Void,
         onTriggerAIRoute: @escaping (AIRouteMenuItem) -> Void,
         onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in }
@@ -1452,7 +1631,7 @@ public struct TopImageFloatingCardView: View {
         self.onNavigateStack = onNavigateStack
         self.onPinToDesktop = onPinToDesktop
         self.onExplicitClose = onExplicitClose
-        self.onUpdateAnnotatedImage = onUpdateAnnotatedImage
+        self.onAnnotate = onAnnotate
         self.onTriggerAction = onTriggerAction
         self.onTriggerAIRoute = onTriggerAIRoute
         self.onTriggerNoteTarget = onTriggerNoteTarget
@@ -1463,11 +1642,9 @@ public struct TopImageFloatingCardView: View {
         let fg = popForegroundColor(for: settings.appearancePreset)
 
         VStack(spacing: 0) {
-            Color.clear.frame(width: 0, height: 0)
-                .onChange(of: isAnnotating) { _, editing in onAnnotatingChanged(editing) }
             // Single clean header strip above image (never obscures captured content!)
             HStack(spacing: 6) {
-                if stackCount > 1 && !isAnnotating {
+                if stackCount > 1 {
                     HStack(spacing: 3) {
                         Button {
                             onNavigateStack(-1)
@@ -1494,16 +1671,6 @@ public struct TopImageFloatingCardView: View {
                         .disabled(stackIndex >= stackCount - 1)
                         .accessibilityLabel(L("Next Screenshot", "下一张截图"))
                     }
-                } else if isAnnotating {
-                    HStack(spacing: 4) {
-                        if detectedRegions == nil {
-                            ProgressView().controlSize(.mini)
-                        }
-                        Text(annotatingHint)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(sensitiveScanFailed ? Color.orange : Color.accentColor)
-                            .lineLimit(1)
-                    }
                 }
 
                 // Empty header space is the card's drag handle (the image itself drags out as a file).
@@ -1511,47 +1678,34 @@ public struct TopImageFloatingCardView: View {
                     .frame(minWidth: 8, maxWidth: .infinity, minHeight: 22, maxHeight: 22)
                     .overlay(WindowDragArea())
 
-                if !isAnnotating {
-                    Button {
-                        pendingAnnotations.removeAll()
-                        mergeDetectedIntoPending()
-                        isAnnotating = true
-                    } label: {
-                        let detected = detectedRegions?.count ?? 0
-                        HStack(spacing: 3.5) {
-                            if detected > 0 {
-                                PopIconView("shield-alert", size: 12, color: .orange)
-                                Text(L("\(detected) Found · Redact", "检出 \(detected) 处 · 一键打码"))
-                                    .fixedSize()
-                                    .font(.system(size: 11, weight: .medium))
-                            } else {
-                                PopIconView("redact", size: 12, color: fg.opacity(0.82))
-                                Text(L("Redact", "打码"))
-                                    .font(.system(size: 11, weight: .medium))
-                            }
-                        }
-                        .foregroundStyle(detected > 0 ? Color.orange : fg.opacity(0.84))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(detected > 0 ? Color.orange.opacity(0.14) : Color.primary.opacity(0.07), in: Capsule())
+                Button { onAnnotate(detectedRegions) } label: {
+                    let detected = detectedRegions?.count ?? 0
+                    HStack(spacing: 3.5) {
+                        PopIconView(detected > 0 ? "shield-alert" : "pencil", size: 12, color: detected > 0 ? .orange : fg.opacity(0.82))
+                        Text(detected > 0 ? L("\(detected) Found · Redact", "检出 \(detected) 处 · 打码") : L("Annotate", "标注"))
+                            .fixedSize()
+                            .font(.system(size: 11, weight: .medium))
                     }
-                    .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Capsule())))
-                    .accessibilityLabel(detectedCountLabel.map { L("Redact & Annotate, \($0)", "打码与标注，\($0)") } ?? L("Redact & Annotate", "打码与标注"))
-                    .popHoverTip(
-                        detectedCountLabel.map {
-                            L("Redact & Annotate: \($0). Click to auto-box and review (drag & export lock while editing)", "打码与标注：\($0)，点击自动框出后逐个核对（编辑时暂停拖出和导出）")
-                        } ?? L("Redact & Annotate: mask sensitive info or draw red boxes (drag & export lock while editing)", "打码与标注：遮盖敏感信息或画红框（编辑时暂停拖出和导出）"),
-                        appearance: settings.appearancePreset
-                    )
-
-                    Button(action: onPinToDesktop) {
-                        PopIconView("pin", size: 13, color: fg.opacity(0.72))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(PopTactileButtonStyle())
-                    .accessibilityLabel(L("Float on Desktop", "钉在桌面"))
-                    .popHoverTip(L("Float on Desktop: always-on-top reference image, draggable and translucent", "钉在桌面：置顶贴图，可拖动、半透明对照"), appearance: settings.appearancePreset)
+                    .foregroundStyle(detected > 0 ? Color.orange : fg.opacity(0.84))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(detected > 0 ? Color.orange.opacity(0.14) : Color.primary.opacity(0.07), in: Capsule())
                 }
+                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Capsule())))
+                .accessibilityLabel(detectedCountLabel.map { L("Annotate & Redact, \($0)", "标注与打码，\($0)") } ?? L("Annotate & Redact", "标注与打码"))
+                .popHoverTip(
+                    detectedCountLabel.map { L("\($0). Click to cover them, then check", "\($0)，点击自动遮盖后逐个核对") }
+                        ?? L("Arrows, boxes, text, numbers, mosaic and masks", "箭头、方框、文字、序号、马赛克、遮盖"),
+                    appearance: settings.appearancePreset
+                )
+
+                Button(action: onPinToDesktop) {
+                    PopIconView("pin", size: 13, color: fg.opacity(0.72))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(PopTactileButtonStyle())
+                .accessibilityLabel(L("Float on Desktop", "钉在桌面"))
+                .popHoverTip(L("Float on Desktop: always-on-top reference image, draggable and translucent", "钉在桌面：置顶贴图，可拖动、半透明对照"), appearance: settings.appearancePreset)
 
                 Button(action: onExplicitClose) {
                     PopIconView("x", size: 13, color: fg.opacity(0.68))
@@ -1578,47 +1732,9 @@ public struct TopImageFloatingCardView: View {
                         .clipShape(RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
                         .position(x: contentRect.midX, y: contentRect.midY)
 
-                    if isAnnotating {
-                        ZStack {
-                            ForEach(pendingAnnotations) { ann in
-                                annotationPreviewShape(ann, in: contentRect)
-                            }
-                            if let s = activeDragStart, let e = activeDragCurrent {
-                                let norm = normalizeDrag(start: s, end: e, contentRect: contentRect)
-                                if norm.width > 0.005 && norm.height > 0.005 {
-                                    annotationPreviewShape(
-                                        NormalizedImageAnnotation(tool: annotationTool, normalizedRect: norm),
-                                        in: contentRect
-                                    )
-                                }
-                            }
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { val in
-                                    if activeDragStart == nil { activeDragStart = val.startLocation }
-                                    activeDragCurrent = val.location
-                                }
-                                .onEnded { val in
-                                    if hypot(val.location.x - val.startLocation.x, val.location.y - val.startLocation.y) < 3 {
-                                        // Click on a box removes it (drop auto-detected false positives without undoing everything after it)
-                                        removeAnnotation(at: val.location, contentRect: contentRect)
-                                    } else {
-                                        let norm = normalizeDrag(start: val.startLocation, end: val.location, contentRect: contentRect)
-                                        if norm.width >= 0.015 && norm.height >= 0.015 {
-                                            pendingAnnotations.append(NormalizedImageAnnotation(tool: annotationTool, normalizedRect: norm))
-                                        }
-                                    }
-                                    activeDragStart = nil
-                                    activeDragCurrent = nil
-                                }
-                        )
-                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if isHoveringImage && !isAnnotating {
+                    if isHoveringImage {
                         Text(L("↖ Drag to any app · Click to zoom", "↖ 拖到任意应用 · 点击放大"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.white)
@@ -1630,20 +1746,17 @@ public struct TopImageFloatingCardView: View {
                     }
                 }
                 .onHover { isHoveringImage = $0 }
-                .if(!isAnnotating) { view in
-                    view
-                        .onDrag {
-                            if let url = payload.imageURL {
-                                return CaptureImageCodec.makeDragItemProvider(
-                                    for: url,
-                                    key: RecentCapturesStore.shared.imageDecryptionKey(for: url)
-                                )
-                            }
-                            return NSItemProvider(object: nsImage)
-                        }
-                        .onTapGesture {
-                            showLargePreview.toggle()
-                        }
+                .onDrag {
+                    if let url = payload.imageURL {
+                        return CaptureImageCodec.makeDragItemProvider(
+                            for: url,
+                            key: RecentCapturesStore.shared.imageDecryptionKey(for: url)
+                        )
+                    }
+                    return NSItemProvider(object: nsImage)
+                }
+                .onTapGesture {
+                    showLargePreview.toggle()
                 }
             }
             .frame(width: Self.cardWidth, height: previewHeight(targetWidth: Self.cardWidth))
@@ -1654,75 +1767,21 @@ public struct TopImageFloatingCardView: View {
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 0.7)
 
-            // Integrated bottom bar: Switches cleanly between Redaction Editor and Outgoing Actions (never leaks unredacted image during editing!)
-            if isAnnotating {
-                // One compact row (no size jump vs. the action bar): tools | undo · cancel · apply
-                HStack(spacing: 4) {
-                    ForEach(ImageAnnotationTool.allCases) { tool in
-                        Button {
-                            annotationTool = tool
-                        } label: {
-                            Text(tool.shortTitle)
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 6)
-                                .frame(height: 24)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(annotationTool == tool ? Color.accentColor.opacity(0.22) : Color.clear)
-                                )
-                                .foregroundStyle(annotationTool == tool ? Color.accentColor : fg.opacity(0.8))
-                        }
-                        .buttonStyle(PopTactileButtonStyle())
-                        .accessibilityLabel(tool.title)
-                        .popHoverTip(tool.title, appearance: settings.appearancePreset, above: true)
-                    }
-
-                    Button {
-                        _ = pendingAnnotations.popLast()
-                    } label: {
-                        PopIconView("undo-2", size: 13, color: fg.opacity(0.8))
-                            .frame(width: 26, height: 24)
-                    }
-                    .buttonStyle(PopTactileButtonStyle())
-                    .disabled(pendingAnnotations.isEmpty)
-                    .accessibilityLabel(L("Undo", "撤销"))
-                    .popHoverTip(L("Undo Last Box", "撤销上一处"), appearance: settings.appearancePreset, above: true)
-
-                    Spacer(minLength: 4)
-
-                    Button(L("Cancel", "取消")) {
-                        pendingAnnotations.removeAll()
-                        isAnnotating = false
-                    }
-                    .buttonStyle(PopSecondaryButtonStyle())
-                    .controlSize(.small)
-
-                    Button(L("Apply", "应用")) {
-                        applyAnnotationsFailClosed()
-                    }
-                    .buttonStyle(PopPrimaryButtonStyle())
-                    .controlSize(.small)
-                    .disabled(pendingAnnotations.isEmpty)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-            } else {
-                CapsuleActionBarView(
-                    actions: actions,
-                    maxPrimaryCount: settings.maxPrimaryActions,
-                    appearance: settings.appearancePreset,
-                    tooltipPlacement: .top,
-                    embeddedInCard: true,
-                    aiRoutes: aiRoutes,
-                    aiOperations: aiOperations,
-                    noteTargets: settings.noteTargets,
-                    activeNoteTargetName: settings.activeNoteTarget.displayName,
-                    onTriggerAction: onTriggerAction,
-                    onTriggerAIRoute: onTriggerAIRoute,
-                    onTriggerNoteTarget: onTriggerNoteTarget
-                )
-                .padding(.vertical, 3)
-            }
+            CapsuleActionBarView(
+                actions: actions,
+                maxPrimaryCount: settings.maxPrimaryActions,
+                appearance: settings.appearancePreset,
+                tooltipPlacement: .top,
+                embeddedInCard: true,
+                aiRoutes: aiRoutes,
+                aiOperations: aiOperations,
+                noteTargets: settings.noteTargets,
+                activeNoteTargetName: settings.activeNoteTarget.displayName,
+                onTriggerAction: onTriggerAction,
+                onTriggerAIRoute: onTriggerAIRoute,
+                onTriggerNoteTarget: onTriggerNoteTarget
+            )
+            .padding(.vertical, 3)
         }
         .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.xl))
         .padding(.horizontal, 12)
@@ -1751,21 +1810,12 @@ public struct TopImageFloatingCardView: View {
                     .padding(16)
                 }
         }
-        .onChange(of: payload.id) { _, _ in
-            pendingAnnotations.removeAll()
-            isAnnotating = false
-        }
-        // Pre-scan as soon as the card shows (cancelled automatically on image change / close), so Redact is instant.
+        // Pre-scan as soon as the card shows (cancelled automatically on image change / close), so the editor opens with them covered.
         .task(id: payload.imageURL) {
-            await runBackgroundSensitiveScan()
+            detectedRegions = nil
+            let found = await SensitiveImageDetector.scan(nsImage)
+            if !Task.isCancelled { detectedRegions = found }
         }
-    }
-
-    private var annotatingHint: String {
-        guard let regions = detectedRegions else { return L("Scanning for sensitive info on-device…", "正在本地识别敏感信息…") }
-        if sensitiveScanFailed { return L("Auto-scan failed; drag to select boxes", "自动识别失败，请拖拽框选") }
-        if regions.isEmpty { return L("Drag across regions to redact or highlight", "拖拽框选区域以打码或标注") }
-        return L("\(regions.count) boxed, names not included · Click box to remove, drag to add", "已框出 \(regions.count) 处（不含姓名）· 点框移除，拖拽补充")
     }
 
     private var detectedCountLabel: String? {
@@ -1776,137 +1826,11 @@ public struct TopImageFloatingCardView: View {
         return L("Detected \(regions.count) sensitive item(s) (\(categories))", "检测到 \(regions.count) 处敏感信息（\(categories)）")
     }
 
-    private func runBackgroundSensitiveScan() async {
-        detectedRegions = nil
-        sensitiveScanFailed = false
-        guard let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            sensitiveScanFailed = true
-            detectedRegions = []
-            return
-        }
-        let result: Result<[DetectedSensitiveRegion], Error> = await Task.detached(priority: .utility) {
-            Result { try SensitiveImageDetector.detectSensitiveRegions(in: cgImage) }
-        }.value
-        guard !Task.isCancelled else { return }
-        switch result {
-        case .success(let regions):
-            detectedRegions = regions
-        case .failure:
-            sensitiveScanFailed = true
-            detectedRegions = []
-        }
-        if isAnnotating {
-            mergeDetectedIntoPending()
-        }
-    }
-
-    /// Pre-fills detected regions as masks (highlight boxes never count as redaction).
-    private func mergeDetectedIntoPending() {
-        let tool: ImageAnnotationTool = (annotationTool == .highlightBox) ? .opaqueMask : annotationTool
-        for region in detectedRegions ?? [] where !pendingAnnotations.contains(where: { $0.normalizedRect == region.normalizedRect }) {
-            pendingAnnotations.append(NormalizedImageAnnotation(tool: tool, normalizedRect: region.normalizedRect))
-        }
-    }
-
-    private func removeAnnotation(at location: CGPoint, contentRect: CGRect) {
-        let p = CGPoint(
-            x: (location.x - contentRect.minX) / max(contentRect.width, 1),
-            y: (location.y - contentRect.minY) / max(contentRect.height, 1)
-        )
-        // 4pt slop so thin text boxes are still clickable
-        let slopX = 4 / max(contentRect.width, 1)
-        let slopY = 4 / max(contentRect.height, 1)
-        if let idx = pendingAnnotations.lastIndex(where: { $0.normalizedRect.insetBy(dx: -slopX, dy: -slopY).contains(p) }) {
-            pendingAnnotations.remove(at: idx)
-        }
-    }
-
     private func previewHeight(targetWidth: CGFloat) -> CGFloat {
         let aspect = max(0.35, min(2.4, nsImage.size.height / max(nsImage.size.width, 1)))
         return min(max(targetWidth * aspect, 110), 200)
     }
 
-    private func normalizeDrag(start: CGPoint, end: CGPoint, contentRect: CGRect) -> CGRect {
-        let clampedX1 = min(max(start.x, contentRect.minX), contentRect.maxX)
-        let clampedY1 = min(max(start.y, contentRect.minY), contentRect.maxY)
-        let clampedX2 = min(max(end.x, contentRect.minX), contentRect.maxX)
-        let clampedY2 = min(max(end.y, contentRect.minY), contentRect.maxY)
-        let rx = min(clampedX1, clampedX2) - contentRect.minX
-        let ry = min(clampedY1, clampedY2) - contentRect.minY
-        let rw = abs(clampedX2 - clampedX1)
-        let rh = abs(clampedY2 - clampedY1)
-        return CGRect(
-            x: rx / max(contentRect.width, 1),
-            y: ry / max(contentRect.height, 1),
-            width: rw / max(contentRect.width, 1),
-            height: rh / max(contentRect.height, 1)
-        )
-    }
-
-    private func applyAnnotationsFailClosed() {
-        guard !pendingAnnotations.isEmpty else {
-            isAnnotating = false
-            return
-        }
-        do {
-            let rendered = try ImageAnnotationRenderer.render(baseImage: nsImage, annotations: pendingAnnotations)
-            // Keep editing locked until disk persistence & active card replacement both succeed!
-            guard onUpdateAnnotatedImage(rendered) else {
-                ToastHUDController.shared.show(
-                    message: L("Failed to save redacted image; editing remains locked to prevent leaking the original", "打码图片保存失败，已保持编辑锁定以防泄露原图"),
-                    symbol: "xmark.shield.fill",
-                    tint: .red,
-                    duration: 3.8
-                )
-                return
-            }
-            pendingAnnotations.removeAll()
-            isAnnotating = false
-        } catch {
-            ToastHUDController.shared.show(message: error.localizedDescription, symbol: "xmark.shield.fill", tint: .red, duration: 3.6)
-        }
-    }
-
-    @ViewBuilder
-    private func annotationPreviewShape(_ ann: NormalizedImageAnnotation, in contentRect: CGRect) -> some View {
-        let rect = CGRect(
-            x: contentRect.minX + ann.normalizedRect.minX * contentRect.width,
-            y: contentRect.minY + ann.normalizedRect.minY * contentRect.height,
-            width: ann.normalizedRect.width * contentRect.width,
-            height: ann.normalizedRect.height * contentRect.height
-        )
-        Group {
-            switch ann.tool {
-            case .opaqueMask:
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(red: 0.08, green: 0.09, blue: 0.11))
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.35), lineWidth: 1))
-            case .mosaic:
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.black.opacity(0.55))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
-            case .highlightBox:
-                RoundedRectangle(cornerRadius: 5)
-                    .stroke(Color.red, lineWidth: 2.2)
-            }
-        }
-        .frame(width: max(rect.width, 1), height: max(rect.height, 1))
-        .position(x: rect.midX, y: rect.midY)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func `if`<Transform: View>(_ condition: Bool, transform: (Self) -> Transform) -> some View {
-        if condition {
-            transform(self)
-        } else {
-            self
-        }
-    }
 }
 
 // MARK: - Lightweight Toast Notification HUD

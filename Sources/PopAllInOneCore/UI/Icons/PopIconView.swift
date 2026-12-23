@@ -206,7 +206,7 @@ public enum PopIconRegistry {
             return PopIconMapping(sfSymbol: "textformat", kubaiLine: .type)
 
         // Smart Context Detection Icons
-        case "special.open_url", "safari", "link", "globe":
+        case "special.open_url", "special.open_links", "safari", "link", "globe":
             return PopIconMapping(sfSymbol: "safari", kubaiLine: .externalLink)
         case "special.compose_email", "envelope", "mail":
             return PopIconMapping(sfSymbol: "envelope", kubaiLine: .mail)
@@ -294,6 +294,7 @@ public enum PopIconRegistry {
         case "share": return "square.and.arrow.up"
         case "mail": return "envelope"
         case "phone", "phone-call": return "phone"
+        case "spell-check": return "textformat.abc"
         case "folder", "folder-open": return "folder"
         case "code": return "curlybraces"
         case "terminal": return "terminal"

@@ -334,6 +334,26 @@ public enum TextTransformations {
 // MARK: - Rewrite Review (polish / rewrite results before they replace the original)
 
 /// Word-level diff plus the facts a rewrite must not silently change (amounts, numbers, dates, links).
+/// What a single misspelled word was meant to be, from the system's own dictionaries.
+public enum SpellingSuggestion {
+    /// Best first, at most three; empty when the word is right, or is not one to judge (names, acronyms, identifiers, pinyin).
+    public static func guesses(for text: String?) -> [String] {
+        guard let word = text?.trimmingCharacters(in: .whitespacesAndNewlines), (3...30).contains(word.count),
+              word.allSatisfy({ $0.isASCII && $0.isLowercase }) else { return [] }
+        let checker = NSSpellChecker.shared, range = NSRange(location: 0, length: word.count)
+        // British spellings count as right too, and so does a word of any language the user reads.
+        for language in ["en", "en_GB"] + Locale.preferredLanguages.prefix(4).map({ String($0.prefix(2)) }) where checker.availableLanguages.contains(language) {
+            if checker.checkSpelling(of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound { return [] }
+        }
+        // The system is only sure enough to correct real slips; without that, "kubectl" or pinyin would get a wild guess.
+        guard let sure = checker.correction(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) else { return [] }
+        var seen: Set<String> = []
+        let all = ([sure] + (checker.guesses(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) ?? [])).filter { seen.insert($0).inserted }
+        // Slips rarely change the first letter: "adress" is "address" before it is "dress".
+        return Array((all.filter { $0.first == word.first } + all.filter { $0.first != word.first }).prefix(3))
+    }
+}
+
 public enum RewriteReview {
     public enum SegmentKind: Equatable { case same, inserted, deleted }
     public struct Segment: Equatable {

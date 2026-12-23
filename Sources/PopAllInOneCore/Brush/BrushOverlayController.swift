@@ -56,6 +56,10 @@ public final class BrushOverlayController {
     }
     private var adjustContext: AdjustContext?
     private var adjustGeneration = 0
+    /// Moved with the arrow keys, not cropped yet.
+    private var nudgedRect: CGRect?
+    /// ⌘C while a result can still be adjusted: the id of that result.
+    var onCopyRequested: ((UUID) -> Void)?
     /// Set after highlighter text is delivered: the overlay keeps showing what was read so the stroke can be refined.
     private var ocrAdjustPayload: CapturePayload?
 
@@ -148,13 +152,32 @@ public final class BrushOverlayController {
             }
         }
         canvas.onAdjustFinished = { [weak self] viewRect in
+            self?.nudgedRect = nil
             Task { @MainActor in
                 await self?.recaptureAdjusted(sessionID: sessionID, viewRect: viewRect)
             }
         }
+        // Held arrow keys: crop once they rest.
+        canvas.onAdjustNudged = { [weak self] viewRect in
+            self?.nudgedRect = viewRect
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                if self?.nudgedRect == viewRect { await self?.applyNudge(sessionID: sessionID) }
+            }
+        }
         canvas.onAdjustDismissed = { [weak self] in
-            guard let self, self.activeSessionID == sessionID else { return }
-            self.cancelSessionAnimated()
+            Task { @MainActor in
+                await self?.applyNudge(sessionID: sessionID)
+                guard let self, self.activeSessionID == sessionID else { return }
+                self.cancelSessionAnimated()
+            }
+        }
+        canvas.onAdjustCopied = { [weak self] in
+            Task { @MainActor in
+                await self?.applyNudge(sessionID: sessionID)
+                guard let self, self.activeSessionID == sessionID, let id = self.adjustContext?.payloadID ?? self.ocrAdjustPayload?.id else { return }
+                self.onCopyRequested?(id)
+            }
         }
 
         window.contentView = canvas
@@ -619,6 +642,12 @@ public final class BrushOverlayController {
         onCaptureCompleted?(payload, image)
     }
 
+    private func applyNudge(sessionID: UUID) async {
+        guard let rect = nudgedRect else { return }
+        nudgedRect = nil
+        await recaptureAdjusted(sessionID: sessionID, viewRect: rect)
+    }
+
     private func recaptureAdjusted(sessionID: UUID, viewRect: CGRect) async {
         guard activeSessionID == sessionID, let ctx = adjustContext else { return }
         adjustGeneration &+= 1
@@ -1014,6 +1043,8 @@ private final class BrushCanvasView: NSView {
     /// Adjust phase: the selection was resized/moved (view coordinates), or the user clicked outside it.
     var onAdjustFinished: ((CGRect) -> Void)?
     var onAdjustDismissed: (() -> Void)?
+    var onAdjustNudged: ((CGRect) -> Void)?
+    var onAdjustCopied: (() -> Void)?
     private var adjustDrag: (grip: BrushOverlayController.SelectionGrip, start: CGPoint, startRect: CGRect)?
     /// OCR adjust phase: an end of the recognised stroke was dragged; its in-use part (view coordinates) is read again.
     var onOCRTrimmed: (([CGPoint]) -> Void)?
@@ -1369,7 +1400,35 @@ private final class BrushCanvasView: NSView {
             onPenCancelled?()
         } else if event.keyCode == 49 && !event.isARepeat {
             onSpacePressed?()
+        } else if isAdjusting, event.keyCode == 36 || event.keyCode == 76 {
+            onAdjustDismissed?()
+        } else if let rect = strokeOverlayView.adjustRect, adjustDrag == nil, let step = Self.nudge(event.keyCode) {
+            let points: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            let moved = BrushOverlayController.adjustedSelection(rect, grip: .init(), dx: step.dx * points, dy: step.dy * points, bounds: bounds)
+            strokeOverlayView.adjustRect = moved
+            onAdjustNudged?(moved)
         }
+    }
+
+    private var isAdjusting: Bool { strokeOverlayView.adjustRect != nil || strokeOverlayView.ocrPreview != nil }
+
+    private static func nudge(_ keyCode: UInt16) -> CGVector? {
+        switch keyCode {
+        case 123: return CGVector(dx: -1, dy: 0)
+        case 124: return CGVector(dx: 1, dy: 0)
+        case 125: return CGVector(dx: 0, dy: -1)
+        case 126: return CGVector(dx: 0, dy: 1)
+        default: return nil
+        }
+    }
+
+    /// Before the main menu, whose Copy would find nothing to copy here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isAdjusting, GlobalInputMonitor.isCopyChord(characters: event.charactersIgnoringModifiers, flags: event.modifierFlags) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        onAdjustCopied?()
+        return true
     }
 }
 
@@ -1963,8 +2022,8 @@ private final class BrushStrokeDrawingView: NSView {
         ctx.restoreGState()
 
         let label = L(
-            "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))  ·  Drag to adjust · Click outside to finish",
-            "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))  ·  拖动调整 · 点击外部完成"
+            "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))  ·  Drag or ←↑↓→ to adjust · ⌘C copies · ↩ finishes",
+            "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))  ·  拖动或方向键调整 · ⌘C 复制 · ↩ 完成"
         ) as NSString
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),

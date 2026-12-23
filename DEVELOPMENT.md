@@ -10,7 +10,7 @@ This document is the primary architectural reference for engineers and AI coding
 # 1. Run the full automated unit, localization, and security regression suite (0 warnings required)
 swift test
 
-#    The translation shortcuts against a real app in front; takes the screen for 15 s, so only on request
+#    Translating, asking, rewriting, speech and annotating against a real app in front; takes the screen for 30 s, so only on request
 LIVE_FLOWS="$(mktemp -d)" swift test --filter LiveFlowTests
 
 # 2. Build Release .app bundle (including KubaiIcons bundle, AppIcon.icns, and lproj resources)
@@ -112,7 +112,7 @@ PopAllInOne/
 │       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)
 │       ├── Plugins/
 │       │   ├── PluginEngine.swift             # PluginStore, matching, 30s script runner
-│       │   ├── PluginDirectory.swift          # One-click install from popallin.one (see 3.10)
+│       │   ├── PluginDirectory.swift          # One-click install from popallin.one, and update notices (see 3.10)
 │       │   ├── PluginPackageIO.swift          # `.paio` file I/O (64 KB cap, quarantine check, semver check, localized starter templates)
 │       │   ├── PluginSecurity.swift           # PluginSandbox (`sandbox-exec`)
 │       │   ├── PluginGuide.md                 # Primary English Plugin Developer Guide (bundled resource + external AI spec)
@@ -126,6 +126,9 @@ PopAllInOne/
 │           ├── Theme/ChannelHoverMenu.swift         # Hover-triggered native NSMenu switcher for AI, Search, and Notes action buttons
 │           ├── Panels/CapsuleAndCardsViews.swift    # Action Bar, OCR refinement popover, redactable screenshot card, Toast HUD
 │           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (language pair, editable original, other engines below) + the strip of Translate and Replace
+│           ├── Panels/AskQuestionPanel.swift        # One question about the selection and the AI it goes to
+│           ├── Panels/SpeechStrip.swift             # Pause, speed and stop while something is read aloud
+│           ├── Panels/ImageAnnotationEditor.swift   # Annotating and redacting a screenshot, in a window of its own
 │           ├── Panels/PinnedImageWindow.swift       # Floating always-on-top reference image window (drag, scroll-zoom, ghost opacity)
 │           ├── Panels/CaptureHistoryView.swift      # Standalone History panel (`⌥H`): search (including image OCR text), filters, batch actions
 │           ├── Panels/StreamingResultPanel.swift    # Multi-turn streaming Markdown panel (generation-ID isolation, code copy, safe replace)
@@ -176,6 +179,11 @@ PopAllInOne/
   1. First verifies on the AX queue that `kAXSelectedTextAttribute` still matches `originalText` and writes directly via `AXUIElementSetAttributeValue` without changing focus or touching the clipboard.
   2. If direct AX write is unsupported, verifies that the original process is **still frontmost**, the focused element has not changed, and the selected text still matches before synthesizing `⌘V`. **If focus moved to any other window or field, `⌘V` is strictly forbidden**; PopAllInOne copies the result to the clipboard and shows a toast prompting manual paste.
 
+- **Rewrite in place** (`rewriteInPlace`, `translateAndReplace`) is offered only for an editable selection and an AI that answers in the app. A result that lost or added a number, date or link, and a text with a secret in it, opens the answer window instead of being written back.
+- **Spelling** (`SpellingSuggestion`) must stay silent when unsure: lowercase words only, wrong in every English and in the user's languages, never in code editors or terminals.
+- **Copy** sends the app its own `⌘C` and keeps the result only if its text is the selection (`AXService.copyKeepingFormat`); otherwise the clipboard gets the plain text as before.
+- **Website rules** are `AppRule`s with the id `website:<host>`, so saving, sync and backup need nothing extra. The page address is read only while at least one such rule exists.
+
 ### 3.4 Screen Brush, ScreenCaptureKit Caching, Vision Helper Isolation, and Coordinate Systems
 
 - **Carbon Hotkey Target**: `HotKeyManager.swift` binds to `GetEventDispatcherTarget()` rather than `GetApplicationEventTarget()` so `⌥S` / `⌥⇧S` / `⌥⌘S` fire reliably while running as a background `.accessory` app without typing `ß`.
@@ -202,7 +210,7 @@ PopAllInOne/
   - Script plugins execute strictly via `PluginSandbox.wrap` (`/usr/bin/sandbox-exec`), denying all access by default and opening only declared `network` (IP + mDNSResponder only, no Unix sockets) or `files` (user-visible folders only; dotfiles and `~/Library` stay blocked). Only user-approved `permissions: full` runs unsandboxed.
   - Official review signatures (`--- signature <base64 Ed25519>`) are verified offline against `PluginSignature.officialPublicKeys`; any tampered or untrusted signature is rejected at both `PluginPackageIO.parse` and `PluginStore.saveApprovedPlugin`.
   - Importing external JSON backups (`AppSettings.applyImportedSettings`) automatically disables executable CLI providers pending manual re-approval and re-keys Keychain credential IDs whenever a provider's endpoint host differs from the local configuration.
-- **Fail-Closed Screenshot Redaction**: `ImageAnnotationRenderer.render` throws immediately if any CoreImage filter or graphics context fails, never falling back to the unredacted image. Drag-out and external sharing actions remain disabled while redaction editing is active.
+- **Fail-Closed Screenshot Redaction**: `ImageAnnotationRenderer.render` throws immediately if any CoreImage filter or graphics context fails, never falling back to the unredacted image. The card is hidden and its actions stay locked (`RecentCapturesStore.redactionEditingURL`) while `ImageAnnotationEditor` has its image open. The renderer draws mosaics first, then masks, then the other marks: a mosaic is made from the original, so drawn later it could bring back what a mask covers.
 
 ### 3.6 UI Performance, Design Tokens, and Window Lifecycle
 
@@ -254,6 +262,7 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 
 - **`PopAllInOnePluginKit` is the only judge of a plugin.** The app, the `paio` tool and the website all run it. The website calls `paio check --json -` (Linux build, `swift-crypto` instead of CryptoKit) and never re-implements a rule in JavaScript, so "passes on the website" and "installs in the app" cannot drift apart. Keep AppKit, CryptoKit-only APIs and Apple-only regex features out of this module; CI builds it on Linux.
 - **Install link**: `popallinone://plugin?id=<id>` carries only an id. `PluginDirectory` builds the URL on `popallin.one` itself, requires a valid official signature and the same id in the file (so a redirect cannot smuggle in anything else), and then opens the normal review window. A web page can start an install but can never supply the file or skip the review.
+- **Update notices** (`PluginUpdates`): the app downloads the whole public list and compares it here, so the site never learns what is installed. At most once a day, and only if app updates are checked automatically. An update is a normal install with the review window, never silent.
 - **Signing**: the key is mounted only in the `signer` container (no network, unix socket). `paio sign` checks the file again before it signs. The app verifies offline, so a compromised website can hide plugins but cannot change or add one.
 - **Selected text reaches scripts through a file, not `Process.environment`** (`PluginEngine.swift`): Foundation decomposes accents and Hangul (NFC to NFD) in environment values, so `zsh` reads the file and exports `POP_TEXT` itself.
 

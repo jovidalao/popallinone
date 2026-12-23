@@ -7,6 +7,7 @@ public struct MenuBarPopoverView: View {
     @ObservedObject public var permissions: PermissionManager
     @ObservedObject public var recentCaptures: RecentCapturesStore
     @ObservedObject public var coordinator: AppCoordinator
+    @ObservedObject private var pluginUpdates = PluginUpdates.shared
     public let lastExternalApp: (bundleID: String, name: String)?
     public let onClosePopover: () -> Void
     public let onOpenSettings: (Int) -> Void
@@ -50,6 +51,10 @@ public struct MenuBarPopoverView: View {
         .frame(width: 320)
         .background(palette.windowCanvas)
         .environment(\.locale, settings.effectiveLocale)
+        .onAppear {
+            // Only for those who let the app look for its own updates.
+            if AppUpdater.shared.checksAutomatically { pluginUpdates.check(ifOlderThan: 86_400) }
+        }
     }
 
     // MARK: - Header
@@ -148,6 +153,13 @@ public struct MenuBarPopoverView: View {
                 ) {
                     onClosePopover()
                     coordinator.reopenActiveTranslationSession()
+                }
+            }
+
+            if pluginUpdates.pendingCount > 0 {
+                actionRow("puzzle", L("Plugin Updates", "插件有更新"), trailing: "\(pluginUpdates.pendingCount)", isActive: true) {
+                    onClosePopover()
+                    onOpenSettings(SettingsWindowController.workshopTab)
                 }
             }
 

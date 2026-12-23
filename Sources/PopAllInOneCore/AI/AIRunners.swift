@@ -21,6 +21,7 @@ public struct DesktopAIAppTarget: Identifiable, Equatable, Sendable {
             ("app.alma", "Alma", ["com.yetone.alma", "com.alma.app", "app.alma.desktop", "ai.alma.app"], ["Alma.app"], nil),
             ("app.cursor", "Cursor", ["com.todesktop.230313mzl4w4u92"], ["Cursor.app"], nil),
             ("app.gemini", "Gemini", ["com.google.GeminiMacOS"], ["Gemini.app"], "https://gemini.google.com/app"),
+            ("app.doubao", L("Doubao", "豆包"), ["com.bot.pc.doubao"], [], nil),
             ("web.deepseek", L("DeepSeek Web", "DeepSeek 网页版"), ["com.deepseek.web"], [], "https://chat.deepseek.com/")
         ]
 
@@ -108,8 +109,8 @@ public enum DesktopAppAIRunner {
         switch bundleID {
         case "com.anthropic.claudefordesktop":
             return .deepLink(URL(string: "claude://claude.ai/new?surface=chat")!)
-        case "com.openai.codex", "com.openai.chat":
-            return .shortcut(key: kVK_ANSI_N, flags: .maskCommand)              // 文件 > 新聊天
+        case "com.openai.codex", "com.openai.chat", "com.bot.pc.doubao":
+            return .shortcut(key: kVK_ANSI_N, flags: .maskCommand)              // 文件 > 新聊天 / 新建对话
         case "com.google.GeminiMacOS":
             return .shortcut(key: kVK_ANSI_O, flags: [.maskCommand, .maskShift]) // File > New Chat
         case "com.todesktop.230313mzl4w4u92": // Cursor
@@ -148,17 +149,20 @@ public enum DesktopAppAIRunner {
             return
         }
 
+        let isNewChat = newChatEntry(bundleID: target.bundleID) != .none
         Task { @MainActor in
             switch await deliver(text: text, png: png, autoSubmit: autoSubmit, appURL: appURL, target: target) {
             case .submitted:
                 ToastHUDController.shared.show(
-                    message: L("Sent to a new chat in \(target.name)", "已在 \(target.name) 新建对话并发送"),
+                    message: isNewChat ? L("Sent to a new chat in \(target.name)", "已在 \(target.name) 新建对话并发送") : L("Sent to \(target.name)", "已发送到 \(target.name)"),
                     symbol: "paperplane.fill",
                     duration: 2.4
                 )
             case .filled:
                 ToastHUDController.shared.show(
-                    message: L("Filled into a new chat in \(target.name) — press Return to send", "已在 \(target.name) 新建对话并填入内容，按回车发送"),
+                    message: isNewChat
+                        ? L("Filled into a new chat in \(target.name) — press Return to send", "已在 \(target.name) 新建对话并填入内容，按回车发送")
+                        : L("Filled into \(target.name) — press Return to send", "已填入 \(target.name)，按回车发送"),
                     symbol: "text.cursor",
                     duration: 2.8
                 )

@@ -54,6 +54,7 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
 
 - **Text Selection & Keyboard Summoning**:
   - Works with drag selection, double-click word, triple-click paragraph, `Shift`-extend, double-press `⌘C`, and global keyboard summon (`⌥ ⌘ P`) with `1-9`, arrow keys, `/` type-to-filter, `↩`, and `Esc`.
+  - **Ask your own question** about the selection in an AI app on your Mac or the AI you connected; **proofread, polish or shorten in place** where the text can be edited; offline spelling fixes; copy with formatting or as plain text; a speech strip with pause and speed; quiet rules per app and per website.
   - Built-in **Text Transformations** (case styles, `camelCase` / `snake_case` / `kebab-case`, CJK-Latin spacing, Simplified/Traditional Chinese conversion, blank-line cleanup, line sort/deduplicate, quotes and Markdown wrapping), `⇧`-click append copy, word/character count badge, and macOS Share sheet.
 - **Interface Localization (i18n)**:
   - Full **English** (primary/fallback) and **Simplified Chinese (`zh-Hans`)** interface and plugin documentation, following macOS preferred language by default with an instant override in **Settings > General > Language**.
@@ -62,7 +63,7 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
   - On macOS 26+ also **dates** (add to Calendar), **addresses** (Maps), **flights**, **parcels** and **units** (converted to your region's).
 - **Single-Stroke Screen Brush & Redacted Screenshot Cards**:
   - `⌥ S` Screen Brush (highlight or underline text for offline character-level OCR; circle any region for a pinned screenshot card, which can be translated in place), `⌥ ⇧ S` Circle Screenshot, `⌥ ⌘ S` Highlight Text (OCR).
-  - Persistent screenshot cards support multi-shot stacks, drag-and-drop export, desktop pinning, solid blackout, pixelation, red callout boxes, and one-click offline **Auto-Redact** via Apple Vision + `NSDataDetector` (fail-closed rendering; drag/export locked while editing redactions).
+  - Persistent screenshot cards support multi-shot stacks, drag-and-drop export, desktop pinning, an **annotation window** (arrow, box, text, numbers, pixelation, solid mask), and one-click offline **Auto-Redact** via Apple Vision + `NSDataDetector` (fail-closed rendering; the card is out of reach while its image is being edited).
 - **Customizable AI & Service Providers (Keychain-backed)**:
   - **OCR**: Apple Vision (isolated short-lived helper process; keeps table rows and columns on macOS 26+), Multimodal Vision AI, Baidu Cloud OCR, custom HTTP REST, and local CLI (`tesseract`, `paddleocr`).
   - **Translation**: A window at the selection that translates between your first and second language, with an editable original, back-translation, other engines below the result, and safe in-place replacement. Google Translate, offline Apple Translation (macOS 26+), AI Translation (each engine can use its own model, such as local Hy-MT3), DeepL API, and custom HTTP REST.

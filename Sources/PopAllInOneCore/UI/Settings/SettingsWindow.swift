@@ -951,7 +951,7 @@ private struct SelectionSettingsTab: View {
 
             PopSettingsGroup(
                 L("Per-App Rules", "按应用规则"),
-                subtitle: L("Shows apps you've muted or customized. Password managers and terminals are protected automatically.", "显示你单独设置或静音的应用。密码管理器与终端已内置安全保护，无需手动添加。")
+                subtitle: L("Shows apps and websites you've muted or customized. Password managers and terminals are protected automatically.", "显示你单独设置或静音的应用和网站。密码管理器与终端已内置安全保护，无需手动添加。")
             ) {
                 if settings.appRules.isEmpty {
                     Text(L("No app rules yet. Add an app below, or mute the current app directly from the menu bar.", "暂未添加应用规则。点击下方按钮添加，或在菜单栏中对当前应用一键静音。"))
@@ -972,27 +972,33 @@ private struct SelectionSettingsTab: View {
 
                         VStack(spacing: 0) {
                             HStack(spacing: 12) {
-                                AppRuleIconView(bundleID: rule.bundleIdentifier)
+                                if rule.websiteHost != nil {
+                                    Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 24, height: 24)
+                                } else {
+                                    AppRuleIconView(bundleID: rule.bundleIdentifier)
+                                }
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(rule.appName)
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(palette.primaryText)
-                                    Text(rule.bundleIdentifier)
-                                        .font(.system(size: 11, design: .monospaced))
+                                    Text(rule.websiteHost == nil ? rule.bundleIdentifier : L("Website · no auto-popup, shortcut still works", "网站 · 不自动弹出，快捷键仍可唤起"))
+                                        .font(.system(size: 11, design: rule.websiteHost == nil ? .monospaced : .default))
                                         .foregroundStyle(palette.mutedText)
                                 }
 
                                 Spacer()
 
-                                PopMenuPicker(selection: Binding(
-                                    get: { currentMode },
-                                    set: { newMode in
-                                        var updated = rule
-                                        newMode.apply(to: &updated)
-                                        rule = updated
-                                    }
-                                ), options: choices, width: 176, title: \.title)
+                                if rule.websiteHost == nil {
+                                    PopMenuPicker(selection: Binding(
+                                        get: { currentMode },
+                                        set: { newMode in
+                                            var updated = rule
+                                            newMode.apply(to: &updated)
+                                            rule = updated
+                                        }
+                                    ), options: choices, width: 176, title: \.title)
+                                }
 
                                 Button {
                                     settings.appRules.removeAll(where: { $0.id == rule.id })

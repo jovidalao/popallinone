@@ -9,6 +9,7 @@ struct PluginWorkshopTab: View {
     @ObservedObject var controller: SettingsWindowController
     @ObservedObject var settings: AppSettings
     @ObservedObject var pluginStore: PluginStore
+    @ObservedObject private var updates = PluginUpdates.shared
 
     @State private var searchQuery: String = ""
     @State private var studioSession: PluginStudioSession?
@@ -54,7 +55,10 @@ struct PluginWorkshopTab: View {
         .sheet(isPresented: $isShowingGuide) {
             PluginGuideSheet(onDismiss: { isShowingGuide = false })
         }
-        .onAppear(perform: consumePreloadedDraftIfNeeded)
+        .onAppear {
+            consumePreloadedDraftIfNeeded()
+            updates.check(ifOlderThan: 600)
+        }
         .onChange(of: controller.preloadedPluginDraft) { _, _ in consumePreloadedDraftIfNeeded() }
     }
 
@@ -181,6 +185,7 @@ struct PluginWorkshopTab: View {
 
     private func installedRow(_ plugin: PluginDefinition, palette: PopPalette) -> some View {
         let isEnabled = !settings.disabledActionIDs.contains(plugin.actionID)
+        let notice = updates.notice(for: plugin)
         return HStack(spacing: 12) {
             iconTile(plugin.iconRaw, color: isEnabled ? palette.primaryText : palette.mutedText, palette: palette)
 
@@ -200,15 +205,28 @@ struct PluginWorkshopTab: View {
                             .help(plugin.capabilities.map(\.text).joined(separator: "\n"))
                     }
                 }
-                Text(plugin.displaySubtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(isEnabled ? palette.secondaryText : palette.mutedText)
-                    .lineLimit(1)
+                if case .removed(let reason) = notice {
+                    Text(L("Taken down from the directory", "已从插件商店下架") + (reason.isEmpty ? "" : L(": ", "：") + reason))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                } else {
+                    Text(plugin.displaySubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(isEnabled ? palette.secondaryText : palette.mutedText)
+                        .lineLimit(1)
+                }
             }
 
             Spacer(minLength: 10)
 
             HStack(spacing: 12) {
+                if case .update(let version) = notice {
+                    Button(L("Update to \(version)", "更新到 \(version)")) { PluginDirectory.install(id: plugin.id) }
+                        .buttonStyle(PopSecondaryButtonStyle())
+                        .controlSize(.small)
+                        .help(L("Shows the new source and permissions before anything changes", "更新前会先显示新版源码与权限"))
+                }
                 Button(L("Edit", "编辑")) { openStudio(code: plugin.rawSource, editing: plugin.id) }
                     .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
                     .font(.system(size: 12, weight: .medium))
