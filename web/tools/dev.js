@@ -1,7 +1,9 @@
 // Local stand-in for GitHub sign-in and the signer, so the whole flow runs offline: `node tools/dev.js`.
+// `DMG=<file>` offers that file as the latest release, to see the site as it looks after one.
 // It signs with a throwaway marker that only this fake `paio` wrapper accepts, never with the real key.
 import { createServer } from 'node:http'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +15,7 @@ const paio = process.env.REAL_PAIO ?? fileURLToPath(new URL('../../.build/debug/
 export let signedInAs = people[process.env.AS] ?? people.maintainer
 export const actAs = name => { signedInAs = people[name] }
 
+const dmg = process.env.DMG && readFileSync(process.env.DMG)
 const github = createServer((req, res) => {
   const url = new URL(req.url, 'http://x')
   if (url.pathname === '/login/oauth/authorize') return res.writeHead(302, { Location: `${url.searchParams.get('redirect_uri')}?code=${signedInAs.login}&state=${url.searchParams.get('state')}` }).end()
@@ -24,6 +27,8 @@ const github = createServer((req, res) => {
     })
     return
   }
+  if (dmg && url.pathname.endsWith('/releases/latest')) return res.end(JSON.stringify({ tag_name: 'v1.2.0', published_at: new Date().toISOString(), assets: [{ name: 'PopAllInOne.dmg', size: dmg.length, digest: `sha256:${createHash('sha256').update(dmg).digest('hex')}`, browser_download_url: `http://127.0.0.1:${github.address().port}/PopAllInOne.dmg` }] }))
+  if (dmg && url.pathname === '/PopAllInOne.dmg') return res.writeHead(200, { 'Content-Type': 'application/x-apple-diskimage', 'Content-Disposition': 'attachment; filename="PopAllInOne.dmg"' }).end(dmg)
   if (url.pathname === '/user') return res.end(JSON.stringify(people[req.headers.authorization.slice(7)]))
   res.writeHead(404).end('{}')
 })
