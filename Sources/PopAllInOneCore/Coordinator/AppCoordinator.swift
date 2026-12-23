@@ -233,7 +233,8 @@ public final class AppCoordinator: ObservableObject {
             if PluginReviewWindowController.shared.isPointInsideWindow(pt) { return true }
             for win in NSApp.windows where win.isVisible {
                 let className = NSStringFromClass(type(of: win))
-                if className.contains("Popover") || className.contains("StatusBar") || className.contains("Share") {
+                // A sheet (such as the language download) can be larger than the panel it belongs to.
+                if win.isSheet || className.contains("Popover") || className.contains("StatusBar") || className.contains("Share") {
                     if NSMouseInRect(pt, win.frame, false) {
                         return true
                     }
@@ -801,7 +802,7 @@ public final class AppCoordinator: ObservableObject {
                     guard wantsStats, let t = textSnapshot?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 8 else { return nil }
                     return TextStatistics(text: t)
                 }()
-                let analysis = SmartContentDetector.analyze(text: textSnapshot, preferences: prefs)
+                let analysis = await SmartContentDetector.analyzeFully(text: textSnapshot, preferences: prefs)
                 return (analysis, await stats)
             }.value
             guard let self, !Task.isCancelled, self.presentationEpoch == myPresentationEpoch else { return }
@@ -1675,6 +1676,19 @@ public final class AppCoordinator: ObservableObject {
                     score: 88
                 ))
             }
+            if let entity = smart.entity {
+                candidates.append(ScoredCandidate(
+                    action: ActionDescriptor(
+                        id: entity.actionID,
+                        title: entity.title,
+                        icon: .sfSymbol(entity.icon),
+                        category: .builtin,
+                        supportedKinds: [.text],
+                        isContextualSpecial: true
+                    ),
+                    score: 88
+                ))
+            }
             if smart.cleanShellCommand != nil {
                 candidates.append(ScoredCandidate(
                     action: ActionDescriptor(
@@ -2196,6 +2210,10 @@ public final class AppCoordinator: ObservableObject {
             }
             return
 
+        case "special.add_event", "special.open_map", "special.flight", "special.track_parcel", "special.convert_unit":
+            if let entity = currentSmartAnalysis.entity { runEntityAction(entity, on: payload) }
+            return
+
         case "special.reveal_file":
             if let fileURL = currentSmartAnalysis.existingLocalFileURL {
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
@@ -2532,6 +2550,35 @@ public final class AppCoordinator: ObservableObject {
             if let plugin = pluginStore.plugins.first(where: { $0.id == pid }) {
                 runInstalledPlugin(plugin, on: payload)
             }
+        }
+    }
+
+    private func runEntityAction(_ entity: DetectedEntity, on payload: CapturePayload) {
+        switch entity {
+        case .event(let title, let start, let end, let allDay):
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("PopAllInOne-\(UUID().uuidString).ics")
+            let event = EntityDetector.iCalendar(title: title, notes: payload.text ?? "", start: start, end: end, allDay: allDay)
+            do {
+                try Data(event.utf8).write(to: file, options: .atomic)
+                guard NSWorkspace.shared.open(file) else { throw CocoaError(.fileReadUnknown) }
+            } catch {
+                ToastHUDController.shared.show(message: L("Couldn't open your calendar app", "无法打开日历应用"), symbol: "calendar", tint: .orange)
+            }
+        case .address(let address):
+            var link = URLComponents(string: "maps://")!
+            link.queryItems = [URLQueryItem(name: "q", value: address)]
+            if let url = link.url { openRespectingModifiers(url) }
+        case .flight(let code):
+            var query = payload
+            query.text = L("\(code) flight status", "\(code) 航班动态")
+            executeSearch(with: settings.activeSearchEngine, on: query)
+        case .parcel(_, let tracking):
+            openRespectingModifiers(tracking)
+        case .measurement(let converted):
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(converted, forType: .string)
+            ToastHUDController.shared.show(message: L("Copied: \(converted)", "已复制：\(converted)"), symbol: "ruler")
         }
     }
 

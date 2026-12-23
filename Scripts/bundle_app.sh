@@ -20,6 +20,18 @@ fi
 # The newest changelog entry is the version. The build number only ever grows.
 VERSION="${VERSION:-$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -1)}"
 BUILD_NUMBER="$(git rev-list --count HEAD)"
+# Only a published build updates itself, and only once Scripts/setup_update_key.sh has made the key.
+UPDATE_KEYS=""
+if [[ -n "${DISTRIBUTION:-}" && -s Resources/sparkle-public-key.txt ]]; then
+    UPDATE_KEYS="<key>SUFeedURL</key>
+    <string>https://github.com/jovidalao/popallinone/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>$(tr -d '[:space:]' < Resources/sparkle-public-key.txt)</string>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>"
+fi
 
 # Real certificate only (AGENTS.md rule 1): an ad-hoc signature changes the CDHash on every build
 # and silently drops the Accessibility / Screen Recording grants. Check before touching dist/.
@@ -51,6 +63,13 @@ chmod +x "$MACOS_DIR/PopAllInOneVisionHelper"
 # MCP server / command line that other AI agents run; agents' configs point at this exact path.
 cp "$BIN_DIR/popagent" "$MACOS_DIR/popagent"
 chmod +x "$MACOS_DIR/popagent"
+
+# Sparkle, without its XPC services: only a sandboxed app needs them.
+mkdir -p "$CONTENTS_DIR/Frameworks"
+SPARKLE="$CONTENTS_DIR/Frameworks/Sparkle.framework"
+ditto "$ROOT_DIR"/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework "$SPARKLE"
+rm -rf "$SPARKLE/XPCServices" "$SPARKLE/Versions/B/XPCServices" "$SPARKLE"/{Headers,PrivateHeaders,Modules} "$SPARKLE"/Versions/B/{Headers,PrivateHeaders,Modules}
+install_name_tool -add_rpath @executable_path/../Frameworks "$MACOS_DIR/PopAllInOne"
 
 # Copy SwiftPM resource bundles (KubaiIcons_KubaiIcons.bundle, etc.) into Contents/Resources so Bundle.module resolves cleanly!
 for bundle in "$BIN_DIR"/*.bundle(N); do
@@ -90,6 +109,41 @@ cat > "$RESOURCES_DIR/zh-Hans.lproj/InfoPlist.strings" << 'ZH_STRINGS'
 "PopAllInOne Plugin" = "PopAllInOne 插件";
 ZH_STRINGS
 
+cat > "$RESOURCES_DIR/zh-Hans.lproj/Localizable.strings" << 'ZH_STRINGS'
+"Translate Text" = "翻译文字";
+"Translates text with the engine and language chosen in PopAllInOne." = "用 PopAllInOne 中选定的引擎和目标语言翻译。";
+"Ask AI" = "问 AI";
+"Sends a request, and text to work on, to the AI chosen in PopAllInOne." = "把要求和待处理的文字交给 PopAllInOne 中选定的 AI。";
+"Save to Notes App" = "存入笔记";
+"Saves text to the notes app chosen in PopAllInOne." = "把文字存入 PopAllInOne 中选定的笔记工具。";
+"Redact Image" = "图片打码";
+"Covers keys, card and ID numbers, addresses, faces and codes in an image, on this Mac. Names are not recognized." = "在本机遮盖图片里的密钥、卡号、证件号、地址、人脸和二维码。不识别姓名。";
+"Open Screen Brush" = "打开屏幕画笔";
+"Freezes the screen so you can mark text or circle an area." = "冻结屏幕，涂抹文字或圈选区域。";
+"Text" = "文字";
+"Request" = "要求";
+"Image" = "图片";
+ZH_STRINGS
+
+echo "==> Describing the Shortcuts actions..."
+# Xcode does this for its own projects; `swift build` does not. The description is the same for every architecture.
+INTENTS_DIR="$(mktemp -d)"
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+echo '["AppIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider"]' > "$INTENTS_DIR/protocols.json"
+xcrun swiftc -c -wmo -parse-as-library -module-name PopAllInOne -target arm64-apple-macos14.0 -sdk "$SDK" \
+    -I "$BIN_DIR" -I "$BIN_DIR/Modules" -F "$ROOT_DIR"/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-*(N[1]) \
+    -emit-const-values -emit-const-values-path "$INTENTS_DIR/PopAllInOne.swiftconstvalues" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend "$INTENTS_DIR/protocols.json" \
+    -o "$INTENTS_DIR/intents.o" Sources/PopAllInOne/ShortcutIntents.swift
+echo "$ROOT_DIR/Sources/PopAllInOne/ShortcutIntents.swift" > "$INTENTS_DIR/sources.txt"
+echo "$INTENTS_DIR/PopAllInOne.swiftconstvalues" > "$INTENTS_DIR/values.txt"
+xcrun appintentsmetadataprocessor --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" --module-name PopAllInOne \
+    --sdk-root "$SDK" --xcode-version "$(xcodebuild -version | awk '/Build version/{print $3}')" --platform-family macOS --deployment-target 14.0 \
+    --target-triple arm64-apple-macos14.0 --source-file-list "$INTENTS_DIR/sources.txt" --swift-const-vals-list "$INTENTS_DIR/values.txt" \
+    --binary-file "$MACOS_DIR/PopAllInOne" --output "$RESOURCES_DIR" --compile-time-extraction --force
+rm -rf "$INTENTS_DIR"
+grep -q RedactImageIntent "$RESOURCES_DIR/Metadata.appintents/extract.actionsdata"
+
 cat > "$CONTENTS_DIR/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -120,6 +174,7 @@ cat > "$CONTENTS_DIR/Info.plist" << PLIST
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
     <string>$BUILD_NUMBER</string>
+    $UPDATE_KEYS
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -193,6 +248,7 @@ echo "==> Signing PopAllInOne.app with the $CERTIFICATE certificate ($SIGN_HASH)
 # Inside out, and with the hardened runtime in local builds too, so a local build behaves like the one people download.
 # The helpers get no entitlements and have no TCC identity of their own.
 SIGN=(codesign --force --options runtime "${TIMESTAMP[@]}" --sign "$SIGN_HASH")
+"${SIGN[@]}" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"
 "${SIGN[@]}" "$MACOS_DIR/PopAllInOneVisionHelper" "$MACOS_DIR/popagent"
 "${SIGN[@]}" --entitlements "$ROOT_DIR/Resources/PopAllInOne.entitlements" "$APP_DIR"
 

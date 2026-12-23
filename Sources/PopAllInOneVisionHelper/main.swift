@@ -16,6 +16,8 @@ do {
     }
     let (request, pixels) = try VisionHelperRequest.parse(FileHandle.standardInput.readToEnd() ?? Data())
     reply = try VisionHelperRunner.run(request, pixels: pixels)
+    // After `run`, not beside it: overlapping model compiles fail. Without tables the text is still complete.
+    reply.tables = (try? await VisionHelperRunner.tables(request, pixels: pixels)) ?? []
 } catch {
     reply = VisionHelperReply(error: error.localizedDescription)
 }

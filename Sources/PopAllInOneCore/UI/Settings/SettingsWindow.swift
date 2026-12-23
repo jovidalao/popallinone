@@ -173,7 +173,7 @@ internal struct SettingsMainView: View {
 
     /// ⌘F settings search: every setting a user might hunt for, mapped to its authoritative tab.
     private var searchIndex: [(title: String, keywords: String, tab: Int, sub: ServiceProvidersSettingsTab.SubTab?)] {
-        [
+        (AppUpdater.shared.isAvailable ? [(L("Updates", "软件更新"), "升级 新版本 update version", SettingsWindowController.generalTab, nil)] : []) + [
             (L("Launch at Login", "登录时自动启动"), "开机 自启 login startup", SettingsWindowController.generalTab, nil),
             (L("Language", "界面语言"), "language english chinese 中文 英文 语言 i18n locale", SettingsWindowController.generalTab, nil),
             (L("Floating Panel Theme", "悬浮窗主题"), "主题 外观 浅色 深色 跟随系统 theme appearance light dark system", SettingsWindowController.generalTab, nil),
@@ -193,7 +193,7 @@ internal struct SettingsMainView: View {
             (L("Action Order & Fold Line", "动作排序与折叠线"), "按钮数 排序 动作栏 胶囊 order fold action bar", SettingsWindowController.actionsTab, nil),
             (L("Action Folders", "动作文件夹"), "folder group 分组 文件夹", SettingsWindowController.actionsTab, nil),
             (L("Word Count Badge", "字数统计徽标"), "word count badge 字数 词数", SettingsWindowController.actionsTab, nil),
-            (L("Smart Content Detection", "智能内容识别"), "链接 JSON JWT 时间戳 语义识别 smart detection", SettingsWindowController.actionsTab, nil),
+            (L("Smart Content Detection", "智能内容识别"), "链接 JSON JWT 时间戳 语义识别 日期 日历 地址 地图 航班 快递 单位 换算 smart detection date address flight parcel unit", SettingsWindowController.actionsTab, nil),
             (L("Global Shortcuts", "全局快捷键"), "hotkey shortcut 唤醒画笔 键盘唤起 历史", SettingsWindowController.shortcutsTab, nil),
             (L("OCR Providers", "OCR 服务配置"), "文字识别 vision 百度 tesseract 多模态 ocr", SettingsWindowController.providersTab, .ocr),
             (L("Translation Engines", "翻译引擎"), "DeepL Google translate AI 翻译 互译", SettingsWindowController.providersTab, .translation),
@@ -559,6 +559,7 @@ private struct AppearancePresetThumbnail: View {
 private struct GeneralSettingsTab: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject var permissions: PermissionManager
     @ObservedObject var pluginStore: PluginStore
     @ObservedObject var coordinator: AppCoordinator
@@ -590,6 +591,26 @@ private struct GeneralSettingsTab: View {
                         ))
                         .labelsHidden()
                         .toggleStyle(PopSwitchToggleStyle())
+                    }
+                }
+            }
+
+            if updater.isAvailable {
+                PopSettingsGroup(L("Updates", "软件更新")) {
+                    PopSettingsRow(
+                        L("Check for Updates Automatically", "自动检查更新"),
+                        subtitle: L("Once a day, from the project's GitHub releases", "每天检查一次，来源为本项目的 GitHub 发布页"),
+                        icon: "square.and.arrow.down",
+                        showDivider: false
+                    ) {
+                        HStack(spacing: 10) {
+                            Button(L("Check Now", "立即检查")) { updater.checkNow() }
+                                .buttonStyle(PopSecondaryButtonStyle())
+                                .controlSize(.small)
+                            Toggle(L("Check for Updates Automatically", "自动检查更新"), isOn: $updater.checksAutomatically)
+                                .labelsHidden()
+                                .toggleStyle(PopSwitchToggleStyle())
+                        }
                     }
                 }
             }
@@ -1540,6 +1561,7 @@ private struct SmartAndActionsSettingsTab: View {
         let d = settings.smartDetection
         let flags = [d.detectURLs, d.detectEmails, d.detectPhones, d.detectLocalPaths, d.detectColors, d.detectMath,
                      d.detectTimestamps, d.detectJSON, d.detectJWT, d.detectEncodedText, d.detectCron, d.detectCodeSnippets]
+            + (EntityDetector.isAvailable ? [d.detectsEntities] : [])
         let enabledCount = flags.filter { $0 }.count
         return PopSettingsGroup(L("Smart Content Detection", "智能内容识别"), subtitle: L("Detects links, JSON, errors, and more locally in real time. When nothing specific matches, the Smart slot fills based on your app usage habits or optional AI recognition without delaying the Action Bar.", "在本地即时识别链接、JSON、报错等内容并给出快捷动作；未命中特定格式时，按该应用中的常用动作或可选 AI 补上智能推荐位，动作栏弹出不等待 AI。")) {
             PopSettingsRow(
@@ -1589,6 +1611,9 @@ private struct SmartAndActionsSettingsTab: View {
                         smartCheckbox(L("Local File & Folder Paths", "本地文件 / 目录路径"), subtitle: L("Reveal in Finder", "在访达中定位显示"), isOn: $settings.smartDetection.detectLocalPaths, palette: palette)
                         smartCheckbox(L("Color Values (#HEX / RGB / HSL)", "颜色色值 (#HEX / RGB / HSL)"), subtitle: L("Inline color swatch & conversion", "动作栏显色与格式转换"), isOn: $settings.smartDetection.detectColors, palette: palette)
                         smartCheckbox(L("Math Expressions", "数学算式求值"), subtitle: L("Show result right on the Action Bar", "直接在动作栏显示计算结果"), isOn: $settings.smartDetection.detectMath, palette: palette)
+                        if EntityDetector.isAvailable {
+                            smartCheckbox(L("Dates, Places & Units", "日期、地点与单位"), subtitle: L("Calendar, Maps, flights, parcels, conversion", "加日历、看地图、查航班快递、换算"), isOn: $settings.smartDetection.detectsEntities, palette: palette)
+                        }
                     }
 
                     Rectangle().fill(palette.subtleDivider).frame(height: 0.6)

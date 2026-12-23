@@ -533,12 +533,13 @@ public final class AppSettings: ObservableObject {
         for idx in loadedTrans.indices where loadedTrans[idx].kind == .googleWeb && loadedTrans[idx].endpointURL == TranslationServiceRouter.legacyGoogleEndpoint {
             loadedTrans[idx].endpointURL = TranslationServiceRouter.googleEndpoint
         }
-        self.translationProviders = loadedTrans
+        self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: loadedTrans)
         self.activeTranslationProviderID = loaded.activeTranslationProviderID
         self.defaultTranslationTarget = loaded.defaultTranslationTarget
         self.searchEngines = loaded.searchEngines.isEmpty ? SearchEngineConfig.defaultEngines : loaded.searchEngines
         self.activeSearchEngineID = loaded.activeSearchEngineID
-        self.ttsProviders = loaded.ttsProviders.isEmpty ? TTSProviderConfig.defaultProviders : loaded.ttsProviders
+        let speech = loaded.ttsProviders.droppingRetiredOpenAIPreset(activeID: loaded.activeTTSProviderID)
+        self.ttsProviders = speech.isEmpty ? TTSProviderConfig.defaultProviders : speech
         self.activeTTSProviderID = loaded.activeTTSProviderID
         self.noteTargets = loaded.noteTargets.isEmpty ? NoteTargetConfig.defaultTargets : loaded.noteTargets
         self.activeNoteTargetID = loaded.activeNoteTargetID
@@ -1129,7 +1130,7 @@ public final class AppSettings: ObservableObject {
         self.disabledActionIDs = Set(loaded.disabledActionIDs)
         self.ocrProviders = sanitizedOCR
         self.activeOCRProviderID = activeOCR
-        self.translationProviders = sanitizedTrans
+        self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: sanitizedTrans)
         self.activeTranslationProviderID = activeTrans
         self.defaultTranslationTarget = loaded.defaultTranslationTarget
         self.searchEngines = sanitizedSearch

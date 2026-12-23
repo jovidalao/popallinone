@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Carbon.HIToolbox
+import UniformTypeIdentifiers
 
 // MARK: - Discovered Desktop AI App Descriptor
 
@@ -916,6 +917,36 @@ public enum AIImageAttachment {
         }
         return data
     }
+
+    /// The image as an API request carries it. A large PNG becomes a JPEG: Claude refuses images over 10 MB in Base64, and
+    /// a full-screen PNG gets there. `maxEdge` is the size the service scales down to anyway.
+    static func forUpload(_ png: Data, maxEdge: Int?) -> (data: Data, mimeType: String) {
+        let original = (png, "image/png")
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return original }
+        let edge = min(max(width, height), maxEdge ?? .max)
+        guard png.count > 1_000_000 || edge < max(width, height) else { return original }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: edge
+        ] as [CFString: Any]
+        let jpeg = NSMutableData()
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              // JPEG has no transparency: put the picture on white, or see-through parts turn black.
+              let canvas = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ) else { return original }
+        let frame = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+        canvas.fill(frame)
+        canvas.draw(image, in: frame)
+        guard let flat = canvas.makeImage(),
+              let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { return original }
+        CGImageDestinationAddImage(destination, flat, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return original }
+        return (jpeg as Data, "image/jpeg")
+    }
 }
 
 public enum DirectAPIAIRunner {
@@ -948,17 +979,10 @@ public enum DirectAPIAIRunner {
             )
         }
 
-        let imageBase64 = provider.supportsVision ? try AIImageAttachment.read(imageURL)?.base64EncodedString() : nil
-
-        let request: URLRequest
-        switch provider.protocolKind {
-        case .openAICompatible:
-            request = try buildOpenAIRequest(provider: provider, apiKey: apiKey, messages: messages, imageBase64: imageBase64)
-        case .anthropic:
-            request = try buildAnthropicRequest(provider: provider, apiKey: apiKey, messages: messages, imageBase64: imageBase64)
-        case .gemini:
-            request = try buildGeminiRequest(provider: provider, apiKey: apiKey, messages: messages, imageBase64: imageBase64)
-        }
+        let image = provider.supportsVision ? try AIImageAttachment.read(imageURL).map {
+            AIImageAttachment.forUpload($0, maxEdge: provider.protocolKind == .anthropic ? 2576 : nil)
+        } : nil
+        let request = try buildRequest(provider: provider, apiKey: apiKey, messages: messages, image: image)
 
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         do {
@@ -995,6 +1019,7 @@ public enum DirectAPIAIRunner {
         }
 
         var emitted = false
+        var cutShort: String?
         let emit: (String) -> Void = { emitted = true; onChunk($0) }
         for try await line in bytes.lines {
             try Task.checkCancellation()
@@ -1012,6 +1037,7 @@ public enum DirectAPIAIRunner {
                 throw NSError(domain: "PopAllInOne.API", code: 502, userInfo: [NSLocalizedDescriptionKey: L("\(provider.displayName) returned an error: \(message)", "\(provider.displayName) 返回错误：\(message)")])
             }
 
+            cutShort = cutShortReason(json, provider.protocolKind) ?? cutShort
             switch provider.protocolKind {
             case .openAICompatible:
                 if let choices = json["choices"] as? [[String: Any]],
@@ -1041,6 +1067,10 @@ public enum DirectAPIAIRunner {
                 }
             }
         }
+        // Thrown after the text went out: callers keep what they show, but never copy, replace or save half an answer as whole.
+        if let cutShort {
+            throw NSError(domain: "PopAllInOne.API", code: 206, userInfo: [NSLocalizedDescriptionKey: cutShort])
+        }
         if !emitted {
             throw NSError(
                 domain: "PopAllInOne.API",
@@ -1050,6 +1080,58 @@ public enum DirectAPIAIRunner {
                     "\(provider.displayName) 未返回任何内容，请检查模型名称「\(provider.model)」或 Base URL 是否正确。"
                 )]
             )
+        }
+    }
+
+    /// Why a stream event says the answer is not whole, in words for the user. nil for every other event and a normal end.
+    static func cutShortReason(_ event: [String: Any], _ kind: APIProtocolKind) -> String? {
+        let reason: String?
+        switch kind {
+        case .openAICompatible:
+            reason = (event["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String
+        case .anthropic:
+            reason = (event["delta"] as? [String: Any])?["stop_reason"] as? String
+        case .gemini:
+            reason = (event["candidates"] as? [[String: Any]])?.first?["finishReason"] as? String
+                ?? (event["promptFeedback"] as? [String: Any])?["blockReason"] as? String
+        }
+        switch reason {
+        case "length", "max_tokens", "model_context_window_exceeded", "MAX_TOKENS":
+            return L("The answer was cut off: the model reached its length limit. Try a shorter text or another model.", "回答不完整：已达到模型的长度上限。请缩短内容或换一个模型。")
+        case "content_filter", "refusal", "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "OTHER":
+            return L("The service stopped this answer under its content rules.", "服务方按其内容规则中止了这次回答。")
+        default:
+            return nil
+        }
+    }
+
+    /// The shipped default models think before they answer unless told otherwise. What this app asks for is short and waited
+    /// for, so they are asked to think little. Any other model or address gets no extra field it might refuse.
+    private static func quickAnswerOptions(_ provider: APIProviderConfig) -> [String: Any] {
+        guard let shipped = APIProviderConfig.defaultProviders.first(where: { $0.id == provider.id }),
+              shipped.model == provider.model, shipped.baseURL == provider.baseURL else { return [:] }
+        switch provider.id {
+        case "api.openai": return ["reasoning_effort": "low"]
+        case "api.anthropic": return ["output_config": ["effort": "low"]]
+        case "api.gemini": return ["generationConfig": ["thinkingConfig": ["thinkingLevel": "low"]]]
+        case "api.deepseek": return ["thinking": ["type": "disabled"]]
+        default: return [:]
+        }
+    }
+
+    static func buildRequest(
+        provider: APIProviderConfig,
+        apiKey: String,
+        messages: [(role: String, text: String)],
+        image: (data: Data, mimeType: String)?
+    ) throws -> URLRequest {
+        switch provider.protocolKind {
+        case .openAICompatible:
+            return try buildOpenAIRequest(provider: provider, apiKey: apiKey, messages: messages, image: image)
+        case .anthropic:
+            return try buildAnthropicRequest(provider: provider, apiKey: apiKey, messages: messages, image: image)
+        case .gemini:
+            return try buildGeminiRequest(provider: provider, apiKey: apiKey, messages: messages, image: image)
         }
     }
 
@@ -1123,7 +1205,7 @@ public enum DirectAPIAIRunner {
         provider: APIProviderConfig,
         apiKey: String,
         messages: [(role: String, text: String)],
-        imageBase64: String?
+        image: (data: Data, mimeType: String)?
     ) throws -> URLRequest {
         let cleanBase = provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(cleanBase)/chat/completions") else {
@@ -1136,12 +1218,12 @@ public enum DirectAPIAIRunner {
 
         var apiMessages: [[String: Any]] = []
         for (idx, msg) in messages.enumerated() {
-            if idx == 0, let b64 = imageBase64, msg.role == "user" {
+            if idx == 0, let image, msg.role == "user" {
                 apiMessages.append([
                     "role": "user",
                     "content": [
                         ["type": "text", "text": msg.text],
-                        ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(b64)"]]
+                        ["type": "image_url", "image_url": ["url": "data:\(image.mimeType);base64,\(image.data.base64EncodedString())"]]
                     ]
                 ])
             } else {
@@ -1154,7 +1236,7 @@ public enum DirectAPIAIRunner {
             "stream": true,
             "messages": apiMessages
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body.merging(quickAnswerOptions(provider)) { $1 })
         return req
     }
 
@@ -1162,7 +1244,7 @@ public enum DirectAPIAIRunner {
         provider: APIProviderConfig,
         apiKey: String,
         messages: [(role: String, text: String)],
-        imageBase64: String?
+        image: (data: Data, mimeType: String)?
     ) throws -> URLRequest {
         let cleanBase = provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(cleanBase)/messages") else {
@@ -1175,7 +1257,7 @@ public enum DirectAPIAIRunner {
 
         var apiMessages: [[String: Any]] = []
         for (idx, msg) in messages.enumerated() {
-            if idx == 0, let b64 = imageBase64, msg.role == "user" {
+            if idx == 0, let image, msg.role == "user" {
                 apiMessages.append([
                     "role": "user",
                     "content": [
@@ -1183,8 +1265,8 @@ public enum DirectAPIAIRunner {
                             "type": "image",
                             "source": [
                                 "type": "base64",
-                                "media_type": "image/png",
-                                "data": b64
+                                "media_type": image.mimeType,
+                                "data": image.data.base64EncodedString()
                             ]
                         ],
                         ["type": "text", "text": msg.text]
@@ -1197,11 +1279,12 @@ public enum DirectAPIAIRunner {
 
         let body: [String: Any] = [
             "model": provider.model,
-            "max_tokens": 4096,
+            // Counts the model's thinking too. Every current Claude model takes this much.
+            "max_tokens": 32_000,
             "stream": true,
             "messages": apiMessages
         ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body.merging(quickAnswerOptions(provider)) { $1 })
         return req
     }
 
@@ -1209,7 +1292,7 @@ public enum DirectAPIAIRunner {
         provider: APIProviderConfig,
         apiKey: String,
         messages: [(role: String, text: String)],
-        imageBase64: String?
+        image: (data: Data, mimeType: String)?
     ) throws -> URLRequest {
         let cleanBase = provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(cleanBase)/models/\(provider.model):streamGenerateContent?alt=sse") else {
@@ -1223,11 +1306,11 @@ public enum DirectAPIAIRunner {
         var contents: [[String: Any]] = []
         for (idx, msg) in messages.enumerated() {
             var parts: [[String: Any]] = [["text": msg.text]]
-            if idx == 0, let b64 = imageBase64, msg.role == "user" {
+            if idx == 0, let image, msg.role == "user" {
                 parts.insert([
                     "inline_data": [
-                        "mime_type": "image/png",
-                        "data": b64
+                        "mime_type": image.mimeType,
+                        "data": image.data.base64EncodedString()
                     ]
                 ], at: 0)
             }
@@ -1237,7 +1320,7 @@ public enum DirectAPIAIRunner {
             ])
         }
 
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["contents": contents])
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["contents": contents].merging(quickAnswerOptions(provider)) { $1 })
         return req
     }
 

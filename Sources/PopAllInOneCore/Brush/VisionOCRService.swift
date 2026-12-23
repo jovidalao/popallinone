@@ -223,13 +223,33 @@ public enum VisionOCRService {
     public static func recognizeAllText(
         in cgImage: CGImage,
         languages: [String] = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"],
-        accurate: Bool = true
+        accurate: Bool = true,
+        tables: Bool = false
     ) throws -> String {
-        let lines = try VisionHelperClient.perform(
-            text: .init(languages: languages, accurate: accurate, languageCorrection: true, automaticLanguage: true, characterBoxes: false),
-            on: cgImage
-        ).lines
-        return lines.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        plainText(of: try VisionHelperClient.perform(text: fullImageOptions(languages: languages, accurate: accurate, tables: tables), on: cgImage))
+    }
+
+    static func fullImageOptions(languages: [String], accurate: Bool, tables: Bool) -> VisionHelperRequest.Text {
+        .init(languages: languages, accurate: accurate, languageCorrection: true, automaticLanguage: true, characterBoxes: false, tables: tables)
+    }
+
+    /// Lines in reading order. A table takes the place of the lines inside it, with tabs between cells: that pastes into
+    /// spreadsheets as cells. Line by line, Vision reads a table column after column.
+    static func plainText(of reply: VisionHelperReply) -> String {
+        var out: [String] = []
+        var placed: Set<Int> = []
+        for line in reply.lines {
+            let center = CGPoint(x: line.box.midX, y: line.box.midY)
+            guard let i = reply.tables.firstIndex(where: { $0.box.contains(center) }) else {
+                out.append(line.text)
+                continue
+            }
+            guard placed.insert(i).inserted else { continue }
+            out += reply.tables[i].rows.map { row in
+                row[..<((row.lastIndex { !$0.isEmpty } ?? -1) + 1)].joined(separator: "\t")
+            }
+        }
+        return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// nil on any failure. Short timeout: the redaction path calls this on the main thread.

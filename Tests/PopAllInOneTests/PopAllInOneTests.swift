@@ -907,6 +907,21 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(regions.map(\.kind), Array(repeating: .email, count: emails.count))
     }
 
+    /// The Shortcuts action hands an image to whatever comes next, so it has to be covered, or fail.
+    func testShortcutRedactsAnImageOrThrows() async throws {
+        let image = NSImage(size: NSSize(width: 900, height: 200), flipped: false) { rect in
+            NSColor.white.setFill(); rect.fill()
+            ("mail zhang.wei@example.com" as NSString).draw(at: NSPoint(x: 40, y: 80), withAttributes: [.font: NSFont.systemFont(ofSize: 40), .foregroundColor: NSColor.black])
+            return true
+        }
+        let png = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))?.representation(using: .png, properties: [:]))
+        let output = try await ShortcutActions.redact(png)
+        let redacted = try XCTUnwrap(NSBitmapImageRep(data: output)?.cgImage)
+        XCTAssertEqual(try SensitiveImageDetector.detectSensitiveRegions(in: redacted).filter { $0.kind == .email }.count, 0)
+        XCTAssertEqual(try SensitiveImageDetector.detectSensitiveRegions(in: try XCTUnwrap(NSBitmapImageRep(data: png)?.cgImage)).filter { $0.kind == .email }.count, 1)
+        do { _ = try await ShortcutActions.redact(Data("not an image".utf8)); XCTFail("must throw") } catch {}
+    }
+
     func testSensitiveImageDetectorLocatesEmailIPAndAPIKeyOffline() throws {
         let size = CGSize(width: 720, height: 260)
         let img = NSImage(size: size, flipped: false) { rect in
@@ -958,6 +973,27 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(cats("Call +1 (415) 555-0123 now"), [L("Phone Number", "电话号码")])
         XCTAssertEqual(cats("secret xK9mP2qR7vL4nW8tY3zB6cF1 here"), [L("Suspected Secret", "疑似密钥")])
         XCTAssertEqual(cats("UIApplicationDidFinishLaunching12 testRenderVisualSnapshots2x version 1.24.3"), [], "Identifiers are not secrets")
+        // Account, passport, company and plate numbers; addresses the data detector misses; keys without mixed case.
+        XCTAssertEqual(masked("IBAN DE89 3704 0044 0532 0130 00 BIC"), ["DE89 3704 0044 0532 0130 00"])
+        XCTAssertEqual(cats("DE89 3704 0044 0532 0130 02"), [], "Bad IBAN checksum must not match")
+        XCTAssertEqual(masked("护照号：E12345678"), ["E12345678"])
+        XCTAssertEqual(masked("Passport No. 912803456"), ["912803456"])
+        XCTAssertEqual(cats("P<CHNZHANG<<SAN<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"), [L("Passport", "护照")])
+        XCTAssertEqual(cats("passport photos cost extra"), [])
+        XCTAssertEqual(cats("91350100M000100Y43"), [L("Company ID", "统一社会信用代码")])
+        XCTAssertEqual(cats("91350100M000100Y44"), [])
+        XCTAssertEqual(masked("车牌 京A·12345，粤BD12345"), ["京A·12345", "粤BD12345"])
+        XCTAssertEqual(masked("ping 2001:db8:85a3::8a2e:370:7334 ok"), ["2001:db8:85a3::8a2e:370:7334"])
+        XCTAssertEqual(cats("12:30:45 std::vector aa:bb:cc:dd:ee:ff ::1"), [])
+        XCTAssertEqual(masked("收件地址 上海市浦东新区世纪大道100号5楼502室"), ["上海市浦东新区世纪大道100号5楼502室"])
+        XCTAssertEqual(cats("第3号线沿着这条路走"), [])
+        let hex = String(repeating: "4f3edf983ac636a6", count: 4)
+        XCTAssertEqual(masked("key 0x\(hex)"), ["0x\(hex)"])
+        XCTAssertEqual(cats("sha256:\(hex)"), [], "A checksum is no secret")
+        let phrase = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+        XCTAssertEqual(masked("my seed phrase is \(phrase)"), [phrase])
+        XCTAssertEqual(cats("people often think that this kind of long sentence about nothing might look like the phrase above"), [])
+        XCTAssertEqual(AgentPrivacy.mask("DE89370400440532013000"), SensitiveImageDetector.maskPlaceholder)
         // Real OCR of a key under the spell checker's dotted underline: the whole key goes, not just the longest piece.
         for broken in ["Ab3.dEtGhligkhmNOp.QrStUxWxz.12345", "Ab3.dEtehli9khmNOpQrStuvWxXZ.123.45"] {
             let hits = SensitiveImageDetector.sensitiveMatches(in: broken, ocr: true)

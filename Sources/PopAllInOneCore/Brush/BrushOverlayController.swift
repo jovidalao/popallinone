@@ -232,8 +232,12 @@ public final class BrushOverlayController {
     /// After launch: the slow one-time model compile, for reading strokes and for finding sensitive text.
     static func compileOCRModels() {
         guard let sample = OCRServiceRouter.makeSelfTestImage() else { return }
+        let provider = AppSettings.shared.activeOCRProvider
         VisionHelperClient.compileModels(
-            for: [strokeTextOptions(of: AppSettings.shared.activeOCRProvider), SensitiveImageDetector.textOptions, SensitiveImageDetector.englishTextOptions],
+            for: [
+                strokeTextOptions(of: provider), SensitiveImageDetector.textOptions, SensitiveImageDetector.englishTextOptions,
+                VisionOCRService.fullImageOptions(languages: visionLanguages(of: provider), accurate: provider.useAccurateLevel, tables: true)
+            ],
             sample: sample
         )
     }

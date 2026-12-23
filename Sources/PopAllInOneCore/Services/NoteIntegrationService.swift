@@ -670,7 +670,7 @@ public enum NoteIntegrationService {
             : L("Saved to Obsidian via URI", "已通过 URI 存入 Obsidian")
     }
 
-    // MARK: - 3. Notion Official REST API (`2022-06-28`)
+    // MARK: - 3. Notion REST API (version 2025-09-03: databases hold data sources)
 
     public static func extractNotionUUID(from raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -704,26 +704,17 @@ public enum NoteIntegrationService {
             throw NoteIntegrationError.invalidNotionTargetID
         }
 
-        let endpoint = target.notionTargetMode == .databaseCreate
-            ? "https://api.notion.com/v1/databases/\(targetUUID)"
-            : "https://api.notion.com/v1/pages/\(targetUUID)"
-        guard let url = URL(string: endpoint) else {
-            throw NoteIntegrationError.invalidNotionTargetID
-        }
-
-        var req = URLRequest(url: url, timeoutInterval: 12)
-        req.httpMethod = "GET"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
-
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else {
-            let apiMsg = extractNotionAPIErrorMessage(from: data) ?? "HTTP \(code)"
+        do {
+            if target.notionTargetMode == .databaseCreate {
+                _ = try await notionDataSource(for: targetUUID, token: token)
+            } else {
+                _ = try await notionRequest("GET", "pages/\(targetUUID)", token: token)
+            }
+        } catch let error as NotionAPIError {
             throw NoteIntegrationError.executionFailed(
                 L(
-                    "Notion verification failed: \(apiMsg) (make sure this Integration is connected in the page's top-right Connections menu).",
-                    "Notion 验证失败：\(apiMsg)（请确认已在页面右上角 Connections 授权该 Integration）"
+                    "Notion verification failed: \(error.message) (make sure this Integration is connected in the page's top-right Connections menu).",
+                    "Notion 验证失败：\(error.message)（请确认已在页面右上角 Connections 授权该 Integration）"
                 )
             )
         }
@@ -747,103 +738,98 @@ public enum NoteIntegrationService {
             throw NoteIntegrationError.invalidNotionTargetID
         }
 
-        let contentText: String
-        if !text.isEmpty {
-            contentText = text
-        } else if let imageURL {
-            // Copy screenshot to clipboard for convenience & record image dimensions in Notion block
-            if let img = CaptureImageCodec.readNSImage(at: imageURL) {
-                await MainActor.run {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.writeObjects([img])
-                }
-            }
-            contentText = L(
-                "[PopAllInOne Screenshot: image copied to clipboard]",
-                "[PopAllInOne 圈选截图：图片已同步复制到剪贴板]"
-            )
-        } else {
-            throw NoteIntegrationError.emptyPayload
-        }
+        return try await sendToNotion(
+            text: text, png: try AIImageAttachment.read(imageURL), titleLine: titleLine, metaLine: metaLine, source: source,
+            mode: target.notionTargetMode, targetID: targetUUID, token: token
+        )
+    }
 
-        let blocks = try buildNotionBlocks(contentText: contentText, metaLine: metaLine, source: source)
-
-        switch target.notionTargetMode {
-        case .pageAppend:
-            guard let url = URL(string: "https://api.notion.com/v1/blocks/\(targetUUID)/children") else {
-                throw NoteIntegrationError.invalidNotionTargetID
+    static func sendToNotion(
+        text: String, png: Data?, titleLine: String, metaLine: String?, source: SelectionSourceReference?,
+        mode: NotionTargetMode, targetID: String, token: String
+    ) async throws -> String {
+        guard !text.isEmpty || png != nil else { throw NoteIntegrationError.emptyPayload }
+        var blocks = try buildNotionBlocks(contentText: text, metaLine: metaLine, source: source)
+        do {
+            // The target first: a wrong link should not leave an uploaded picture behind.
+            let dataSource = mode == .databaseCreate ? try await notionDataSource(for: targetID, token: token) : nil
+            if let png {
+                blocks.insert(["object": "block", "type": "image", "image": [
+                    "type": "file_upload", "file_upload": ["id": try await uploadToNotion(png: png, token: token)]
+                ] as [String: Any]], at: 0)
             }
-            var req = URLRequest(url: url, timeoutInterval: 15)
-            req.httpMethod = "PATCH"
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: ["children": blocks])
-
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(code) else {
-                let msg = extractNotionAPIErrorMessage(from: data) ?? "HTTP \(code)"
-                throw NoteIntegrationError.executionFailed(L("Failed to write to Notion page: \(msg)", "写入 Notion 页面失败：\(msg)"))
+            guard let dataSource else {
+                _ = try await notionRequest("PATCH", "blocks/\(targetID)/children", token: token, json: ["children": blocks])
+                return L("Appended to Notion page", "已同步追加到 Notion 页面")
             }
-            return L("Appended to Notion page", "已同步追加到 Notion 页面")
-
-        case .databaseCreate:
-            let titlePropName = try await discoverNotionDatabaseTitleProperty(databaseID: targetUUID, token: token)
-            guard let url = URL(string: "https://api.notion.com/v1/pages") else {
-                throw NoteIntegrationError.invalidNotionTargetID
-            }
-            let payloadBody: [String: Any] = [
-                "parent": ["database_id": targetUUID],
-                "properties": [
-                    titlePropName: [
-                        "title": [
-                            ["type": "text", "text": ["content": String(titleLine.prefix(120))]]
-                        ]
-                    ]
-                ],
+            _ = try await notionRequest("POST", "pages", token: token, json: [
+                "parent": ["type": "data_source_id", "data_source_id": dataSource.id],
+                "properties": [dataSource.titleProperty: ["title": [["type": "text", "text": ["content": String(titleLine.prefix(120))]]]]],
                 "children": blocks
-            ]
-            var req = URLRequest(url: url, timeoutInterval: 15)
-            req.httpMethod = "POST"
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: payloadBody)
-
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(code) else {
-                let msg = extractNotionAPIErrorMessage(from: data) ?? "HTTP \(code)"
-                throw NoteIntegrationError.executionFailed(L("Failed to create Notion database entry: \(msg)", "新建 Notion 数据库条目失败：\(msg)"))
-            }
+            ])
             return L("Created clip in Notion database", "已在 Notion 数据库新建摘录")
+        } catch let error as NotionAPIError {
+            throw NoteIntegrationError.executionFailed(L("Failed to save to Notion: \(error.message)", "保存到 Notion 失败：\(error.message)"))
         }
     }
 
-    private static func discoverNotionDatabaseTitleProperty(databaseID: String, token: String) async throws -> String {
-        guard let url = URL(string: "https://api.notion.com/v1/databases/\(databaseID)") else {
-            return "Name"
-        }
-        var req = URLRequest(url: url, timeoutInterval: 12)
-        req.httpMethod = "GET"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version")
+    private struct NotionAPIError: Error { let message: String }
 
+    @discardableResult
+    private static func notionRequest(
+        _ method: String, _ path: String, token: String, json: [String: Any]? = nil, form: (body: Data, boundary: String)? = nil
+    ) async throws -> [String: Any] {
+        guard let url = URL(string: "https://api.notion.com/v1/\(path)") else { throw NoteIntegrationError.invalidNotionTargetID }
+        var req = URLRequest(url: url, timeoutInterval: form == nil ? 15 : 60)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("2025-09-03", forHTTPHeaderField: "Notion-Version")
+        if let json {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: json)
+        } else if let form {
+            req.setValue("multipart/form-data; boundary=\(form.boundary)", forHTTPHeaderField: "Content-Type")
+            req.httpBody = form.body
+        }
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let props = json["properties"] as? [String: Any] else {
-            let msg = extractNotionAPIErrorMessage(from: data) ?? "HTTP \(code)"
-            throw NoteIntegrationError.executionFailed(L("Failed to read Notion database schema: \(msg)", "无法读取 Notion 数据库结构：\(msg)"))
+        guard (200..<300).contains(code) else {
+            throw NotionAPIError(message: extractNotionAPIErrorMessage(from: data) ?? "HTTP \(code)")
         }
-        for (propName, propVal) in props {
-            if let dict = propVal as? [String: Any], (dict["type"] as? String) == "title" {
-                return propName
-            }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// Where a new entry goes, and what its title property is called. A database can hold several data sources: a database
+    /// link means its first one, and a data source ID names one exactly.
+    private static func notionDataSource(for id: String, token: String) async throws -> (id: String, titleProperty: String) {
+        var sourceID = id
+        var databaseError: NotionAPIError?
+        do {
+            let database = try await notionRequest("GET", "databases/\(id)", token: token)
+            sourceID = (database["data_sources"] as? [[String: Any]])?.first?["id"] as? String ?? id
+        } catch let error as NotionAPIError {
+            databaseError = error
         }
-        return "Name"
+        do {
+            let properties = try await notionRequest("GET", "data_sources/\(sourceID)", token: token)["properties"] as? [String: Any]
+            let title = properties?.first { ($0.value as? [String: Any])?["type"] as? String == "title" }?.key
+            return (sourceID, title ?? "Name")
+        } catch let error as NotionAPIError {
+            throw databaseError ?? error
+        }
+    }
+
+    private static func uploadToNotion(png: Data, token: String) async throws -> String {
+        let image = AIImageAttachment.forUpload(png, maxEdge: nil)
+        let name = image.mimeType == "image/png" ? "screenshot.png" : "screenshot.jpg"
+        let created = try await notionRequest("POST", "file_uploads", token: token, json: ["filename": name, "content_type": image.mimeType])
+        guard let id = created["id"] as? String else { throw NotionAPIError(message: L("Unexpected response", "返回内容异常")) }
+        let boundary = "PopAllInOne-\(UUID().uuidString)"
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: \(image.mimeType)\r\n\r\n".utf8)
+        body.append(image.data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        _ = try await notionRequest("POST", "file_uploads/\(id)/send", token: token, form: (body, boundary))
+        return id
     }
 
     private static func buildNotionBlocks(contentText: String, metaLine: String?, source: SelectionSourceReference? = nil) throws -> [[String: Any]] {

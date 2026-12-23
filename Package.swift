@@ -32,7 +32,8 @@ let package = Package(
         .executable(name: "PopAllInOneVisionHelper", targets: ["PopAllInOneVisionHelper"])
     ],
     dependencies: [
-        .package(path: "Vendor/kubai-icons-swift")
+        .package(path: "Vendor/kubai-icons-swift"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1")
     ],
     targets: [
         .target(
@@ -41,10 +42,11 @@ let package = Package(
                 "PopAllInOneVisionWire",
                 "PopAllInOneAgentWire",
                 "PopAllInOnePluginKit",
-                .product(name: "KubaiIcons", package: "kubai-icons-swift")
+                .product(name: "KubaiIcons", package: "kubai-icons-swift"),
+                .product(name: "Sparkle", package: "Sparkle")
             ],
             path: "Sources/PopAllInOneCore",
-            resources: [.copy("WordmarkFonts"), .process("UI/Onboarding/Pictures"), .copy("Plugins/PluginGuide.md"), .copy("Plugins/PluginGuide.zh-Hans.md")],
+            resources: [.copy("WordmarkFonts"), .process("UI/Onboarding/Pictures"), .copy("Plugins/PluginGuide.md"), .copy("Plugins/PluginGuide.zh-Hans.md"), .copy("Services/Defuddle")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

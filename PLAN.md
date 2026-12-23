@@ -8,7 +8,7 @@
 
 ## 1. Core Stack & Default Behaviors
 
-- **Native Stack**: 100% Swift 6 (`AppKit` non-activating `NSPanel` + `SwiftUI` + `ScreenCaptureKit` + out-of-process `Vision` helper + `Carbon` global hotkeys + macOS `Keychain`), zero WebView dependencies, signed with a stable local `Apple Development` certificate so TCC permissions persist across builds.
+- **Native Stack**: 100% Swift 6 (`AppKit` non-activating `NSPanel` + `SwiftUI` + `ScreenCaptureKit` + out-of-process `Vision` helper + `Carbon` global hotkeys + macOS `Keychain`), no web views in the interface (one hidden page loader for web clipping), signed with a stable local `Apple Development` certificate so TCC permissions persist across builds.
 - **Localization (i18n)**: Bilingual **English** (`en`, primary and default fallback) and **Simplified Chinese** (`zh-Hans`), following macOS system language by default with an in-app language picker in **Settings > General**.
 - **Six Core Defaults (All customizable in Settings)**:
   1. **Single-Press Screen Brush (`⌥ S`)**: Summons a full-screen stroke overlay in under a frame (`< 16ms`). Highlight or underline text for offline character-level OCR; circle any region for a persistent screenshot card. Press `⌥ S` again, `Esc`, or right-click before drawing to cancel.

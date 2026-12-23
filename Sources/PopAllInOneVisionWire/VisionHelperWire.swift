@@ -20,13 +20,18 @@ public struct VisionHelperRequest: Codable, Sendable {
         public var automaticLanguage: Bool
         /// One `VNRecognizedText.boundingBox(for:)` per `Character`, for stroke hit-testing and masking.
         public var characterBoxes: Bool
+        /// Also find tables (macOS 26 and later; none before).
+        public var tables: Bool
 
-        public init(languages: [String], accurate: Bool, languageCorrection: Bool, automaticLanguage: Bool, characterBoxes: Bool) {
+        public init(
+            languages: [String], accurate: Bool, languageCorrection: Bool, automaticLanguage: Bool, characterBoxes: Bool, tables: Bool = false
+        ) {
             self.languages = languages
             self.accurate = accurate
             self.languageCorrection = languageCorrection
             self.automaticLanguage = automaticLanguage
             self.characterBoxes = characterBoxes
+            self.tables = tables
         }
     }
 
@@ -103,6 +108,16 @@ public struct VisionHelperReply: Codable, Sendable {
         }
     }
 
+    public struct Table: Codable, Sendable {
+        public let box: CGRect
+        public let rows: [[String]]
+
+        public init(box: CGRect, rows: [[String]]) {
+            self.box = box
+            self.rows = rows
+        }
+    }
+
     public struct Barcode: Codable, Sendable {
         public let isQR: Bool
         public let payload: String?
@@ -116,6 +131,7 @@ public struct VisionHelperReply: Codable, Sendable {
     }
 
     public var lines: [Line] = []
+    public var tables: [Table] = []
     public var faces: [CGRect] = []
     public var barcodes: [Barcode] = []
     /// Set instead of results when the helper failed: callers must surface it, never treat it as "nothing found".

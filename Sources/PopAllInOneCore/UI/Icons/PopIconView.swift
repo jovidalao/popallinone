@@ -212,6 +212,16 @@ public enum PopIconRegistry {
             return PopIconMapping(sfSymbol: "envelope", kubaiLine: .mail)
         case "special.call_phone", "phone":
             return PopIconMapping(sfSymbol: "phone", kubaiLine: .phoneCall)
+        case "special.add_event", "calendar":
+            return PopIconMapping(sfSymbol: "calendar", kubaiLine: .calendar)
+        case "special.open_map", "map":
+            return PopIconMapping(sfSymbol: "map", kubaiLine: .map)
+        case "special.flight", "airplane":
+            return PopIconMapping(sfSymbol: "airplane", kubaiLine: .plane)
+        case "special.track_parcel", "shippingbox":
+            return PopIconMapping(sfSymbol: "shippingbox", kubaiLine: .package)
+        case "special.convert_unit", "ruler":
+            return PopIconMapping(sfSymbol: "ruler", kubaiLine: .ruler)
         case "special.reveal_file", "folder":
             return PopIconMapping(sfSymbol: "folder", kubaiLine: .folderOpen)
         case "special.color", "paintpalette":

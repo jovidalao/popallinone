@@ -11,7 +11,11 @@ public enum SensitiveCategoryKind: String, CaseIterable, Sendable {
     case passwordOrSecret
     case verificationCode
     case nationalID
+    case passport
     case bankCard
+    case iban
+    case companyID
+    case licensePlate
     case email
     case mobilePhone
     case phoneNumber
@@ -29,7 +33,11 @@ public enum SensitiveCategoryKind: String, CaseIterable, Sendable {
         case .passwordOrSecret: return L("Password / Secret", "密码/密钥")
         case .verificationCode: return L("Verification Code", "验证码")
         case .nationalID: return L("ID Number", "身份证号")
+        case .passport: return L("Passport", "护照")
         case .bankCard: return L("Card Number", "银行卡号")
+        case .iban: return L("Bank Account", "银行账号")
+        case .companyID: return L("Company ID", "统一社会信用代码")
+        case .licensePlate: return L("Plate Number", "车牌号")
         case .email: return L("Email Address", "邮箱地址")
         case .mobilePhone: return L("Mobile Number", "手机号")
         case .phoneNumber: return L("Phone Number", "电话号码")
@@ -58,7 +66,7 @@ public struct DetectedSensitiveRegion: Identifiable, Equatable, Sendable {
 }
 
 public enum SensitiveImageDetector {
-    private enum Check { case none, luhn, chineseID, randomSecret }
+    private enum Check { case none, luhn, chineseID, randomSecret, iban, companyID, ipv6, recoveryPhrase }
 
     private struct Rule {
         let kind: SensitiveCategoryKind
@@ -76,10 +84,22 @@ public enum SensitiveImageDetector {
             (.passwordOrSecret, #"(?i)(?:password|passwd|pwd|secret|token|api[_\- ]?key|access[_\- ]?key|密码|口令|密钥|令牌)\s*[:=：]\s*["']?([^\s"'，,;；]{3,})"#, 1, .none),
             (.verificationCode, #"(?i)(?:验证码|校验码|动态码|verification code)\D{0,8}?(\d{4,8})(?!\d)"#, 1, .none),
             (.nationalID, #"(?<![0-9A-Za-z])\d{6}\s?\d{8}\s?\d{3}[\dXx](?![0-9A-Za-z])"#, 0, .chineseID),
+            (.companyID, #"(?<![0-9A-Za-z])[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}(?![0-9A-Za-z])"#, 0, .companyID),
+            (.passport, #"(?i)(?:passport(?:\s*(?:no\.?|number))?|护照(?:号码|号)?)\s*[:=：#]?\s*(?=[A-Z]{0,2}\d)([A-Z0-9]{7,9})(?![0-9A-Za-z])"#, 1, .none),
+            (.passport, #"(?<![0-9A-Za-z])(?:[EG]\d{8}|E[A-HJ-NP-Z]\d{7}|[DSP]E\d{7})(?![0-9A-Za-z])"#, 0, .none),
+            // The two machine-readable lines at the bottom of the photo page.
+            (.passport, #"P[A-Z<][A-Z<]{3}[A-Z<]{20,}|[A-Z0-9<]{9}\d[A-Z<]{3}\d{7}[MFX<]\d{7}[A-Z0-9<]{10,}"#, 0, .none),
+            (.iban, #"(?<![0-9A-Za-z])[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?(?![0-9A-Za-z])"#, 0, .iban),
+            (.licensePlate, #"[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][·•.\-\s]?(?=[A-Z]{0,4}\d)[A-HJ-NP-Z0-9]{4,5}[A-HJ-NP-Z0-9挂学警港澳](?![0-9A-Za-z])"#, 0, .none),
             (.bankCard, #"(?<![0-9A-Za-z])\d(?:[ \-]?\d){12,18}(?![0-9A-Za-z])"#, 0, .luhn),
             (.email, #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}"#, 0, .none),
             (.mobilePhone, #"(?<!\d)(?:\+?86[\s\-]?)?1[3-9]\d[\s\-]?\d{4}[\s\-]?\d{4}(?!\d)"#, 0, .none),
             (.ipAddress, #"(?<!\d)(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?!\d)"#, 0, .none),
+            (.ipAddress, #"(?<![0-9A-Za-z:.])[0-9A-Fa-f:]{6,39}(?![0-9A-Za-z:])"#, 0, .ipv6),
+            (.streetAddress, #"(?:\p{Han}{2,8}?(?:省|自治区|市|区|县|镇|乡|街道)){0,5}\p{Han}{1,10}(?:路|街|大道|道|巷|弄|胡同|村|里)\s?\d{1,5}\s?(?:号|弄)(?:[\p{Han}A-Za-z0-9\-]{0,20}(?:室|楼|单元|栋|座|幢|层|号))?"#, 0, .none),
+            // A wallet's private key is 64 hex digits; so is a SHA-256 sum, which is skipped when it says so.
+            (.suspectedSecret, #"(?<![0-9A-Za-z])(?<!(?i:sha-?256[:=\s-]{1,3}))(?:0x)?[0-9A-Fa-f]{64}(?![0-9A-Za-z])"#, 0, .none),
+            (.suspectedSecret, #"(?<![A-Za-z])(?:[a-z]{3,8}[ \t]+){11,}[a-z]{3,8}(?![A-Za-z])"#, 0, .recoveryPhrase),
             (.suspectedSecret, #"(?<![A-Za-z0-9+/_\-])[A-Za-z0-9+/_\-]{20,}={0,2}(?![A-Za-z0-9+/_\-])"#, 0, .randomSecret)
         ]
         return specs.compactMap { kind, pattern, group, check in
@@ -114,7 +134,7 @@ public enum SensitiveImageDetector {
 
         for rule in rules {
             for m in rule.regex.matches(in: line, range: full) {
-                let r = m.range(at: rule.group)
+                var r = m.range(at: rule.group)
                 guard r.location != NSNotFound else { continue }
                 let text = ns.substring(with: r)
                 switch rule.check {
@@ -122,6 +142,12 @@ public enum SensitiveImageDetector {
                 case .luhn: guard passesLuhn(text) else { continue }
                 case .chineseID: guard isValidChineseID(text) else { continue }
                 case .randomSecret: guard looksLikeRandomSecret(text) else { continue }
+                case .iban:
+                    guard let length = ibanLength(text) else { continue }
+                    r.length = length
+                case .companyID: guard isValidCompanyID(text) else { continue }
+                case .ipv6: guard isIPv6(text) else { continue }
+                case .recoveryPhrase: guard isRecoveryPhrase(text) else { continue }
                 }
                 add(rule.kind, r)
             }
@@ -282,6 +308,48 @@ public enum SensitiveImageDetector {
             sum += d * weights[i]
         }
         return Array("10X98765432")[sum % 11] == chars[17]
+    }
+
+    /// Length of the account number at the start of `text`, which may run on into the next word; nil when none checks out.
+    static func ibanLength(_ text: String) -> Int? {
+        var candidate = Substring(text)
+        while candidate.count >= 15 {
+            let chars = candidate.filter { !$0.isWhitespace }
+            let remainder = (chars.dropFirst(4) + chars.prefix(4)).reduce(0) { sum, c in
+                let value = Int(String(c), radix: 36) ?? 0
+                return (sum * (value > 9 ? 100 : 10) + value) % 97
+            }
+            if remainder == 1 { return candidate.utf16.count }
+            guard let space = candidate.lastIndex(where: \.isWhitespace) else { return nil }
+            candidate = candidate[..<space]
+        }
+        return nil
+    }
+
+    /// GB 32100-2015 check digit.
+    static func isValidCompanyID(_ text: String) -> Bool {
+        let alphabet = Array("0123456789ABCDEFGHJKLMNPQRTUWXY")
+        let values = text.compactMap { alphabet.firstIndex(of: $0) }
+        guard values.count == 18, text.count == 18 else { return false }
+        var weight = 1, sum = 0
+        for value in values.dropLast() {
+            sum += value * weight
+            weight = weight * 3 % 31
+        }
+        return (31 - sum % 31) % 31 == values[17]
+    }
+
+    static func isIPv6(_ text: String) -> Bool {
+        var address = in6_addr()
+        // Two groups at least: "::" and "::1" say nothing about anyone.
+        return text.split(separator: ":").count >= 2 && inet_pton(AF_INET6, text, &address) == 1
+    }
+
+    /// Twelve or more plain words with none of the ones English cannot do without. None of these is in the BIP39 list.
+    /// ponytail: one line at a time, so a phrase shown as a numbered grid is missed; the word list itself would catch it.
+    static func isRecoveryPhrase(_ text: String) -> Bool {
+        let glue: Set<String> = ["the", "and", "for", "are", "was", "but", "not", "from", "has", "had", "were", "been", "its", "our", "your", "their", "which", "would", "could", "into", "than", "them", "also", "who", "how"]
+        return text.split(whereSeparator: \.isWhitespace).allSatisfy { !glue.contains(String($0)) }
     }
 
     /// ponytail: class-switch + entropy heuristic, not a trained classifier; camelCase identifiers switch rarely,

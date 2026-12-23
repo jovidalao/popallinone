@@ -40,6 +40,7 @@ final class PopAllInOneAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDe
             OnboardingWindowController.shared.show()
         }
         coordinator.start()
+        AppUpdater.shared.start()
 
         hasFinishedLaunching = true
         if !pendingOpenURLs.isEmpty {

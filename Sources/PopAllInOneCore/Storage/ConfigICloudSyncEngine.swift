@@ -250,6 +250,7 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
         sd.detectEncodedText = ThreeWayMerge.mergeScalar(base: bsd?.detectEncodedText, local: lsd.detectEncodedText, remote: rsd.detectEncodedText, preferRemoteOnConflict: preferRemoteOnConflict)
         sd.detectCron = ThreeWayMerge.mergeScalar(base: bsd?.detectCron, local: lsd.detectCron, remote: rsd.detectCron, preferRemoteOnConflict: preferRemoteOnConflict)
         sd.detectCodeSnippets = ThreeWayMerge.mergeScalar(base: bsd?.detectCodeSnippets, local: lsd.detectCodeSnippets, remote: rsd.detectCodeSnippets, preferRemoteOnConflict: preferRemoteOnConflict)
+        sd.detectsEntities = ThreeWayMerge.mergeScalar(base: bsd?.detectsEntities, local: lsd.detectsEntities, remote: rsd.detectsEntities, preferRemoteOnConflict: preferRemoteOnConflict)
         sd.aiEngine = ThreeWayMerge.mergeScalar(base: bsd?.aiEngine, local: lsd.aiEngine, remote: rsd.aiEngine, preferRemoteOnConflict: preferRemoteOnConflict)
 
         return SyncedActionsAndSmartConfig(
@@ -2468,7 +2469,7 @@ extension AppSettings {
             if let svc = nextServices {
                 self.ocrProviders = svc.ocr
                 self.activeOCRProviderID = svc.activeOCR
-                self.translationProviders = svc.trans
+                self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: svc.trans)
                 self.activeTranslationProviderID = svc.activeTrans
                 self.defaultTranslationTarget = svc.defaultTarget
                 self.searchEngines = svc.search

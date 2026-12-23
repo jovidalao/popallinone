@@ -7,9 +7,14 @@ All notable changes to PopAllInOne. Versions follow [Semantic Versioning](https:
 First public release. PopAllInOne is now free and open source under GPL-3.0.
 
 - **Action Bar**: select text in any app to copy, translate, search, ask AI, read aloud, save a note or transform it. Works from the keyboard with ⌥⌘P.
-- **Content detection**: links, email, phone numbers, paths, colors, math, timestamps, JSON, JWT, Base64, URL encoding and cron are recognised offline.
-- **Screen Brush** (⌥S): highlight to extract text, circle to take a screenshot. Offline automatic redaction for phone numbers, emails, cards and keys.
-- **Your own services**: translation, search, OCR, speech, notes and AI providers, with keys in the macOS Keychain.
+- **Content detection**: links, email, phone numbers, paths, colors, math, timestamps, JSON, JWT, Base64, URL encoding and cron are recognised offline. On macOS 26 or later also dates, addresses, flights, parcels and units: add to Calendar, open in Maps, track or convert.
+- **Screen Brush** (⌥S): highlight to extract text, circle to take a screenshot. Offline automatic redaction for phone numbers, emails, addresses, plates, cards, bank accounts, ID and passport numbers, keys and recovery phrases.
+- **Your own services**: translation, search, OCR, speech, notes and AI providers, with keys in the macOS Keychain. A translation engine can have its own AI connection and model.
+- **Offline translation**: Apple Translation needs no key (macOS 26 or later). Local Hy-MT3 through Ollama is set up in advance, and so is local Kokoro speech.
+- **Tables in screenshots**: Extract Text keeps rows and columns, so a table pastes into a spreadsheet (macOS 26 or later).
+- **Web clipping**: save the page a link points to as Markdown, with its formulas, code, tables and comments. Notion entries include the screenshot.
+- **Shortcuts**: translate, ask AI, save to notes, redact an image or open Screen Brush from the Shortcuts app.
+- **Updates**: checks for new versions and installs them, once you allow it.
 - **Plugins**: one-file `.paio` plugins with a sandbox and declared permissions, installed in one click from the [plugin directory](https://popallin.one/plugins).
 - **Welcome guide**: turns on access, then lets you practise selecting and drawing on real examples. It follows the new permission steps of macOS 27.3.
 - **Installer window**: drag the app into Applications; the disk carries the app's icon.

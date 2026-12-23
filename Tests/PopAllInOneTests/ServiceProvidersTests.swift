@@ -1,5 +1,6 @@
 import PopAllInOneAgentWire
 import XCTest
+import AVFoundation
 @testable import PopAllInOneCore
 
 final class ServiceProvidersTests: XCTestCase {
@@ -201,6 +202,51 @@ final class ServiceProvidersTests: XCTestCase {
         """
         let decoded = try JSONDecoder().decode(TTSProviderConfig.self, from: Data(legacyJSON.utf8))
         XCTAssertTrue(decoded.requiresAPIKey)
+    }
+
+    /// Left to the system default, an English voice reads Chinese as silence.
+    @MainActor func testSystemVoiceFollowsTheTextLanguage() throws {
+        func voice(_ text: String, chosen: String? = nil, user: [String] = ["en-US"]) -> String? {
+            TTSServicePlayer.systemVoice(for: text, chosen: chosen.flatMap(AVSpeechSynthesisVoice.init(language:)), preferredLanguages: user)?.language
+        }
+        XCTAssertEqual(voice("今天下午三点开会，请带上报告。"), "zh-CN")
+        XCTAssertEqual(voice("今天下午三點開會，請帶上報告。"), "zh-TW")
+        XCTAssertEqual(voice("明日の会議は三時からです。"), "ja-JP")
+        XCTAssertEqual(voice("The meeting starts at three this afternoon.", user: ["zh-Hans-CN"])?.prefix(2), "en")
+        XCTAssertEqual(voice("hotel", user: ["zh-Hans-CN"])?.prefix(2), "en", "One word is too little to tell the language")
+        XCTAssertEqual(voice("你好", user: ["zh-Hans-CN"]), "zh-CN")
+        XCTAssertEqual(voice("今天下午三点开会，请带上报告。", chosen: "en-US"), "zh-CN", "The chosen voice cannot speak Chinese")
+        XCTAssertEqual(voice("The meeting starts at three.", chosen: "zh-CN"), "zh-CN", "The chosen voice can read Latin letters")
+    }
+
+    func testVoiceNameCanDependOnTheLanguage() {
+        let kokoro = TTSProviderConfig(name: "K", kind: .openAICompatible, voiceName: "af_heart, zh=zf_xiaobei")
+        XCTAssertEqual(kokoro.voiceName(for: "今天下午三点开会，请带上报告。"), "zf_xiaobei")
+        XCTAssertEqual(kokoro.voiceName(for: "The meeting starts at three."), "af_heart")
+        XCTAssertEqual(TTSProviderConfig(name: "O", kind: .openAICompatible, voiceName: " ").voiceName(for: "hi"), "alloy")
+    }
+
+    /// An engine tied to one AI connection uses that one or reports a problem; it never falls back to the default connection.
+    func testTranslationEngineUsesItsLinkedConnection() throws {
+        let local = APIProviderConfig(id: "api.local", name: "Local", protocolKind: .openAICompatible, baseURL: "http://127.0.0.1:1/v1", model: "big", requiresAPIKey: false)
+        var engine = TranslationProviderConfig(name: "T", kind: .aiChannel, linkedAPIProviderID: "api.local", linkedModel: "small")
+        XCTAssertEqual(engine.linkedAPI(in: [local])?.model, "small")
+        func isReady(_ apis: [APIProviderConfig]) -> Bool {
+            engine.isConfigured(preferredAIRoute: .desktopApp, cliConfigs: [], apiProviders: apis, activeAPIProviderID: "api.other")
+        }
+        XCTAssertTrue(isReady([local]))
+        engine.linkedAPIProviderID = "api.gone"
+        XCTAssertFalse(isReady([local]))
+        XCTAssertNotNil(engine.unconfiguredReason(preferredAIRoute: .directAPI, cliConfigs: [], apiProviders: [local], activeAPIProviderID: "api.local"))
+
+        // Settings saved before these fields and the Apple engine existed.
+        let old = try JSONDecoder().decode([TranslationProviderConfig].self, from: Data(#"""
+        [{"id":"trans.google","name":"G","kind":"google_web","isEnabled":true,"endpointURL":"https://a.b","headersJSON":"","bodyTemplate":"","responseJSONPath":"","customPrompt":""}]
+        """#.utf8))
+        XCTAssertNil(old[0].linkedAPIProviderID)
+        let upgraded = TranslationProviderConfig.addingAppleEngine(to: old)
+        XCTAssertEqual(upgraded.map(\.id), ["trans.google", "trans.apple"])
+        XCTAssertEqual(TranslationProviderConfig.addingAppleEngine(to: upgraded), upgraded)
     }
 
     // MARK: - 5. Note Target Readiness & Path Preview
@@ -461,4 +507,143 @@ final class ServiceProvidersTests: XCTestCase {
         }
         XCTAssertTrue(offenders.isEmpty, offenders.joined(separator: "\n"))
     }
+
+    // MARK: - Direct API: retired models, half answers, images
+
+    func testSavedConnectionsLeaveRetiredDefaultModels() throws {
+        func reload(_ id: String, _ url: String, _ model: String) throws -> APIProviderConfig {
+            let saved = APIProviderConfig(id: id, name: "S", protocolKind: .openAICompatible, baseURL: url, model: model, supportsVision: false)
+            return try JSONDecoder().decode(APIProviderConfig.self, from: JSONEncoder().encode(saved))
+        }
+        for shipped in APIProviderConfig.defaultProviders {
+            XCTAssertEqual(try reload(shipped.id, shipped.baseURL, shipped.model).model, shipped.model)
+        }
+        XCTAssertEqual(try reload("api.deepseek", "https://api.deepseek.com", "deepseek-chat").model, "deepseek-flash")
+        XCTAssertTrue(try reload("api.deepseek", "https://api.deepseek.com", "deepseek-chat").supportsVision)
+        XCTAssertEqual(try reload("api.openai", "https://gateway.example/v1", "gpt-4.1-mini").model, "gpt-4.1-mini", "Another server may still have it")
+        XCTAssertEqual(try reload("api.openai", "https://api.openai.com/v1", "gpt-6").model, "gpt-6", "A model the user chose stays")
+    }
+
+    func testHalfAnswersAreReported() {
+        func reason(_ kind: APIProtocolKind, _ json: String) -> String? {
+            DirectAPIAIRunner.cutShortReason(try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any], kind)
+        }
+        XCTAssertNotNil(reason(.openAICompatible, #"{"choices":[{"delta":{},"finish_reason":"length"}]}"#))
+        XCTAssertNil(reason(.openAICompatible, #"{"choices":[{"delta":{"content":"a"},"finish_reason":null}]}"#))
+        XCTAssertNil(reason(.openAICompatible, #"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#))
+        XCTAssertNotNil(reason(.anthropic, #"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#))
+        XCTAssertNil(reason(.anthropic, #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#))
+        XCTAssertNotNil(reason(.gemini, #"{"candidates":[{"finishReason":"MAX_TOKENS"}]}"#))
+        XCTAssertNotNil(reason(.gemini, #"{"promptFeedback":{"blockReason":"SAFETY"}}"#))
+        XCTAssertNil(reason(.gemini, #"{"candidates":[{"finishReason":"STOP"}]}"#))
+    }
+
+    /// The extra "think less" field goes only to the shipped model at the service's own address.
+    func testOnlyShippedModelsGetTheQuickAnswerField() throws {
+        func body(_ provider: APIProviderConfig) throws -> [String: Any] {
+            let request = try DirectAPIAIRunner.buildRequest(provider: provider, apiKey: "k", messages: [("user", "hi")], image: (Data([1]), "image/jpeg"))
+            return try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as! [String: Any]
+        }
+        let fields = ["api.openai": "reasoning_effort", "api.anthropic": "output_config", "api.gemini": "generationConfig", "api.deepseek": "thinking"]
+        for provider in APIProviderConfig.defaultProviders {
+            let sent = try body(provider)
+            XCTAssertTrue("\(sent)".contains("image/jpeg"), provider.id)
+            guard let field = fields[provider.id] else { continue }
+            XCTAssertNotNil(sent[field], provider.id)
+            var other = provider
+            other.model = "other"
+            XCTAssertNil(try body(other)[field], provider.id)
+        }
+    }
+
+    func testLargeImagesAreSentAsJPEG() throws {
+        func png(_ side: Int, noise: Bool) throws -> Data {
+            let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            if noise { arc4random_buf(context.data!, side * side * 4) }
+            return try XCTUnwrap(CaptureImageCodec.encodePNGData(context.makeImage()!))
+        }
+        let small = try png(200, noise: false)
+        XCTAssertEqual(AIImageAttachment.forUpload(small, maxEdge: 2576).data, small, "A small PNG goes out as it is")
+        let large = AIImageAttachment.forUpload(try png(1200, noise: true), maxEdge: 600)
+        XCTAssertEqual(large.mimeType, "image/jpeg")
+        XCTAssertEqual(NSBitmapImageRep(data: large.data)?.pixelsWide, 600)
+        let clear = AIImageAttachment.forUpload(try png(700, noise: false), maxEdge: 600)
+        let corner = NSBitmapImageRep(data: clear.data)?.colorAt(x: 5, y: 5)
+        XCTAssertGreaterThan(corner?.brightnessComponent ?? 0, 0.95, "See-through parts turn white, not black")
+    }
+
+    func testTheRetiredOpenAIVoicePresetGoesUnlessInUse() {
+        let old = TTSProviderConfig(id: "tts.openai", name: "OpenAI TTS", kind: .openAICompatible, endpointURL: "https://api.openai.com/v1/audio/speech")
+        let own = TTSProviderConfig(id: "tts.openai", name: "Mine", kind: .openAICompatible, endpointURL: "http://127.0.0.1:8880/v1/audio/speech")
+        XCTAssertEqual([old].droppingRetiredOpenAIPreset(activeID: "tts.system"), [])
+        XCTAssertEqual([old].droppingRetiredOpenAIPreset(activeID: "tts.openai"), [old])
+        XCTAssertEqual([own].droppingRetiredOpenAIPreset(activeID: "tts.system"), [own])
+        XCTAssertFalse(TTSProviderConfig.defaultProviders.contains { $0.id == "tts.openai" })
+    }
+
+    // MARK: - Notion
+
+    /// A database with two data sources refuses the old `database_id` parent; a screenshot has to be uploaded first.
+    func testNotionSavesAScreenshotIntoTheFirstDataSource() async throws {
+        NotionStub.install { method, path in
+            switch (method, path) {
+            case ("GET", "/v1/databases/db"): return (200, #"{"data_sources":[{"id":"ds1"},{"id":"ds2"}]}"#)
+            case ("GET", "/v1/data_sources/ds1"): return (200, #"{"properties":{"Tags":{"type":"multi_select"},"标题":{"type":"title"}}}"#)
+            case ("POST", "/v1/file_uploads"): return (200, #"{"id":"up1"}"#)
+            case ("POST", "/v1/file_uploads/up1/send"), ("POST", "/v1/pages"): return (200, "{}")
+            default: return (404, #"{"message":"not found"}"#)
+            }
+        }
+        defer { NotionStub.remove() }
+        func save(_ id: String, text: String = "", png: Data? = nil) async throws {
+            _ = try await NoteIntegrationService.sendToNotion(
+                text: text, png: png, titleLine: "T", metaLine: "from Safari", source: nil, mode: .databaseCreate, targetID: id, token: "secret"
+            )
+        }
+        try await save("db", png: Data([1, 2, 3]))
+        XCTAssertEqual(NotionStub.requests.map(\.path), ["/v1/databases/db", "/v1/data_sources/ds1", "/v1/file_uploads", "/v1/file_uploads/up1/send", "/v1/pages"])
+        XCTAssertEqual(Set(NotionStub.requests.map(\.version)), ["2025-09-03"])
+        let page = try XCTUnwrap(JSONSerialization.jsonObject(with: NotionStub.requests[4].body) as? [String: Any])
+        XCTAssertEqual((page["parent"] as? [String: String])?["data_source_id"], "ds1")
+        XCTAssertNotNil((page["properties"] as? [String: Any])?["标题"])
+        XCTAssertTrue("\(page["children"] ?? "")".contains("up1"))
+        XCTAssertNotNil(NotionStub.requests[3].body.range(of: Data([1, 2, 3])))
+
+        // An ID that names a data source, not a database.
+        NotionStub.clear()
+        try await save("ds1", text: "hi")
+        XCTAssertEqual(NotionStub.requests.map(\.path), ["/v1/databases/ds1", "/v1/data_sources/ds1", "/v1/pages"])
+
+        do { try await save("gone", png: Data([1])); XCTFail("must report") } catch { XCTAssertTrue(error.localizedDescription.contains("not found")) }
+        XCTAssertFalse(NotionStub.requests.contains { $0.path == "/v1/file_uploads" }, "A wrong link must not leave an uploaded picture behind")
+    }
+}
+
+private final class NotionStub: URLProtocol, @unchecked Sendable {
+    struct Request { let method: String, path: String, version: String, body: Data }
+    nonisolated(unsafe) private(set) static var requests: [Request] = []
+    nonisolated(unsafe) private static var answer: ((String, String) -> (Int, String))?
+    static func install(_ answer: @escaping (String, String) -> (Int, String)) { self.answer = answer; requests = []; URLProtocol.registerClass(self) }
+    static func remove() { URLProtocol.unregisterClass(self); answer = nil }
+    static func clear() { requests = [] }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "api.notion.com" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var body = Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+            stream.close()
+        }
+        let method = request.httpMethod ?? "", path = request.url!.path
+        Self.requests.append(Request(method: method, path: path, version: request.value(forHTTPHeaderField: "Notion-Version") ?? "", body: body))
+        let (code, text) = Self.answer?(method, path) ?? (500, "")
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

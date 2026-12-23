@@ -1117,6 +1117,7 @@ private struct TranslationProvidersSection: View {
     @State private var newKind: TranslationProviderKind = .customHTTP
     @State private var newEndpoint: String = ""
     @State private var newPath: String = "data.text"
+    @State private var languageDownload: AppleTranslation.LanguagePair?
 
     var body: some View {
         let palette = PopPalette(colorScheme: scheme)
@@ -1245,7 +1246,7 @@ private struct TranslationProvidersSection: View {
                             .buttonStyle(PopSecondaryButtonStyle())
                             .controlSize(.small)
 
-                            if provider.id != "trans.google" && provider.id != "trans.ai" {
+                            if !["trans.google", "trans.apple", "trans.ai"].contains(provider.id) {
                                 Button {
                                     try? KeychainStore.deleteAPIKey(for: provider.id)
                                     settings.translationProviders.removeAll(where: { $0.id == provider.id })
@@ -1307,6 +1308,9 @@ private struct TranslationProvidersSection: View {
                 }
             }
         }
+        .appleLanguageDownload($languageDownload) {
+            if let apple = settings.translationProviders.first(where: { $0.kind == .apple }) { runTranslationTest(provider: apple) }
+        }
     }
 
     private func translationRowSubtitle(for provider: TranslationProviderConfig, unconfiguredMsg: String?) -> String? {
@@ -1314,11 +1318,16 @@ private struct TranslationProvidersSection: View {
         switch provider.kind {
         case .googleWeb:
             return L("Ready out of the box — no API key required", "免密钥直连，开箱即用")
+        case .apple:
+            return L("On this Mac, no key · works offline once languages are downloaded", "在本机翻译，免密钥 · 下载语言包后可离线使用")
         case .deepL:
             return L("Official REST API · Auto-routes Free and Pro keys", "官方 REST API · 自动区分 Free 与 Pro 密钥节点")
         case .customHTTP:
             return URL(string: provider.endpointURL)?.host ?? provider.endpointURL
         case .aiChannel:
+            if let api = provider.linkedAPI(in: settings.apiProviders) {
+                return L("Always uses \(api.displayName) (\(api.model))", "固定使用 \(api.displayName) (\(api.model))")
+            }
             switch settings.preferredAIRoute {
             case .directAPI:
                 if let api = settings.apiProviders.first(where: { $0.id == settings.activeAPIProviderID }) {
@@ -1345,10 +1354,50 @@ private struct TranslationProvidersSection: View {
                     .textFieldStyle(.pop)
             }
 
-            if p.kind == .aiChannel {
+            if p.kind == .apple {
+                ProviderHintBox(text: unconfiguredMsg ?? L(
+                    "macOS asks to download a language the first time you need it. Click Test to download English and Simplified Chinese now.",
+                    "首次用到某种语言时，macOS 会询问是否下载。点击「测试」可现在下载英语和简体中文。"
+                ))
+            } else if p.kind == .aiChannel {
                 if let unconfiguredMsg {
                     ProviderHintBox(text: unconfiguredMsg, actionTitle: L("Open AI Connections ›", "前往 AI 连接 ›")) {
                         onJumpToSubTab(.ai)
+                    }
+                }
+                if p.linkedModel == TranslationProviderConfig.hyMTModel {
+                    let command = "ollama pull \(TranslationProviderConfig.hyMTModel)"
+                    ProviderHintBox(
+                        text: L("A small open translation model from Tencent (1.3 GB) that runs on this Mac. Install Ollama, then run in Terminal: \(command)", "腾讯开源的小型翻译模型（1.3 GB），在本机运行。安装 Ollama 后，在终端运行：\(command)"),
+                        actionTitle: L("Copy Command", "复制命令")
+                    ) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(command, forType: .string)
+                        ToastHUDController.shared.show(message: L("Command copied", "已复制命令"))
+                    }
+                }
+                ProviderLabeledField(L("AI Connection", "AI 连接")) {
+                    PopMenuPicker(
+                        selection: Binding(
+                            get: { p.linkedAPIProviderID ?? "" },
+                            set: {
+                                provider.linkedAPIProviderID.wrappedValue = $0.isEmpty ? nil : $0
+                                provider.linkedModel.wrappedValue = nil // model names belong to one service
+                            }
+                        ),
+                        options: [""] + settings.apiProviders.map(\.id), width: 320
+                    ) { id in
+                        if id.isEmpty { return L("Follow Default AI Connection", "跟随默认 AI 连接") }
+                        return settings.apiProviders.first { $0.id == id }?.displayName ?? id
+                    }
+                }
+                if let linked = settings.apiProviders.first(where: { $0.id == p.linkedAPIProviderID }) {
+                    ProviderLabeledField(L("Model", "模型")) {
+                        TextField(L("Same as the connection: \(linked.model)", "与该连接相同：\(linked.model)"), text: Binding(
+                            get: { p.linkedModel ?? "" },
+                            set: { provider.linkedModel.wrappedValue = $0.isEmpty ? nil : $0 }
+                        ))
+                        .textFieldStyle(.pop)
                     }
                 }
                 ProviderLabeledField(L("Prompt", "翻译指令")) {
@@ -1362,7 +1411,8 @@ private struct TranslationProvidersSection: View {
                                 .foregroundStyle(palette.mutedText)
                             Spacer()
                             Button(L("Reset Prompt", "恢复默认指令")) {
-                                provider.customPrompt.wrappedValue = TranslationProviderConfig(name: p.name, kind: .aiChannel).customPrompt
+                                provider.customPrompt.wrappedValue = p.linkedModel == TranslationProviderConfig.hyMTModel
+                                    ? TranslationProviderConfig.hyMTPrompt : TranslationProviderConfig.defaultCustomPrompt
                             }
                             .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
                             .font(.system(size: 11, weight: .medium))
@@ -1479,7 +1529,7 @@ private struct TranslationProvidersSection: View {
 
             HStack {
                 Text(newKind == .aiChannel
-                    ? L("Reuses your active AI Connection with a custom translation tone (e.g., academic or casual).", "复用当前「AI 连接」通道，可定制专属翻译风格（如学术润色、口语化）。")
+                    ? L("Set its own prompt after adding, and its own AI connection and model if you like.", "添加后可单独设置翻译指令，也可指定专用的 AI 连接和模型。")
                     : L("Expands automatically after adding so you can fill in API keys or body templates.", "添加后会自动展开，方便继续填写密钥或请求体模板。"))
                     .font(.system(size: 11))
                     .foregroundStyle(palette.mutedText)
@@ -1535,6 +1585,7 @@ private struct TranslationProvidersSection: View {
                 testStatusByID[provider.id] = (L("Translated (\(ms) ms): \(res.translatedText)", "翻译成功 (\(ms) ms)：\(res.translatedText)"), true)
             } catch {
                 testStatusByID[provider.id] = (L("Translation failed: \(error.localizedDescription)", "翻译失败：\(error.localizedDescription)"), false)
+                if let missing = error as? AppleTranslation.LanguagesMissing { languageDownload = missing.pair }
             }
         }
     }
@@ -2902,7 +2953,7 @@ private struct AIProvidersSection: View {
                     .textFieldStyle(.pop)
             }
             HStack(spacing: 8) {
-                TextField(L("Model ID (e.g., gpt-4.1-mini / qwen-vl-max)", "模型名（如 qwen-vl-max / gpt-4.1-mini）"), text: $newAPIModel)
+                TextField(L("Model ID (e.g., gpt-6-luna / qwen-vl-max)", "模型名（如 qwen-vl-max / gpt-6-luna）"), text: $newAPIModel)
                     .textFieldStyle(.pop)
                 Toggle(L("Vision", "支持识图"), isOn: $newAPIVision)
                     .toggleStyle(PopCheckboxToggleStyle())
@@ -3348,9 +3399,9 @@ private struct TTSProvidersSection: View {
     @State var adding = false
 
     @State private var newName: String = ""
-    @State private var newEndpoint: String = "https://api.openai.com/v1/audio/speech"
-    @State private var newModel: String = "gpt-4o-mini-tts"
-    @State private var newVoice: String = "alloy"
+    @State private var newEndpoint: String = ""
+    @State private var newModel: String = ""
+    @State private var newVoice: String = ""
     @State private var newRequiresKey: Bool = true
 
     var body: some View {
@@ -3412,6 +3463,8 @@ private struct TTSProvidersSection: View {
                                         PopStatusPill(L("Default", "默认"), tone: .accent, showDot: true)
                                     } else if !isConfigured {
                                         ProviderSetupPill(reason: provider.unconfiguredReason)
+                                    } else if provider.id == "tts.kokoro" {
+                                        PopStatusPill(L("Local Server", "本地服务"), tone: .neutral) // may not be running
                                     } else {
                                         PopStatusPill(L("Ready", "已就绪"), tone: .success)
                                     }
@@ -3609,6 +3662,12 @@ private struct TTSProvidersSection: View {
                         return id
                     }
                 }
+                ProviderHintBox(
+                    text: L("Enhanced and Premium voices sound far more natural. Download them in System Settings › Accessibility › Spoken Content; auto-detect then uses them.", "「增强」和「优质」音色自然得多。可在「系统设置 › 辅助功能 › 朗读内容」中下载，下载后自动检测会优先使用。"),
+                    actionTitle: L("Open System Settings ›", "打开系统设置 ›")
+                ) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") { NSWorkspace.shared.open(url) }
+                }
                 ProviderLabeledField(L("Speed", "语速"), labelWidth: 82) {
                     HStack(spacing: 10) {
                         Slider(value: provider.speechRate, in: 0.30...0.68)
@@ -3627,22 +3686,31 @@ private struct TTSProvidersSection: View {
                     }
                 }
             } else {
+                if p.id == "tts.kokoro" {
+                    ProviderHintBox(
+                        text: L("Kokoro is a free, open speech model. Start Kokoro-FastAPI on this Mac first; no key needed.", "Kokoro 是免费开源的语音模型。请先在本机启动 Kokoro-FastAPI，无需密钥。"),
+                        actionTitle: L("Setup Guide ›", "安装说明 ›")
+                    ) {
+                        if let url = URL(string: "https://github.com/remsky/Kokoro-FastAPI") { NSWorkspace.shared.open(url) }
+                    }
+                }
                 ProviderLabeledField(L("Display Name", "显示名称"), labelWidth: 82) {
                     TextField(L("Display Name", "显示名称"), text: provider.name)
                         .textFieldStyle(.pop)
                 }
                 ProviderLabeledField(L("Endpoint URL", "接口地址"), labelWidth: 82) {
-                    TextField("https://api.openai.com/v1/audio/speech", text: provider.endpointURL)
+                    TextField("https://example.com/v1/audio/speech", text: provider.endpointURL)
                         .textFieldStyle(.pop)
                         .font(.system(size: 12, design: .monospaced))
                 }
                 ProviderLabeledField(L("Model & Voice", "模型与音色"), labelWidth: 82) {
                     HStack(spacing: 8) {
-                        TextField(L("Model ID (e.g., gpt-4o-mini-tts)", "模型名（如 gpt-4o-mini-tts）"), text: provider.model)
+                        TextField(L("Model ID (e.g., kokoro)", "模型名（如 kokoro）"), text: provider.model)
                             .textFieldStyle(.pop)
                         TextField(L("Voice (alloy / nova)", "音色（alloy / nova）"), text: provider.voiceName)
                             .textFieldStyle(.pop)
                             .frame(width: 140)
+                            .help(L("One voice, or one per language: af_heart, zh=zf_xiaobei", "可填一个音色，也可按语种分别指定：af_heart, zh=zf_xiaobei"))
                         Toggle(L("Requires Key", "需要密钥"), isOn: provider.requiresAPIKey)
                             .toggleStyle(PopCheckboxToggleStyle())
                             .controlSize(.small)
@@ -3994,6 +4062,7 @@ private struct NoteIntegrationsSection: View {
                     VStack(alignment: .leading, spacing: 4) {
                         TextField(L("Paste https://www.notion.so/... link or 32-char ID", "直接粘贴 https://www.notion.so/... 链接或 32 位 ID"), text: target.notionTargetIDOrURL)
                             .textFieldStyle(.pop)
+                            .help(L("A database link saves to its first data source. For another one, paste that data source's ID.", "数据库链接会存入它的第一个数据源；要存到其他数据源，请粘贴该数据源的 ID。"))
                         let raw = t.notionTargetIDOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         if let parsedUUID = NoteIntegrationService.extractNotionUUID(from: raw) {
                             Text(L("Detected UUID: \(parsedUUID)", "已识别 UUID：\(parsedUUID)"))

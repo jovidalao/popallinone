@@ -331,7 +331,8 @@ public enum OCRServiceRouter {
             return try VisionOCRService.recognizeAllText(
                 in: cgImage,
                 languages: langs.isEmpty ? ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"] : langs,
-                accurate: provider.useAccurateLevel
+                accurate: provider.useAccurateLevel,
+                tables: true
             )
 
         case .visionAI:
@@ -678,6 +679,14 @@ public enum TranslationLanguage: String, Codable, CaseIterable, Identifiable, Se
         }
     }
 
+    /// The full name in the interface language ("Japanese" / "日语"), which is what translation models are trained on.
+    var promptName: String {
+        switch self {
+        case .auto, .zhHans, .zhHant: return title
+        default: return Locale(identifier: L("en", "zh-Hans")).localizedString(forLanguageCode: rawValue) ?? title
+        }
+    }
+
     /// Maps an NLLanguageRecognizer code ("zh-Hans", "en", "ja") back to a translation target (for back-translation).
     public static func fromDetected(_ code: String) -> TranslationLanguage {
         let c = code.lowercased()
@@ -729,6 +738,7 @@ public enum TranslationLanguage: String, Codable, CaseIterable, Identifiable, Se
 
 public enum TranslationProviderKind: String, Codable, CaseIterable, Identifiable {
     case googleWeb = "google_web"
+    case apple = "apple"
     case aiChannel = "ai_channel"
     case deepL = "deepl"
     case customHTTP = "custom_http"
@@ -738,6 +748,7 @@ public enum TranslationProviderKind: String, Codable, CaseIterable, Identifiable
     public var title: String {
         switch self {
         case .googleWeb: return L("Google Translate (Direct, No API Key)", "Google 翻译（免密钥直连）")
+        case .apple: return L("Apple Translation (Built-in Offline)", "Apple 翻译（系统本地离线）")
         case .aiChannel: return L("AI Model Translation (Uses Configured AI)", "AI 大模型翻译（复用已配置 AI）")
         case .deepL: return L("DeepL Official API (Free / Pro)", "DeepL 官方 API (Free / Pro)")
         case .customHTTP: return L("Custom HTTP REST Translation API", "自定义 HTTP REST 翻译接口")
@@ -755,6 +766,10 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
     public var bodyTemplate: String
     public var responseJSONPath: String
     public var customPrompt: String
+    /// AI engines only: the APIProviderConfig.id this engine always uses, and a model to use instead of that provider's own.
+    /// nil = follow the default AI connection. Optional, so settings saved before these existed still decode.
+    public var linkedAPIProviderID: String?
+    public var linkedModel: String?
 
     public static var defaultCustomPrompt: String {
         L(
@@ -772,7 +787,9 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
         headersJSON: String = "{\"Content-Type\": \"application/json\"}",
         bodyTemplate: String = "{\"text\": \"{{text}}\", \"source\": \"{{from}}\", \"target\": \"{{to}}\"}",
         responseJSONPath: String = "data.text",
-        customPrompt: String = TranslationProviderConfig.defaultCustomPrompt
+        customPrompt: String = TranslationProviderConfig.defaultCustomPrompt,
+        linkedAPIProviderID: String? = nil,
+        linkedModel: String? = nil
     ) {
         self.id = String(id)
         self.name = name
@@ -783,6 +800,15 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
         self.bodyTemplate = bodyTemplate
         self.responseJSONPath = responseJSONPath
         self.customPrompt = customPrompt
+        self.linkedAPIProviderID = linkedAPIProviderID
+        self.linkedModel = linkedModel
+    }
+
+    /// The connection this engine is tied to, with its own model filled in; nil when it follows the default or the link is gone.
+    func linkedAPI(in apiProviders: [APIProviderConfig]) -> APIProviderConfig? {
+        guard var api = apiProviders.first(where: { $0.id == linkedAPIProviderID }) else { return nil }
+        if let model = linkedModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty { api.model = model }
+        return api
     }
 
     public var requiresKeychainSecret: Bool {
@@ -794,6 +820,8 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
         switch kind {
         case .googleWeb:
             return isHTTPURLString(endpointURL)
+        case .apple:
+            return AppleTranslation.isSupported
         case .deepL:
             return isHTTPURLString(endpointURL)
                 && KeychainStore.hasAPIKey(for: id)
@@ -803,6 +831,7 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
             let usesKey = (headersJSON + bodyTemplate).contains("{{api_key}}")
             return !usesKey || (KeychainStore.hasAPIKey(for: id) && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil)
         case .aiChannel:
+            if linkedAPIProviderID != nil { return linkedAPI(in: apiProviders)?.isConfigured ?? false }
             switch preferredAIRoute {
             case .directAPI:
                 guard let api = apiProviders.first(where: { $0.id == activeAPIProviderID }) else { return false }
@@ -821,6 +850,10 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
             return L("Google Translate", "Google 翻译")
         case "trans.ai" where name == "AI 大模型翻译" || name == "AI Model Translation":
             return L("AI Model Translation", "AI 大模型翻译")
+        case "trans.apple" where name == "Apple 翻译" || name == "Apple Translation":
+            return L("Apple Translation", "Apple 翻译")
+        case "trans.hymt3" where name == "Hy-MT3 本地翻译" || name == "Hy-MT3 (Local)":
+            return L("Hy-MT3 (Local)", "Hy-MT3 本地翻译")
         default:
             return name
         }
@@ -830,6 +863,8 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
         switch kind {
         case .googleWeb:
             return isHTTPURLString(endpointURL) ? nil : L("Invalid endpoint URL. Restore default or enter an http(s) URL.", "接口地址无效，请恢复默认地址或填写 http(s) 地址")
+        case .apple:
+            return AppleTranslation.isSupported ? nil : L("Requires macOS 26 or later.", "需要 macOS 26 或更高版本")
         case .deepL:
             if !isHTTPURLString(endpointURL) { return L("Enter a valid DeepL endpoint URL.", "请填写有效的 DeepL 接口地址") }
             if let bound = KeychainStore.boundHostMismatch(for: id, destination: endpointURL) {
@@ -847,6 +882,12 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
             }
             return nil
         case .aiChannel:
+            if linkedAPIProviderID != nil {
+                guard let api = linkedAPI(in: apiProviders) else {
+                    return L("The AI connection chosen for this engine was removed. Choose another one.", "为此引擎指定的 AI 连接已被删除，请重新选择")
+                }
+                return api.unconfiguredReason.map { L("\"\(api.displayName)\": \($0)", "「\(api.displayName)」\($0)") }
+            }
             switch preferredAIRoute {
             case .directAPI:
                 guard let api = apiProviders.first(where: { $0.id == activeAPIProviderID }) else {
@@ -876,6 +917,7 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
                 isEnabled: true,
                 endpointURL: TranslationServiceRouter.googleEndpoint
             ),
+            appleEngine,
             TranslationProviderConfig(
                 id: "trans.ai",
                 name: L("AI Model Translation", "AI 大模型翻译"),
@@ -889,8 +931,40 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
                 isEnabled: true,
                 endpointURL: "https://api-free.deepl.com/v2/translate",
                 responseJSONPath: "translations[0].text"
+            ),
+            // Off until the user has downloaded the model (Settings shows the command).
+            TranslationProviderConfig(
+                id: "trans.hymt3",
+                name: L("Hy-MT3 (Local)", "Hy-MT3 本地翻译"),
+                kind: .aiChannel,
+                isEnabled: false,
+                customPrompt: hyMTPrompt,
+                linkedAPIProviderID: "api.ollama",
+                linkedModel: hyMTModel
             )
         ]
+    }
+
+    static let hyMTModel = "hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M"
+
+    /// Wording from the model card: Hy-MT is trained on it.
+    static var hyMTPrompt: String {
+        L(
+            "Translate the following text into {{target_lang}}. Note that you should only output the translated result without any additional explanation:\n\n{{text}}",
+            "将以下文本翻译为{{target_lang}}，注意只需要输出翻译后的结果，不要额外解释：\n\n{{text}}"
+        )
+    }
+
+    private static var appleEngine: TranslationProviderConfig {
+        TranslationProviderConfig(id: "trans.apple", name: L("Apple Translation", "Apple 翻译"), kind: .apple)
+    }
+
+    /// Part of the system and not deletable, so settings saved before it existed get it too.
+    static func addingAppleEngine(to providers: [TranslationProviderConfig]) -> [TranslationProviderConfig] {
+        guard !providers.contains(where: { $0.id == "trans.apple" }) else { return providers }
+        var out = providers
+        out.insert(appleEngine, at: min(1, out.count))
+        return out
     }
 }
 
@@ -911,6 +985,21 @@ public enum TranslationServiceRouter {
         // Heuristic fallback if text is very short (1-2 characters)
         let hasCJK = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
         return (hasCJK ? "zh-Hans" : "en", hasCJK)
+    }
+
+    /// The language to read or translate `text` in when an engine must be told one. A word or two is too little to tell
+    /// ("hotel" looks Indonesian), so an unsure guess becomes the user's own language in that script, else English.
+    static func likelyLanguage(of text: String, preferredLanguages: [String] = Locale.preferredLanguages) -> Locale.Language {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        let best = recognizer.languageHypotheses(withMaximum: 1).first
+        let isSure = (best?.value ?? 0) >= 0.9
+        let detected = Locale.Language(identifier: best?.key.rawValue ?? detectLanguage(of: text).code)
+        let own = preferredLanguages.map(Locale.Language.init(identifier:)).first {
+            let sameLanguage = $0.languageCode == detected.languageCode, sameScript = $0.script == detected.script
+            return isSure ? sameLanguage && sameScript : sameLanguage || sameScript
+        }
+        return own ?? (isSure || detected.script != .latin ? detected : Locale.Language(identifier: "en"))
     }
 
     public static func resolveEffectiveTarget(for text: String, requestedTarget: TranslationLanguage) -> (detectedCode: String, target: TranslationLanguage) {
@@ -946,6 +1035,9 @@ public enum TranslationServiceRouter {
         case .googleWeb:
             output = try await translateViaGoogleGTX(text: text, target: effTarget, baseURL: provider.endpointURL)
 
+        case .apple:
+            output = try await AppleTranslation.translate(text, to: effTarget)
+
         case .deepL:
             output = try await translateViaDeepL(text: text, target: effTarget, provider: provider)
 
@@ -957,6 +1049,7 @@ public enum TranslationServiceRouter {
                 text: text,
                 target: effTarget,
                 promptTemplate: provider.customPrompt,
+                linkedAPI: provider.linkedAPI(in: apiProviders),
                 preferredAIRoute: preferredAIRoute,
                 cliConfigs: cliConfigs,
                 apiProviders: apiProviders,
@@ -1113,6 +1206,7 @@ public enum TranslationServiceRouter {
         text: String,
         target: TranslationLanguage,
         promptTemplate: String,
+        linkedAPI: APIProviderConfig?,
         preferredAIRoute: PreferredAIDefaultRoute,
         cliConfigs: [CLIToolConfig],
         apiProviders: [APIProviderConfig],
@@ -1120,13 +1214,31 @@ public enum TranslationServiceRouter {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> String {
         let prompt = promptTemplate
-            .replacingOccurrences(of: "{{target_lang}}", with: target.title)
+            .replacingOccurrences(of: "{{target_lang}}", with: target.promptName)
             .replacingOccurrences(of: "{{text}}", with: text)
 
         let collector = ProviderStringCollector()
         let onChunk: @Sendable (String) -> Void = { collector.append($0); onPartial?(collector.value) }
+        if let linkedAPI {
+            try await DirectAPIAIRunner.stream(provider: linkedAPI, messages: [("user", prompt)], imageURL: nil, onChunk: onChunk)
+            return collector.value
+        }
+        try await runPreferredAI(
+            prompt: prompt, route: preferredAIRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID, onChunk: onChunk
+        )
+        return collector.value
+    }
+
+    static func runPreferredAI(
+        prompt: String,
+        route: PreferredAIDefaultRoute,
+        cliConfigs: [CLIToolConfig],
+        apiProviders: [APIProviderConfig],
+        activeAPIProviderID: String,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws {
         // Strictly honor the user's explicit preferred AI route without silently crossing between API and CLI channels!
-        switch preferredAIRoute {
+        switch route {
         case .directAPI:
             guard let activeAPI = apiProviders.first(where: { $0.id == activeAPIProviderID }) else {
                 throw NSError(domain: "PopAllInOne.Translate", code: 404, userInfo: [NSLocalizedDescriptionKey: L("Selected Direct AI API provider not found.", "未找到当前指定的直连 AI API 服务商")])
@@ -1135,17 +1247,16 @@ public enum TranslationServiceRouter {
                 throw NSError(domain: "PopAllInOne.Translate", code: 401, userInfo: [NSLocalizedDescriptionKey: L("Direct API provider \"\(activeAPI.displayName)\" has no saved API key and will not silently fall back to another channel.", "当前直连服务商「\(activeAPI.displayName)」尚未保存 API Key，不会自动切换至其他通道")])
             }
             try await DirectAPIAIRunner.stream(provider: activeAPI, messages: [("user", prompt)], imageURL: nil, onChunk: onChunk)
-            return collector.value
 
         case .autoCLI:
             if let enabledCLI = cliConfigs.first(where: { $0.isEnabled && LoginShellPathResolver.shared.resolveExecutable($0.executableNameOrPath) != nil }) {
                 try await CLIAIRunner.streamHeadless(cli: enabledCLI, prompt: prompt, imageURL: nil, onChunk: onChunk)
-                return collector.value
+                return
             }
             throw NSError(domain: "PopAllInOne.Translate", code: 404, userInfo: [NSLocalizedDescriptionKey: L("No enabled local AI CLI found. PopAllInOne will not silently fall back to a cloud API; enable a CLI or switch to Direct API.", "未检测到已启用的本机 AI CLI，不会自动转投第三方云端 API；请启用 CLI 或切换为「直连 API」策略")])
 
         case .desktopApp:
-            throw NSError(domain: "PopAllInOne.Translate", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Preferred AI channel is set to Desktop App, which does not support inline background translation. Switch to Google / DeepL in the popover or set AI channel to CLI / Direct API.", "当前 AI 首选策略为「桌面客户端」，不支持后台原位翻译；请在翻译窗切换为 Google / DeepL 或将 AI 策略改为 CLI / 直连 API")])
+            throw NSError(domain: "PopAllInOne.Translate", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Preferred AI channel is set to Desktop App, which cannot answer in the background. Set the AI channel to CLI / Direct API, or translate with another engine.", "当前 AI 首选策略为「桌面客户端」，无法在后台作答；请将 AI 策略改为 CLI / 直连 API，翻译也可改用其他引擎")])
         }
     }
 
@@ -1958,6 +2069,13 @@ public struct TTSProviderConfig: Codable, Identifiable, Equatable {
         requiresAPIKey = (try? c.decodeIfPresent(Bool.self, forKey: .requiresAPIKey)) ?? (kind == .openAICompatible)
     }
 
+    /// `voiceName` is one voice, or one per language for models whose voices speak a single one: "af_heart, zh=zf_xiaobei".
+    func voiceName(for text: String) -> String {
+        let entries = voiceName.split(separator: ",").map { $0.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) } }
+        let language = TranslationServiceRouter.likelyLanguage(of: text).languageCode?.identifier
+        return entries.first { $0.count == 2 && $0[0].lowercased() == language }?[1] ?? entries.first { $0.count == 1 && !$0[0].isEmpty }?[0] ?? "alloy"
+    }
+
     public var isConfigured: Bool {
         switch kind {
         case .systemVoice:
@@ -1977,6 +2095,8 @@ public struct TTSProviderConfig: Codable, Identifiable, Equatable {
         switch id {
         case "tts.system" where name == "macOS 系统语音" || name == "macOS System Voice":
             return L("macOS System Voice", "macOS 系统语音")
+        case "tts.kokoro" where name == "Kokoro 本地语音" || name == "Kokoro (Local)":
+            return L("Kokoro (Local)", "Kokoro 本地语音")
         default:
             return name
         }
@@ -2009,16 +2129,25 @@ public struct TTSProviderConfig: Codable, Identifiable, Equatable {
                 speechRate: 0.50,
                 requiresAPIKey: false
             ),
+            // Kokoro-FastAPI's default address. Each of its voices speaks one language.
             TTSProviderConfig(
-                id: "tts.openai",
-                name: "OpenAI TTS",
+                id: "tts.kokoro",
+                name: L("Kokoro (Local)", "Kokoro 本地语音"),
                 kind: .openAICompatible,
-                endpointURL: "https://api.openai.com/v1/audio/speech",
-                model: "gpt-4o-mini-tts",
-                voiceName: "alloy",
-                requiresAPIKey: true
+                endpointURL: "http://127.0.0.1:8880/v1/audio/speech",
+                model: "kokoro",
+                voiceName: "af_heart, zh=zf_xiaobei, ja=jf_alpha",
+                requiresAPIKey: false
             )
         ]
+    }
+}
+
+extension [TTSProviderConfig] {
+    /// OpenAI shuts every model of its speech endpoint down on 2027-01-06 and offers no other for it, so its old preset
+    /// goes, unless the user reads with it now. Another address behind the same entry stays.
+    func droppingRetiredOpenAIPreset(activeID: String) -> Self {
+        filter { $0.id != "tts.openai" || $0.id == activeID || URL(string: $0.endpointURL)?.host != "api.openai.com" }
     }
 }
 
@@ -2063,6 +2192,20 @@ public final class TTSServicePlayer: ObservableObject {
         isLoading = false
     }
 
+    /// A voice only speaks its own language: left to the system default, an English voice reads Chinese as silence.
+    /// `chosen` is the voice set in Settings; it still reads foreign words in Latin letters, but not other scripts.
+    static func systemVoice(
+        for text: String, chosen: AVSpeechSynthesisVoice? = nil, preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> AVSpeechSynthesisVoice? {
+        let language = TranslationServiceRouter.likelyLanguage(of: text, preferredLanguages: preferredLanguages)
+        if let chosen, language.script == .latin || Locale.Language(identifier: chosen.language).languageCode == language.languageCode { return chosen }
+        // The minimal identifier turns zh-Hant into zh-TW: AVFoundation answers zh-Hant with a mainland voice.
+        guard let standard = AVSpeechSynthesisVoice(language: language.minimalIdentifier) else { return chosen }
+        // Prefer an Enhanced or Premium voice the user has downloaded.
+        let best = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == standard.language }.max { $0.quality.rawValue < $1.quality.rawValue }
+        return best.map { $0.quality.rawValue > standard.quality.rawValue ? $0 : standard } ?? standard
+    }
+
     public func speak(text: String, provider: TTSProviderConfig, onError: ((String) -> Void)? = nil) {
         let wasSameProvider = activeProviderID == provider.id
         if isPlaying {
@@ -2084,10 +2227,8 @@ public final class TTSServicePlayer: ObservableObject {
         case .systemVoice:
             let utterance = AVSpeechUtterance(string: cleaned)
             utterance.rate = Float(max(0.25, min(0.75, provider.speechRate)))
-            if !provider.voiceIdentifier.isEmpty,
-               let voice = AVSpeechSynthesisVoice(identifier: provider.voiceIdentifier) {
-                utterance.voice = voice
-            }
+            let chosen = provider.voiceIdentifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: provider.voiceIdentifier)
+            utterance.voice = Self.systemVoice(for: cleaned, chosen: chosen)
             activeProviderID = provider.id
             isLoading = false
             synthesizer.speak(utterance)
@@ -2129,10 +2270,9 @@ public final class TTSServicePlayer: ObservableObject {
                     if !key.isEmpty {
                         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
                     }
-                    let voice = provider.voiceName.trimmingCharacters(in: .whitespacesAndNewlines)
                     req.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": provider.model.trimmingCharacters(in: .whitespacesAndNewlines),
-                        "voice": voice.isEmpty ? "alloy" : voice,
+                        "voice": provider.voiceName(for: cleaned),
                         "input": cleaned
                     ])
                     let (data, response) = try await URLSession.shared.data(for: req)
@@ -2178,7 +2318,7 @@ private final class PlaybackDelegateBridge: NSObject, AVSpeechSynthesizerDelegat
 
 // MARK: - Thread-safe Chunk Collector Helper
 
-private final class ProviderStringCollector: @unchecked Sendable {
+final class ProviderStringCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = ""
     func append(_ s: String) {
