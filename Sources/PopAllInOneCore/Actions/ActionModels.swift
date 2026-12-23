@@ -284,6 +284,13 @@ public struct ActionDescriptor: Identifiable, Equatable {
                 supportedKinds: [.text]
             ),
             ActionDescriptor(
+                id: "builtin.copy_plain",
+                title: L("Copy Plain Text", "复制纯文本"),
+                icon: .sfSymbol("doc.plaintext"),
+                category: .builtin,
+                supportedKinds: [.text]
+            ),
+            ActionDescriptor(
                 id: "builtin.lookup",
                 title: L("Look Up", "查询"),
                 icon: .sfSymbol("character.book.closed"),
@@ -338,6 +345,17 @@ public enum ActionSearch {
 }
 
 extension ActionDescriptor {
+    /// Opens the question field. In the keyboard list it carries what was typed there, so it reads as the way on when no action matches.
+    public static func askQuestion(_ typed: String = "") -> ActionDescriptor {
+        ActionDescriptor(
+            id: "special.ask_question",
+            title: typed.isEmpty ? L("Ask a Question…", "提问…") : L("Ask AI: \(typed)", "问 AI：\(typed)"),
+            icon: .sfSymbol("questionmark.bubble"),
+            category: .builtin,
+            supportedKinds: [.text, .image]
+        )
+    }
+
     public static var manageAIPrompts: ActionDescriptor {
         ActionDescriptor(
             id: "special.manage_ai_prompts",
@@ -352,6 +370,9 @@ extension ActionDescriptor {
 /// What the AI button's hover menu lists: local picks for this selection, the shipped operations, then the user's own prompts.
 /// Built on device from the smart analysis, so opening the menu never waits on a model.
 public struct AIOperationMenu: Equatable {
+    /// Rewrites of text the user can edit: they replace the selection where it is, done by `inPlaceEngine`.
+    public var inPlace: [ActionDescriptor] = []
+    public var inPlaceEngine: String?
     public var recommended: [ActionDescriptor] = []
     public var common: [ActionDescriptor] = []
     public var custom: [ActionDescriptor] = []
@@ -360,7 +381,7 @@ public struct AIOperationMenu: Equatable {
 
     public init() {}
 
-    public var isEmpty: Bool { recommended.isEmpty && common.isEmpty && custom.isEmpty }
+    public var isEmpty: Bool { inPlace.isEmpty && recommended.isEmpty && common.isEmpty && custom.isEmpty }
 
     /// The prompt an operation id runs: the user's own first, then a shipped one with its edited template if any.
     public static func prompt(id: String, userPrompts: [CustomPromptAction], overrides: [String: String] = [:]) -> CustomPromptAction? {
@@ -395,13 +416,17 @@ public struct AIOperationMenu: Equatable {
         ]
     }
 
+    /// Operations whose whole answer is a new version of the text, best first.
+    static let rewriteIDs = ["ai.proofread", "prompt.polish", "ai.shorten", "ai.expand", "ai.formal"]
+
     public static func build(
         kind: PayloadKind,
         text: String?,
         isEditable: Bool,
         appCategory: SourceAppCategory,
         analysis: SmartContentAnalysis,
-        userPrompts: [CustomPromptAction]
+        userPrompts: [CustomPromptAction],
+        inPlaceEngine: String? = nil
     ) -> AIOperationMenu {
         let builtinIDs = Set(CustomPromptAction.builtinAIOperations.map(\.id))
         let common = CustomPromptAction.builtinAIOperations
@@ -413,12 +438,16 @@ public struct AIOperationMenu: Equatable {
             .map(descriptor)
 
         var menu = AIOperationMenu()
-        var seen = Set<String>()
+        if kind == .text, isEditable, let inPlaceEngine, !analysis.isCodeOrError {
+            menu.inPlace = rewriteIDs.compactMap { id in common.first { $0.id == id } }
+            menu.inPlaceEngine = inPlaceEngine
+        }
+        var seen = Set(menu.inPlace.map(\.id))
         menu.recommended = recommendedIDs(kind: kind, text: text, isEditable: isEditable, appCategory: appCategory, analysis: analysis)
             .compactMap { id in seen.insert(id).inserted ? common.first { $0.id == id } : nil }
             .prefix(3)
             .map { $0 }
-        let picked = Set(menu.recommended.map(\.id))
+        let picked = seen
         menu.common = common.filter { !picked.contains($0.id) }
         menu.custom = custom
         if let id = suggestedID(kind: kind, analysis: analysis) { menu.suggested = common.first { $0.id == id } }

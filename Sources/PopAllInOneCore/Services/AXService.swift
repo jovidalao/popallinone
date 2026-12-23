@@ -1262,10 +1262,44 @@ public final class AXService: @unchecked Sendable {
         return pasteboard.string(forType: .string)
     }
 
+    /// A real ⌘C in the app the selection is in, so that formatting, links and tables come along. Nil when that is not safe here
+    /// or something else than the selection was copied: the clipboard then holds `text` alone.
+    /// Otherwise whether there is more than plain text on it.
+    public func copyKeepingFormat(_ text: String, from token: SelectionOriginToken) async -> Bool? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let isSame: (String) -> Bool = { Self.isSameText($0, text) }
+                let copied = self.performConservativeSimulatedCopy(expectedPID: token.pid, keepingCopyIf: isSame, fallback: text, isStillCurrent: { true })
+                DispatchQueue.main.sync {
+                    let pb = NSPasteboard.general
+                    guard let copied, isSame(copied) else {
+                        if pb.string(forType: .string) != text {
+                            pb.clearContents()
+                            pb.setString(text, forType: .string)
+                        }
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: pb.availableType(from: [.html, .rtf, .rtfd, .tabularText]) != nil)
+                }
+            }
+        }
+    }
+
+    /// Accessibility and the clipboard spell out line breaks, list marks' spaces and inline pictures differently.
+    static func isSameText(_ a: String, _ b: String) -> Bool {
+        func bare(_ s: String) -> String { s.filter { !$0.isWhitespace && $0 != "\u{FFFC}" && $0 != "\u{200B}" } }
+        return bare(a) == bare(b)
+    }
+
+    /// `keepingCopyIf`: the copy stays on the clipboard when its text passes, instead of the clipboard being put back as it was.
+    /// `fallback` is then what a copy that never came, or comes too late, leaves there.
     private func performConservativeSimulatedCopy(
         expectedPID: pid_t,
         appElementForCopyMenu: AXUIElement? = nil,
         ignoresCopiedFiles: Bool = false,
+        keepingCopyIf keeps: ((String) -> Bool)? = nil,
+        fallback: String? = nil,
         isStillCurrent: () -> Bool
     ) -> String? {
         guard let bundleID = NSRunningApplication(processIdentifier: expectedPID)?.bundleIdentifier else { return nil }
@@ -1347,6 +1381,7 @@ public final class AXService: @unchecked Sendable {
                         didChange = false
                         return
                     }
+                    if let copiedText, keeps?(copiedText) == true { return }
                     restorePasteboardSnapshot(snapshot, to: pb)
                 }
             }
@@ -1368,7 +1403,16 @@ public final class AXService: @unchecked Sendable {
                 _ = AXUIElementPerformAction(copyItem, kAXPressAction as CFString)
             }
         }
-        if !didChange {
+        if !didChange, let fallback {
+            // The plain text goes there now; a late copy is replaced by it again, not by what was there before.
+            let count: Int = DispatchQueue.main.sync {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(fallback, forType: .string)
+                return pb.changeCount
+            }
+            watchForLateCopy(on: NSPasteboard.general, snapshot: [.init(payloads: [(.string, Data(fallback.utf8))])], since: count, startedAt: postedAt)
+        } else if !didChange {
             watchForLateCopy(on: NSPasteboard.general, snapshot: snapshot, since: oldChangeCount, startedAt: postedAt)
         }
         return stillFrontAfterCopy && isStillCurrent() ? copiedText : nil

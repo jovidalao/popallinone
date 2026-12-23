@@ -226,6 +226,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
     case repeatLastOCR = "repeat_last_ocr"
     case translate = "translate"
     case translateReplace = "translate_replace"
+    case askQuestion = "ask_question"
+    case proofreadReplace = "proofread_replace"
 
     public var id: String { rawValue }
 
@@ -242,6 +244,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .repeatLastOCR: return L("Re-extract Last Region", "重新识别上一区域")
         case .translate: return L("Translate", "翻译")
         case .translateReplace: return L("Translate and Replace", "翻译并替换")
+        case .askQuestion: return L("Ask AI a Question", "向 AI 提问")
+        case .proofreadReplace: return L("Proofread and Replace", "纠错并替换")
         }
     }
 
@@ -257,6 +261,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .openSettings: return L("Open PopAllInOne Settings from any app.", "从任意 App 直接打开设置窗口")
         case .repeatLastOCR: return L("Re-run OCR on the last highlighted screen region; resets if displays or active app change.", "对上次涂抹的位置重新截屏提取文字；显示器或前台 App 切换后需重新涂抹")
         case .translate: return L("Translate the selected text; with nothing selected, open an empty window to type in.", "翻译选中的文字；没有选中文字时，打开空白翻译窗供你输入")
+        case .askQuestion: return L("Type a question about the selected text and send both to your AI app.", "针对选中的文字输入问题，连同文字一起发给 AI")
+        case .proofreadReplace: return L("Fix typos, grammar, and punctuation in the text you are writing, without opening a window.", "直接改正输入框里选中文字的错别字、语法和标点，不弹窗口")
         case .translateReplace: return L("Write in your language: the selected text is replaced by its translation, without opening a window.", "先用母语写，再把选中的文字直接换成译文，不弹窗口")
         }
     }
@@ -274,6 +280,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .repeatLastOCR: return "arrow.clockwise.circle"
         case .translate: return "character.bubble"
         case .translateReplace: return "arrow.left.arrow.right"
+        case .askQuestion: return "questionmark.bubble"
+        case .proofreadReplace: return "checkmark.seal"
         }
     }
 
@@ -376,6 +384,32 @@ public struct AppRule: Codable, Identifiable, Equatable {
         !disableSelectionPopup && !disableSimulatedCopy && !shortcutOnly
     }
 
+    // MARK: Websites
+
+    /// A website is a rule like an app's, under an ID no app has, so it is saved, synced, backed up and listed with them.
+    private static let websitePrefix = "website:"
+
+    public static func website(_ host: String) -> AppRule {
+        let host = normalizedHost(host)
+        return AppRule(bundleIdentifier: websitePrefix + host, appName: host, shortcutOnly: true)
+    }
+
+    public var websiteHost: String? {
+        bundleIdentifier.hasPrefix(Self.websitePrefix) ? String(bundleIdentifier.dropFirst(Self.websitePrefix.count)) : nil
+    }
+
+    public static func normalizedHost(_ host: String) -> String {
+        let host = host.lowercased()
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// `github.com` also covers `gist.github.com`.
+    public func covers(host: String) -> Bool {
+        guard let rule = websiteHost else { return false }
+        let host = Self.normalizedHost(host)
+        return host == rule || host.hasSuffix("." + rule)
+    }
+
     /// 内置敏感密码管理器：始终在底层禁用自动弹窗与模拟 ⌘C，不占用用户的「按应用规则」列表。
     public static let builtInPasswordManagerBundleIDs: Set<String> = [
         "com.1password.1password",
@@ -429,6 +463,14 @@ public final class SelectionOriginToken: @unchecked Sendable {
         self.axElement = axElement
         self.selectedRange = selectedRange
         self.originalText = originalText
+    }
+
+    /// `text` with the spaces and line breaks the user had selected around the original.
+    func keepingOuterBlanks(_ text: String) -> String {
+        let blank = CharacterSet.whitespacesAndNewlines
+        guard let start = originalText.rangeOfCharacter(from: blank.inverted)?.lowerBound,
+              let end = originalText.rangeOfCharacter(from: blank.inverted, options: .backwards)?.upperBound else { return text }
+        return "\(originalText[..<start])\(text.trimmingCharacters(in: blank))\(originalText[end...])"
     }
 }
 

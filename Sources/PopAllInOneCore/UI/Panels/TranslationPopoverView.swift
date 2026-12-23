@@ -68,10 +68,7 @@ public final class TranslationSessionViewModel: ObservableObject {
 
     /// The translation with the spaces and line breaks the user had selected around the original.
     var replacementText: String {
-        let original = payload.originToken?.originalText ?? "", blank = CharacterSet.whitespacesAndNewlines
-        guard let start = original.rangeOfCharacter(from: blank.inverted)?.lowerBound,
-              let end = original.rangeOfCharacter(from: blank.inverted, options: .backwards)?.upperBound else { return translatedText }
-        return "\(original[..<start])\(translatedText.trimmingCharacters(in: blank))\(original[end...])"
+        payload.originToken?.keepingOuterBlanks(translatedText) ?? translatedText
     }
 
     /// Engines shown under the main result, in the order of Settings.
@@ -720,7 +717,7 @@ public struct TranslationPopoverView: View {
     private func footer(fg: Color) -> some View {
         HStack(spacing: 4) {
             footerIcon("builtin.speak", help: L("Read Translation Aloud", "朗读译文")) {
-                TTSServicePlayer.shared.speak(text: vm.translatedText, provider: settings.activeTTSProvider)
+                AppCoordinator.shared.speak(vm.translatedText, near: vm.payload)
             }
             footerIcon(text: L("Back", "回译"), help: L("Back-Translate: translate back into the source language to verify accuracy", "回译：把译文翻回原语言，确认没有曲解原意")) {
                 vm.runBackTranslation(settings: settings)
@@ -783,9 +780,45 @@ public struct TranslationPopoverView: View {
     }
 }
 
-/// What 「翻译并替换」 shows instead of the window: how far it is, a way to stop it, and a click that opens the window.
+/// What 「翻译并替换」 shows instead of the window.
 struct TranslationReplaceStrip: View {
     @ObservedObject var vm: TranslationSessionViewModel
+    @ObservedObject var settings: AppSettings
+    let onOpen: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        ReplaceStrip(
+            status: L("Translating into \(vm.effectiveTargetLanguage.title)…", "正在翻译成\(vm.effectiveTargetLanguage.title)…"),
+            error: vm.errorMessage, count: vm.translatedText.count,
+            openHelp: L("Open the Translation Window", "打开翻译窗"),
+            settings: settings, onOpen: onOpen, onCancel: onCancel
+        )
+    }
+}
+
+/// The same strip while an AI rewrites the selection where it is.
+struct RewriteStrip: View {
+    @ObservedObject var vm: StreamingSessionViewModel
+    @ObservedObject var settings: AppSettings
+    let onOpen: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        ReplaceStrip(
+            status: vm.channelTitle, error: vm.errorMessage, count: vm.latestAssistantResponse.count,
+            openHelp: L("Open the Reply Window", "打开回复窗"),
+            settings: settings, onOpen: onOpen, onCancel: onCancel
+        )
+    }
+}
+
+/// Under a selection that is about to be replaced: how far it is, a way to stop it, and a click that opens the full window.
+private struct ReplaceStrip: View {
+    let status: String
+    let error: String?
+    let count: Int
+    let openHelp: String
     @ObservedObject var settings: AppSettings
     let onOpen: () -> Void
     let onCancel: () -> Void
@@ -803,25 +836,25 @@ struct TranslationReplaceStrip: View {
 
             Button(action: onOpen) {
                 HStack(spacing: 6) {
-                    if vm.errorMessage != nil {
+                    if error != nil {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.orange)
                     } else {
                         ProgressView().controlSize(.mini)
                     }
-                    Text(vm.errorMessage ?? L("Translating into \(vm.effectiveTargetLanguage.title)…", "正在翻译成\(vm.effectiveTargetLanguage.title)…"))
+                    Text(error ?? status)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    if vm.errorMessage != nil {
+                    if error != nil {
                         PopIconView("chevron-right", size: 11, color: fg.opacity(0.5))
-                    } else if !vm.translatedText.isEmpty {
-                        Text("\(vm.translatedText.count)")
+                    } else if count > 0 {
+                        Text("\(count)")
                             .font(.system(size: 11, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(fg.opacity(0.55))
-                            .accessibilityLabel(L("\(vm.translatedText.count) characters", "\(vm.translatedText.count) 个字符"))
+                            .accessibilityLabel(L("\(count) characters", "\(count) 个字符"))
                     }
                 }
                 .padding(.horizontal, 6)
@@ -829,7 +862,7 @@ struct TranslationReplaceStrip: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(PopTactileButtonStyle(pressedScale: 1, hoverShape: AnyShape(Capsule())))
-            .help(vm.errorMessage ?? L("Open the Translation Window", "打开翻译窗"))
+            .help(error ?? openHelp)
         }
         .padding(5)
         .frame(width: 300)

@@ -109,6 +109,8 @@ public struct DetectedIdentifierTransform: Equatable, Sendable {
 
 public struct SmartContentAnalysis: Equatable, Sendable {
     public var url: URL?
+    /// Several web links in one selection (2 to 10), to open together.
+    public var links: [URL] = []
     public var email: String?
     public var phoneNumber: String?
     public var existingLocalFileURL: URL?
@@ -127,6 +129,8 @@ public struct SmartContentAnalysis: Equatable, Sendable {
     public var identifierTransform: DetectedIdentifierTransform?
     public var needsPanguSpacing: Bool = false
     public var singleLookupWord: String?
+    /// For one misspelled word in a text field: what it was meant to be (`SpellingSuggestion`), set by the caller that knows it can be edited.
+    public var spellingGuesses: [String] = []
     public var isForeignToSystemLocale: Bool = false
     public var isReadingExcerpt: Bool = false
     public var dominantLanguageCode: String?
@@ -234,6 +238,10 @@ public enum SmartContentDetector {
             result.url = detectURL(trimmed)
         }
 
+        if preferences.detectURLs && result.url == nil {
+            result.links = detectLinks(probe)
+        }
+
         // 4. Existing Local File / Folder Path
         if preferences.detectLocalPaths && isSingleLine && length <= 1024 {
             result.existingLocalFileURL = detectExistingLocalPath(trimmed)
@@ -335,6 +343,15 @@ public enum SmartContentDetector {
         let pattern = #"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}$"#
         guard candidate.range(of: pattern, options: .regularExpression) != nil else { return nil }
         return candidate
+    }
+
+    /// Only links written out with their scheme: a selection full of file names must not turn into web pages.
+    private static func detectLinks(_ text: String) -> [URL] {
+        guard text.components(separatedBy: "://").count > 2, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        var seen: Set<URL> = []
+        let links = detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)
+            .filter { ["http", "https"].contains($0.scheme?.lowercased()) && seen.insert($0).inserted }
+        return (2...10).contains(links.count) ? links : []
     }
 
     private static func detectURL(_ text: String) -> URL? {

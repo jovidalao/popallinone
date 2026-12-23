@@ -168,6 +168,110 @@ final class LiveFlowTests: XCTestCase {
         XCTAssertEqual(coordinator.recentCaptures.items.count { $0.primaryKind == .image }, 2, "The original stays")
     }
 
+    /// A selection in an editable place: a question of one's own, a rewrite put back in place, a spelling fix, reading aloud.
+    func testNextStepsForASelection() throws {
+        let settings = AppSettings.shared
+        UserDefaults.standard.set("route.api.api.stub", forKey: "ask.route")
+        defer { UserDefaults.standard.removeObject(forKey: "ask.route") }
+
+        // 1. Ask: the window has the keyboard, ⇧↩ is a new line, ↩ sends; the answer names the question.
+        try select(sentence)
+        coordinator.handleShortcut(.askQuestion)
+        try wait("the question window") { NSApp.keyWindow?.firstResponder is NSTextView }
+        for letter in "why" { key(0, String(letter)) }
+        try picture("ask")
+        key(36, "\r")
+        try wait("the answer") { self.coordinator.activeStreamingVM?.isStreaming == false && self.coordinator.activeStreamingVM?.latestAssistantResponse.isEmpty == false }
+        XCTAssertEqual(coordinator.activeStreamingVM?.question, "why")
+        try picture("answer")
+        coordinator.dismissStreamingPanel()
+        XCTAssertEqual(editorText(), text)
+
+        // 2. Proofread in place: only the words change, ⌘Z in the editor takes it back.
+        try reset()
+        let clips = NSPasteboard.general.changeCount
+        coordinator.handleShortcut(.proofreadReplace)
+        try wait("the strip") { self.panel(where: { $0.frame.height < 80 }) != nil }
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, editor.processIdentifier, "The strip must not take the focus")
+        try picture("rewrite", after: 0.02)
+        try wait("the rewrite") { self.editorText() == "Notes\n\n  The new version ships on Thursday. \nThe end." }
+        XCTAssertEqual(NSPasteboard.general.changeCount, clips)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 6, keyDown: down)
+            event?.flags = .maskCommand
+            event?.postToPid(editor.processIdentifier)
+        }
+        try wait("⌘Z") { self.editorText() == self.text }
+
+        // A rewrite started while a translation is on its way replaces it: only one of them writes.
+        try reset()
+        coordinator.handleShortcut(.translateReplace)
+        try wait("the translation") { self.coordinator.activeTranslationVM?.isTranslating == true }
+        coordinator.handleShortcut(.proofreadReplace)
+        try wait("the translation to stop") { self.coordinator.activeTranslationVM == nil }
+        try wait("the rewrite") { self.editorText() == "Notes\n\n  The new version ships on Thursday. \nThe end." }
+
+        // 3. A misspelled word: the fix is the third thing on the bar, and its number puts it into the text.
+        let word = "Please recieve it."
+        AXUIElementSetAttributeValue(try XCTUnwrap(editorField()), kAXValueAttribute as CFString, word as CFString)
+        try select("recieve")
+        coordinator.handleShortcut(.keyboardSummon)
+        try wait("the bar") { self.panel(where: { $0.frame.height < 80 }) != nil }
+        try picture("spelling")
+        for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 20, keyDown: down)?.post(tap: .cghidEventTap) }
+        try wait("the fixed word") { self.editorText() == "Please receive it." }
+
+        // 4. Reading aloud: pause, go on, faster, and the strip goes with the voice.
+        settings.ttsProviders = [TTSProviderConfig(id: "sys", name: "System", kind: .systemVoice)]
+        settings.activeTTSProviderID = "sys"
+        try reset()
+        let player = TTSServicePlayer.shared
+        coordinator.speak(String(repeating: "This is a rather long sentence. ", count: 6), near: CapturePayload(source: .mouseSelection, text: "", anchorRectOnScreen: CGRect(x: 500, y: 560, width: 80, height: 20), screenFrame: NSScreen.screens[0].frame))
+        try wait("the voice") { player.isPlaying }
+        pump(0.6)
+        try picture("speech", after: 0)
+        player.togglePause()
+        XCTAssertTrue(player.isPaused)
+        player.togglePause()
+        player.setSpeed(1.5)
+        pump(0.5)
+        XCTAssertTrue(player.isPlaying, "A new speed goes on from the same sentence")
+        player.setSpeed(1)
+        player.stop()
+        try wait("the strip to go") { self.panel(where: { $0.frame.height < 80 }) == nil }
+    }
+
+    /// The card's one entry leads to the editor; ↩ puts the annotated image on the card, Esc leaves everything as it was.
+    func testScreenshotIsAnnotated() throws {
+        UserDefaults.standard.set("arrow", forKey: "annotation.tool")
+        defer { UserDefaults.standard.removeObject(forKey: "annotation.tool") }
+        pump(0.3)
+        try picture("shot")
+        let image = try XCTUnwrap(NSImage(contentsOf: folder.appendingPathComponent("shot.png"))), pixels = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let url = try XCTUnwrap(coordinator.recentCaptures.saveCGImage(pixels, prefix: "live"))
+        let payload = CapturePayload(source: .brushLasso, imageURL: url, imageSize: CGSize(width: 720, height: 480), anchorRectOnScreen: .zero, screenFrame: NSScreen.screens[0].frame)
+        coordinator.presentCapturedPayload(payload, image: image)
+        coordinator.openAnnotationEditor(for: payload, image: image, detected: [])
+        let editor = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame.width > ImageAnnotationEditorView.minWidth && $0 is FloatingTransientPanel })
+        try wait("the keyboard") { editor.isKeyWindow }
+        let top = NSScreen.screens[0].frame.height, middle = CGPoint(x: editor.frame.midX, y: top - editor.frame.midY)
+        func drag(_ from: CGPoint, _ to: CGPoint) {
+            for (type, at) in [(CGEventType.leftMouseDown, from), (.leftMouseDragged, CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)), (.leftMouseDragged, to), (.leftMouseUp, to)] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+                pump(0.06)
+            }
+        }
+        drag(CGPoint(x: middle.x - 120, y: middle.y - 60), CGPoint(x: middle.x + 60, y: middle.y - 20))
+        click(CGPoint(x: editor.frame.minX + 110, y: editor.frame.minY + 36)) // Box
+        drag(CGPoint(x: middle.x - 120, y: middle.y + 20), CGPoint(x: middle.x + 60, y: middle.y + 70))
+        try picture("annotate")
+        key(36, "\r")
+        try wait("the annotated card") { self.coordinator.recentCaptures.items.first?.imageURL?.lastPathComponent.hasPrefix("live") == false }
+        XCTAssertFalse(editor.isVisible)
+        try picture("annotated-card")
+        coordinator.closeTopImageCardExplicitly()
+    }
+
     // MARK: - Helpers
 
     /// A small separate app with one text view, so that no document of the user is involved.
@@ -200,6 +304,7 @@ final class LiveFlowTests: XCTestCase {
         let process = Process()
         process.executableURL = program
         try process.run()
+        addTeardownBlock { process.terminate() } // also when it never came to the front, as on a locked screen
         try wait("the editor in front") { NSWorkspace.shared.frontmostApplication?.processIdentifier == process.processIdentifier }
         editor = try XCTUnwrap(NSRunningApplication(processIdentifier: process.processIdentifier))
         try reset()

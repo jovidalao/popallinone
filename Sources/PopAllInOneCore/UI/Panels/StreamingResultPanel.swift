@@ -28,6 +28,14 @@ public final class StreamingSessionViewModel: ObservableObject {
     @Published public var isPinned: Bool = false
     @Published public var followUpInput: String = ""
     @Published public var statusBanner: String?
+    @Published var showsRewriteDiff = false
+    /// The question the user typed, shown above the first reply. (The prompt with the whole selection in it stays hidden.)
+    var question: String?
+    /// Other AIs that can take the conversation over.
+    var otherRoutes: [AIRouteMenuItem] = []
+    var onSwitchRoute: ((AIRouteMenuItem) -> Void)?
+    /// A reply ended, complete or with an error; not called after a stop.
+    var onFinish: (() -> Void)?
 
     public let payload: CapturePayload
     public var activeTask: Task<Void, Never>?
@@ -85,6 +93,13 @@ public final class StreamingSessionViewModel: ObservableObject {
         followUpInput = ""
         turns.append(StreamingConversationTurn(role: "user", text: trimmed))
         turns.append(StreamingConversationTurn(role: "assistant", text: ""))
+        runCurrentConversation()
+    }
+
+    /// Asks for the last reply again, after an error or because it was not good enough.
+    public func regenerate() {
+        guard !isStreaming, supportsFollowUp, turns.last?.role == "assistant" else { return }
+        turns[turns.count - 1] = StreamingConversationTurn(role: "assistant", text: "")
         runCurrentConversation()
     }
 
@@ -148,6 +163,7 @@ public final class StreamingSessionViewModel: ObservableObject {
                 flushPending()
                 if self.activeGenerationID == generationID {
                     self.isStreaming = false
+                    self.onFinish?()
                 }
             } catch is CancellationError {
                 flusherTask.cancel()
@@ -162,6 +178,7 @@ public final class StreamingSessionViewModel: ObservableObject {
                     self.isStreaming = false
                     self.latestReplyIncomplete = true
                     self.errorMessage = error.localizedDescription
+                    self.onFinish?()
                 }
             }
         }
@@ -197,7 +214,6 @@ public struct StreamingResultPopoverView: View {
 
     @State private var copiedLatest = false
     @State private var followAutoScroll = true
-    @State private var showsRewriteDiff = false
 
     /// Rewrite review only makes sense when the reply may replace an editable original.
     private var reviewableOriginal: String? {
@@ -225,6 +241,25 @@ public struct StreamingResultPopoverView: View {
         }
     }
 
+    private func channelName(_ fg: Color) -> some View {
+        Text(vm.channelTitle)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(fg)
+            .lineLimit(1)
+    }
+
+    private func userBubble(_ text: String, _ fg: Color) -> some View {
+        HStack {
+            Spacer(minLength: 28)
+            Text(text)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(fg)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
+        }
+    }
+
     private func iconButton(_ symbol: String, help: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             PopIconView(symbol, size: 16, color: active ? Color.accentColor : Color.secondary)
@@ -241,15 +276,30 @@ public struct StreamingResultPopoverView: View {
         let fg = popForegroundColor(for: settings.appearancePreset)
 
         VStack(alignment: .leading, spacing: 12) {
-            // Header: identity only, no controls.
+            // Header: who answers. With other AIs at hand the name opens the list to switch to one.
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                Text(vm.channelTitle)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(fg)
-                    .lineLimit(1)
+                if vm.supportsFollowUp, !vm.otherRoutes.isEmpty, let onSwitch = vm.onSwitchRoute {
+                    Button {
+                        NativeFloatingMenuHelper.shared.presentEntries(
+                            [.header(L("Ask another AI instead", "换一个 AI 回答"))] + vm.otherRoutes.map { route in
+                                .init(title: route.title, subtitle: route.subtitle, symbol: route.symbolName) { onSwitch(route) }
+                            }
+                        )
+                    } label: {
+                        HStack(spacing: 4) {
+                            channelName(fg)
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(fg.opacity(0.5))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PopTactileButtonStyle())
+                    .help(L("Ask Another AI", "换一个 AI 回答"))
+                } else {
+                    channelName(fg)
+                }
                 PopStatusPill(vm.trustBadge.label, tone: trustTone, showDot: true)
                     .help(vm.trustBadge.detailNote)
                 Spacer(minLength: 8)
@@ -263,17 +313,10 @@ public struct StreamingResultPopoverView: View {
                 ZStack(alignment: .bottomTrailing) {
                     ScrollView(.vertical, showsIndicators: true) {
                         VStack(alignment: .leading, spacing: 12) {
+                            if let question = vm.question { userBubble(question, fg) }
                             ForEach(vm.visibleTurns) { turn in
                                 if turn.role == "user" {
-                                    HStack {
-                                        Spacer(minLength: 28)
-                                        Text(turn.text)
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(fg)
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 7)
-                                            .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
-                                    }
+                                    userBubble(turn.text, fg)
                                 } else if turn.text.isEmpty && vm.isStreaming {
                                     Text(L("Generating reply…", "正在生成回复…"))
                                         .font(.system(size: 13))
@@ -294,6 +337,12 @@ public struct StreamingResultPopoverView: View {
                                         .font(.system(size: 13))
                                         .foregroundStyle(.orange)
                                         .textSelection(.enabled)
+                                    if vm.supportsFollowUp {
+                                        Spacer(minLength: 8)
+                                        Button(L("Retry", "重试")) { vm.regenerate() }
+                                            .buttonStyle(PopSecondaryButtonStyle())
+                                            .controlSize(.small)
+                                    }
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -333,7 +382,7 @@ public struct StreamingResultPopoverView: View {
                 }
             }
 
-            if showsRewriteDiff, let original = reviewableOriginal, !vm.isStreaming, !vm.latestAssistantResponse.isEmpty {
+            if vm.showsRewriteDiff, let original = reviewableOriginal, !vm.isStreaming, !vm.latestAssistantResponse.isEmpty {
                 rewriteDiffView(old: original, new: vm.latestAssistantResponse, fg: fg)
             }
 
@@ -394,11 +443,14 @@ public struct StreamingResultPopoverView: View {
                     iconButton(
                         "diff",
                         help: L("Compare with Original: highlights word diffs and changes to amounts, dates, links, or numbers", "对比原文：逐词标出增删，并提醒金额、日期、链接和数字的变化"),
-                        active: showsRewriteDiff
+                        active: vm.showsRewriteDiff
                     ) {
-                        showsRewriteDiff.toggle()
+                        vm.showsRewriteDiff.toggle()
                     }
                     .disabled(vm.latestAssistantResponse.isEmpty || vm.isStreaming)
+                }
+                if vm.supportsFollowUp, !vm.isStreaming, vm.errorMessage == nil {
+                    iconButton("arrow.clockwise", help: L("Answer Again", "重新回答")) { vm.regenerate() }
                 }
                 // Always shown: click-away and Esc are invisible, and a pinned card has no other way out.
                 iconButton("x", help: L("Close Panel (⌘W)", "关闭回复窗（⌘W）")) {
