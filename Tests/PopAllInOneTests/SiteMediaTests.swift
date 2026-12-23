@@ -1,19 +1,24 @@
 import AppKit
 import SwiftUI
+import Vision
 import XCTest
 @testable import PopAllInOneCore
 @testable import PopAllInOneAgentWire
 @testable import PopAllInOnePluginKit
 
-/// Exports the app's own panels as transparent pictures for popallin.one. Not a check: it runs only for
-/// `SITE_MEDIA=<folder> swift test --filter SiteMediaTests` (see web/tools/media/README.md). The text and the masks come
-/// from the real recognition; the settings are XCTest's throwaway ones, so nothing of the maintainer's shows up.
+/// Photographs the app's own windows for popallin.one, on a picture of a desk so that their glass is the real one. Not a
+/// check: it runs only for `SITE_MEDIA=<folder> swift test --filter SiteMediaTests` (see web/tools/media/README.md), and
+/// the windows appear on screen for a moment. XCTest's settings are throwaway ones, so nothing of the maintainer's shows.
 final class SiteMediaTests: XCTestCase {
+    private let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../web/public/media")
+
     @MainActor
     func testExportPanels() throws {
         guard let folder = ProcessInfo.processInfo.environment["SITE_MEDIA"] else { throw XCTSkip("Only for making website pictures") }
         let out = URL(fileURLWithPath: folder)
+        NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.applicationIconImage = NSImage(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/AppIcon.png"))
+        try readPoster(to: out)
         for lang in [ResolvedLanguage.english, .simplifiedChinese] {
             try PopLocalization.withLanguage(lang) { try export(lang == .english ? "en" : "zh", to: out) }
         }
@@ -26,7 +31,23 @@ final class SiteMediaTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.resume(accessibility: true, screenRecording: true), .brush)
     }
 
-    private var sizes: [String: [Double]] = [:]
+    /// Every word on the poster with its box, so that the brush on the site picks up what the app would.
+    private func readPoster(to out: URL) throws {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: image(media.appendingPathComponent("poster.webp"))).perform([request])
+        let lines = (request.results ?? []).compactMap { line -> [[Any]]? in
+            guard let best = line.topCandidates(1).first else { return nil }
+            var words: [[Any]] = []
+            best.string.enumerateSubstrings(in: best.string.startIndex..., options: .byWords) { word, range, _, _ in
+                guard let word, let b = try? best.boundingBox(for: range)?.boundingBox else { return }
+                words.append([word, round(b.minX * 1000), round((1 - b.maxY) * 1000), round(b.width * 1000), round(b.height * 1000)])
+            }
+            return words
+        }
+        try JSONSerialization.data(withJSONObject: lines).write(to: out.appendingPathComponent("poster.json"))
+    }
 
     @MainActor
     private func export(_ lang: String, to out: URL) throws {
@@ -34,99 +55,72 @@ final class SiteMediaTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: temp) }
         let settings = AppSettings(customDirectory: temp)
         settings.appLanguage = lang == "zh" ? .simplifiedChinese : .english
-        settings.appearancePreset = .light
-        AppSettings.shared.appLanguage = settings.appLanguage // the review dialog reads the shared settings
+        settings.appearancePreset = .system
+        AppSettings.shared.appLanguage = settings.appLanguage // the app's own windows read the shared settings
 
-        // The action bar for different selections: the buttons are whatever the app itself would show.
+        // The panels the site rebuilds in HTML: photographed to compare against, see compare.mjs
         let foreign = L("明日は雨の予報なので、集合場所を駅の北口に変更します。", "We're moving the launch to Thursday so the team can finish the security review.")
-        for (name, text) in [("bar", foreign), ("bar-math", "3 * 248 + 56"), ("bar-color", "#1F6FF5"), ("bar-time", "1766412000")] {
-            try save(popup(text, source: .mouseSelection, settings: settings), "\(name)-\(lang)", to: out)
-        }
-
-        // Translation, as it is written out
         let translated = L("Rain is forecast tomorrow, so we'll meet at the north exit of the station instead.", "我们把发布改到周四，好让团队完成安全审查。")
+        try panel(popup(foreign, source: .mouseSelection, settings: settings), "ref-bar-\(lang)", to: out)
+        try panel(popup("3 * 248 + 56", source: .mouseSelection, settings: settings), "ref-smart-\(lang)", to: out)
+        try panel(popup("MOTOR CARAVANS", source: .brushOCR, settings: settings), "ref-ocr-\(lang)", to: out)
         let payload = CapturePayload(source: .mouseSelection, text: foreign, sourceAppName: "Mail", anchorRectOnScreen: .zero, screenFrame: .zero)
-        let steps = 12
-        for step in 0...steps {
-            let vm = TranslationSessionViewModel(payload: payload, settings: settings)
-            let shown = String(translated.prefix(translated.count * step / steps))
-            vm.setPreviewResult(translated: shown, detectedCode: lang == "zh" ? "en" : "ja", target: lang == "zh" ? .zhHans : .en)
-            vm.isTranslating = step < steps
-            try save(TranslationPopoverView(vm: vm, settings: settings, onClose: {}).frame(width: 440).padding(10), "translate-\(step)-\(lang)", to: out)
-        }
+        let vm = TranslationSessionViewModel(payload: payload, settings: settings)
+        vm.setPreviewResult(translated: translated, detectedCode: lang == "zh" ? "en" : "ja", target: lang == "zh" ? .zhHans : .en)
+        try panel(TranslationPopoverView(vm: vm, settings: settings, onClose: {}).frame(width: 440).padding(10), "ref-translate-\(lang)", to: out)
+        let poster = try image(media.appendingPathComponent("poster.webp"))
+        let volcano = try XCTUnwrap(poster.cropping(to: CGRect(x: 60, y: 190, width: 1140, height: 1000)))
+        try card(volcano, "ref-shot-\(lang)", settings: settings, to: out)
 
-        // Screen Brush: read the highlighted line and cut out the circled diagram for real
-        let lecture = try image("lecture-\(lang)", in: out)
-        let y = 142.0 + 27 * 1.95 * 1.5
-        let stroke = stride(from: 50.0, through: lang == "zh" ? 372 : 462, by: 6).map { CGPoint(x: $0 * 2, y: y * 2) }
-        let read = try VisionOCRService.recognizeHighlightedText(in: lecture, strokePointsInImagePixels: stroke, brushRadiusInPixels: 24)
-        print("OCR \(lang): \(read.recognizedText)")
-        XCTAssertTrue(read.recognizedText.contains("5"))
-        try save(popup(read.recognizedText, source: .brushOCR, settings: settings), "ocr-\(lang)", to: out)
-        let circled = try XCTUnwrap(lecture.cropping(to: CGRect(x: 1050, y: 100, width: 820, height: 800)))
-        try saveCard(circled, "shot-\(lang)", settings: settings, to: out)
-
-        // Redaction
-        let receipt = try image("receipt-\(lang)", in: out)
+        // Redaction: the regions the app finds in the order, and the card before and after
+        let receipt = try image(out.appendingPathComponent("receipt-\(lang).png"))
         let regions = try SensitiveImageDetector.detectSensitiveRegions(in: receipt)
-        print("Masked \(lang): \(regions.map(\.category))")
         XCTAssertEqual(regions.count, 3)
+        let boxes = regions.map { r in [r.normalizedRect.minX, r.normalizedRect.minY, r.normalizedRect.width, r.normalizedRect.height].map { round($0 * 1000) / 10 } }
+        try JSONEncoder().encode(boxes).write(to: out.appendingPathComponent("receipt-\(lang).json"))
+        try card(receipt, "ref-receipt-\(lang)", settings: settings, to: out)
         let masked = try ImageAnnotationRenderer.render(
             baseImage: NSImage(cgImage: receipt, size: CGSize(width: receipt.width / 2, height: receipt.height / 2)),
             annotations: regions.map { NormalizedImageAnnotation(tool: .opaqueMask, normalizedRect: $0.normalizedRect) }
         )
-        try saveCard(receipt, "receipt-card-\(lang)", settings: settings, to: out)
-        try saveCard(masked, "receipt-masked-\(lang)", settings: settings, to: out)
-        try png(masked).write(to: out.appendingPathComponent("receipt-masked-full-\(lang).png"))
 
-        // AI answer
+        // Pictures shown as they are
         let ai = StreamingSessionViewModel(channelTitle: "Claude Code", trustBadge: .isolatedPureQA, payload: payload)
         ai.setStaticResult(L(
             "**The launch moves to Thursday.**\n\n- Why: the security review is not finished\n- What to do: move the announcement and tell support today",
             "**发布改到周四。**\n\n- 原因：安全审查还没做完\n- 要做的事：顺延公告，今天通知客服"
         ))
-        try save(StreamingResultPopoverView(vm: ai, settings: settings, onRequestKeyWindow: {}, onClose: {}).padding(10), "ai-\(lang)", to: out)
+        try panel(StreamingResultPopoverView(vm: ai, settings: settings, onRequestKeyWindow: {}, onClose: {}).padding(10), "ai-\(lang)", margin: 40, to: out)
 
-        // History
         let history = RecentCapturesStore(baseDirectory: temp.appendingPathComponent("History"))
-        let lectureURL = history.saveCGImage(circled, prefix: "lasso"), maskedURL = history.saveCGImage(masked, prefix: "lasso")
-        let samples: [(CaptureSource, String?, URL?, CGImage?, String, Double)] = [
-            (.brushOCR, "kubectl rollout restart deployment/api -n staging", nil, nil, L("Terminal", "终端"), 90_000),
-            (.brushLasso, nil, maskedURL, masked, "Safari", 5400),
-            (.brushOCR, read.recognizedText, nil, nil, L("QuickTime Player", "QuickTime Player"), 620),
-            (.brushLasso, nil, lectureURL, circled, L("QuickTime Player", "QuickTime Player"), 60)
+        let samples: [(CaptureSource, String?, CGImage?, String, Double)] = [
+            (.brushOCR, "kubectl rollout restart deployment/api -n staging", nil, L("Terminal", "终端"), 90_000),
+            (.brushLasso, nil, masked, "Safari", 5400),
+            (.brushOCR, "MOTOR CARAVANS\nCAMPFIRE PROGRAMS", nil, L("Preview", "预览"), 620),
+            (.brushLasso, nil, volcano, L("Preview", "预览"), 60)
         ]
-        for (source, text, url, picture, app, ago) in samples {
+        for (source, text, picture, app, ago) in samples {
             history.record(CapturePayload(
-                timestamp: Date().addingTimeInterval(-ago), source: source, text: text, imageURL: url,
+                timestamp: Date().addingTimeInterval(-ago), source: source, text: text, imageURL: picture.map { history.saveCGImage($0, prefix: "lasso") } ?? nil,
                 imageSize: picture.map { CGSize(width: $0.width / 2, height: $0.height / 2) }, sourceAppName: app, anchorRectOnScreen: .zero, screenFrame: .zero
             ))
         }
-        try save(CaptureHistoryBrowserView(store: history, settings: settings, chrome: .floating).frame(width: 820, height: 520).padding(10), "history-\(lang)", wait: 2.5, to: out)
+        try panel(CaptureHistoryBrowserView(store: history, settings: settings, chrome: .floating).frame(width: 820, height: 520).padding(10), "history-\(lang)", margin: 36, wait: 2.5, to: out)
 
-        // Reviewing a plugin before it is saved
-        let source = try Data(contentsOf: out.appendingPathComponent("clean-link.paio"))
-        let plugin = try PluginPackageIO.parse(source)
+        let plugin = try PluginPackageIO.parse(Data(contentsOf: out.appendingPathComponent("clean-link.paio")))
         PluginReviewWindowController.shared.presentReview(for: plugin, source: .directory)
-        let window = try XCTUnwrap(NSApp.windows.last { $0.isVisible && $0.delegate === PluginReviewWindowController.shared })
-        spin(0.2)
-        try photograph(try XCTUnwrap(window.contentView), "review-\(lang)", to: out)
+        try window("review-\(lang)", to: out) { $0.delegate === PluginReviewWindowController.shared }
         PluginReviewWindowController.shared.closeActiveWindowForTesting()
 
-        // Settings: the actions page
-        let controller = SettingsWindowController.shared
-        controller.selectedTab = SettingsWindowController.actionsTab
-        try save(SettingsMainView(
-            controller: controller, settings: settings, permissions: .shared, pluginStore: PluginStore(directoryURL: temp.appendingPathComponent("Plugins")),
-            hotKeys: .shared, coordinator: .shared
-        ).frame(width: 920, height: 660), "settings-\(lang)", wait: 0.3, to: out)
+        SettingsWindowController.shared.open(tab: SettingsWindowController.actionsTab)
+        try window("settings-\(lang)", to: out) { $0.title == "PopAllInOne" }
 
-        // The welcome guide
         for step in OnboardingStep.allCases {
-            try save(OnboardingFlowView(settings: settings, permissions: .shared, step: step, didSelect: true, onFinish: {}), "guide-\(step.rawValue)-\(lang)", wait: 0.5, to: out)
+            let guide = OnboardingWindowController.makeWindow(OnboardingFlowView(settings: settings, permissions: .shared, step: step, didSelect: true, onFinish: {}))
+            guide.isReleasedWhenClosed = false
+            guide.orderFrontRegardless()
+            try window("guide-\(step.rawValue)-\(lang)", to: out) { $0 === guide }
         }
-
-        try JSONEncoder().encode(sizes).write(to: out.appendingPathComponent("sizes.json"))
     }
 
     // MARK: - Helpers
@@ -145,63 +139,72 @@ final class SiteMediaTests: XCTestCase {
 
     /// The card scans its picture in the background, so wait for that before the photo.
     @MainActor
-    private func saveCard(_ picture: CGImage, _ name: String, settings: AppSettings, to out: URL) throws {
+    private func card(_ picture: CGImage, _ name: String, settings: AppSettings, to out: URL) throws {
         let size = CGSize(width: picture.width / 2, height: picture.height / 2)
         let payload = CapturePayload(source: .brushLasso, imageSize: size, anchorRectOnScreen: .zero, screenFrame: .zero)
-        let view = TopImageFloatingCardView(
+        try panel(TopImageFloatingCardView(
             payload: payload, nsImage: NSImage(cgImage: picture, size: size), stackIndex: 0, stackCount: 1,
             actions: AppCoordinator.shared.buildOrderedActions(for: payload, using: settings), aiRoutes: [], settings: settings,
             onNavigateStack: { _ in }, onPinToDesktop: {}, onExplicitClose: {}, onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-        )
-        try save(view.padding(10).fixedSize(), name, wait: 3, to: out)
+        ).fixedSize(), name, wait: 3, to: out)
     }
 
+    /// A floating panel, in the same kind of borderless window the app uses.
     @MainActor
-    private func save<V: View>(_ content: V, _ name: String, wait: Double = 0.12, to out: URL) throws {
-        let view = NSHostingView(rootView: content.environment(\.colorScheme, .light))
-        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: -6000), size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+    private func panel<V: View>(_ content: V, _ name: String, margin: Double = 0, wait: Double = 0.4, to out: URL) throws {
+        let view = NSHostingView(rootView: content)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        spin(wait)
-        view.layoutSubtreeIfNeeded()
-        try photograph(view, name, to: out)
+        window.orderFrontRegardless()
+        try photograph(window, name, margin: margin, wait: wait, to: out)
+        window.close()
+    }
+
+    @MainActor
+    private func window(_ name: String, to out: URL, where isIt: (NSWindow) -> Bool) throws {
+        let window = try XCTUnwrap(NSApp.windows.last { $0.isVisible && isIt($0) }, name)
+        try photograph(window, name, margin: 48, wait: 0.8, to: out)
         window.close()
     }
 
     @MainActor
     private func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
+    /// What the window server draws, at full resolution: the window over the desk picture, with its glass and shadow. Only
+    /// this process's own two windows are in the shot, which needs no Screen Recording permission. The call is looked up
+    /// by name because the SDK marks it as deprecated, and warnings fail the build.
     @MainActor
-    private func photograph(_ view: NSView, _ name: String, to out: URL) throws {
-        let size = view.bounds.size, scale = 3.0
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ), name)
-        rep.size = size
-        view.cacheDisplay(in: view.bounds, to: rep)
-        // The panels are slightly see-through and the blur behind them is not in the picture, so put them on white.
-        if let pixels = rep.bitmapData {
-            for i in stride(from: 0, to: rep.bytesPerRow * rep.pixelsHigh, by: 4) where pixels[i + 3] > 200 {
-                let missing = 255 - pixels[i + 3]
-                for channel in 0..<3 { pixels[i + channel] = pixels[i + channel] &+ min(missing, 255 - pixels[i + channel]) }
-                pixels[i + 3] = 255
-            }
-        }
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("\(name).png"))
-        sizes[name] = [size.width, size.height]
+    private func photograph(_ window: NSWindow, _ name: String, margin: Double, wait: Double, to out: URL) throws {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        let capture = unsafeBitCast(try XCTUnwrap(dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage")), to: Capture.self)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        window.appearance = NSAppearance(named: .aqua)
+        window.level = .popUpMenu
+        spin(0.3) // a hosting controller sizes its window on the next turn of the run loop
+        window.setFrameOrigin(CGPoint(x: screen.frame.midX - window.frame.width / 2, y: screen.frame.midY - window.frame.height / 2))
+        let frame = window.frame.insetBy(dx: -margin, dy: -margin).integral
+        let desk = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        desk.isReleasedWhenClosed = false
+        desk.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+        let picture = CALayer()
+        picture.contents = try image(media.appendingPathComponent("desk.webp"))
+        picture.contentsGravity = .resizeAspectFill
+        desk.contentView?.wantsLayer = true
+        desk.contentView?.layer = picture
+        desk.orderFrontRegardless()
+        window.orderFrontRegardless()
+        spin(wait)
+        // onScreenBelowWindow | includingWindow, bestResolution
+        let area = CGRect(x: frame.minX, y: screen.frame.height - frame.maxY, width: frame.width, height: frame.height)
+        let shot = try XCTUnwrap(capture(area, 4 | 8, UInt32(window.windowNumber), 8)?.takeRetainedValue(), name)
+        try XCTUnwrap(NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("\(name).png"))
+        desk.close()
     }
 
-    private func image(_ name: String, in folder: URL) throws -> CGImage {
-        let data = try Data(contentsOf: folder.appendingPathComponent("\(name).png"))
-        return try XCTUnwrap(NSBitmapImageRep(data: data)?.cgImage)
-    }
-
-    private func png(_ image: CGImage) throws -> Data {
-        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    private func image(_ url: URL) throws -> CGImage {
+        try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: url))?.cgImage, url.lastPathComponent)
     }
 }

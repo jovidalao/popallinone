@@ -53,7 +53,7 @@ async function refreshRelease() {
 
 // MARK: - Static files
 
-const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.txt': 'text/plain' }
+const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.txt': 'text/plain' }
 const assets = new Map()
 for (const entry of readdirSync(new URL('public', import.meta.url), { recursive: true, withFileTypes: true })) {
   if (!entry.isFile() || entry.name.startsWith('.')) continue
@@ -240,18 +240,10 @@ async function handle(req, res) {
   if (url.pathname.startsWith('/assets/')) {
     const found = assets.get(url.pathname.slice(8))
     if (!found) return res.writeHead(404).end()
-    const headers = {
-      'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes',
+    return res.writeHead(200, {
+      'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff', 'Content-Length': found.body.length,
       'Cache-Control': url.searchParams.get('v') === found.hash ? 'public, max-age=31536000, immutable' : 'public, max-age=300'
-    }
-    // Safari plays a video only from a server that answers range requests. One range is all browsers ask for.
-    const size = found.body.length, range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
-    if (range && (range[1] || range[2])) {
-      const from = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2])), to = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
-      if (from > to) return res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end()
-      return res.writeHead(206, { ...headers, 'Content-Length': to - from + 1, 'Content-Range': `bytes ${from}-${to}/${size}` }).end(req.method === 'HEAD' ? undefined : found.body.subarray(from, to + 1))
-    }
-    return res.writeHead(200, { ...headers, 'Content-Length': size }).end(req.method === 'HEAD' ? undefined : found.body)
+    }).end(req.method === 'HEAD' ? undefined : found.body)
   }
 
   const zh = /^\/zh(?=\/|$)/.test(url.pathname)

@@ -11,13 +11,9 @@ web = root / "web"
 
 icons = {}
 for icon in json.loads((root / "Vendor/kubai-icons-swift/Sources/KubaiIcons/Resources/line.json").read_text()):
-    paths = []
-    for part in icon["w"]["1.5"]["o"]:
-        if part.get("ghost"):
-            continue
-        extra = {k: part[k] for k in ("tf", "cut") if k in part}
-        paths.append([part["d"], 1 if part["k"] == "solid" else 0, *([extra] if extra else [])])
-    icons[icon["name"]] = paths
+    # The two weights the site draws, with what decides how a layer in front clears the ones behind (see icon() in html.js).
+    icons[icon["name"]] = {weight: [{k: part[k] for k in ("d", "k", "part", "tf", "sc", "gap", "occ", "cut", "cutD") if k in part}
+                                    for part in icon["w"][weight]["o"] if not part.get("ghost")] for weight in ("1.5", "2")}
 (web / "icons.json").write_text(json.dumps(icons, separators=(",", ":")))
 
 fonts = root / "Sources/PopAllInOneCore/WordmarkFonts"

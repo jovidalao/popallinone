@@ -51,6 +51,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: swift build -c release --arch arm64 --arch x86_64
+      # With an empty stand-in for the app: signing needs the release secrets, the packing does not.
+      - name: Pack a disk image and check its icon
+        run: |
+          mkdir -p dist/PopAllInOne.app
+          ./Scripts/make_dmg.sh
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/PopAllInOne.dmg
+          GetFileInfo -aC "$RUNNER_TEMP/dmg" | grep -qx 1
+          test -f "$RUNNER_TEMP/dmg/.VolumeIcon.icns"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
 
   web:
     runs-on: ubuntu-latest

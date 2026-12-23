@@ -44,7 +44,7 @@ let package = Package(
                 .product(name: "KubaiIcons", package: "kubai-icons-swift")
             ],
             path: "Sources/PopAllInOneCore",
-            resources: [.copy("WordmarkFonts"), .copy("Plugins/PluginGuide.md"), .copy("Plugins/PluginGuide.zh-Hans.md")],
+            resources: [.copy("WordmarkFonts"), .process("UI/Onboarding/Pictures"), .copy("Plugins/PluginGuide.md"), .copy("Plugins/PluginGuide.zh-Hans.md")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

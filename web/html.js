@@ -18,11 +18,28 @@ export const safeURL = s => {
 }
 
 const icons = JSON.parse(readFileSync(new URL('icons.json', import.meta.url), 'utf8'))
-export function icon(name, size = 18) {
-  const paths = icons[name]
-  if (!paths) throw new Error(`Unknown icon ${name}`)
-  return raw(`<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${paths.map(([d, solid, x]) =>
-    `<path d="${d}"${solid ? ' class="s"' : ''}${x?.tf ? ` transform="${x.tf}"` : ''}/>`).join('')}</svg>`)
+let masks = 0
+
+/**
+ * A Kubai line icon, layered the way the app's icon library does it (LineScene.swift): a part in front clears a gap
+ * around itself out of the parts behind it. `stroke` is on the icon's 24-unit grid.
+ */
+export function icon(name, size = 18, stroke = 1.6) {
+  if (!icons[name]) throw new Error(`Unknown icon ${name}`)
+  const layers = icons[name][stroke < 1.75 ? '1.5' : '2'], gap = stroke + 1.5
+  const path = (d, tf, rest) => `<path d="${d}"${tf ? ` transform="${tf}"` : ''}${rest}/>`
+  const width = (w, l) => ` stroke-width="${+(w / (l.sc ?? 1)).toFixed(3)}"`
+  const body = layers.map((l, i) => {
+    const cuts = layers.slice(i + 1).filter(m => m.part !== l.part).map(m =>
+      m.cutD ? path(m.cutD, m.tf, ' fill="#000" stroke="none"')
+        : m.cut ? path(m.cut.d, null, ` stroke-width="${m.cut.w}"`)
+        : m.occ || m.gap ? path(m.d, m.tf, `${m.occ || m.k === 'solid' ? ' fill="#000"' : ''}${width(m.k === 'solid' ? gap : stroke + gap, m)}`) : '').join('')
+    const shape = path(l.d, l.tf, l.k === 'solid' ? ' fill="currentColor" stroke="none"' : width(stroke, l))
+    if (!cuts) return shape
+    const id = `k${masks = (masks + 1) % 1e6}`
+    return `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff" stroke="none"/><g stroke="#000">${cuts}</g></mask><g mask="url(#${id})">${shape}</g>`
+  }).join('')
+  return raw(`<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`)
 }
 
 /** `kubai:name`, or the monogram the app would draw. SF Symbols exist only on Apple systems, so they become an initial. */

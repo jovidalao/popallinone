@@ -11,6 +11,22 @@ public final class OnboardingWindowController {
 
     private init() {}
 
+    static func makeWindow(_ view: OnboardingFlowView) -> NSWindow {
+        let win = NSWindow(
+            contentRect: CGRect(origin: .zero, size: OnboardingFlowView.size),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = L("Welcome to PopAllInOne", "欢迎使用 PopAllInOne")
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        let host = NSHostingController(rootView: view)
+        host.safeAreaRegions = [] // or the title bar's height is added again as an empty strip at the bottom
+        win.contentViewController = host
+        return win
+    }
+
     public func show() {
         if let window {
             NSApp.activate(ignoringOtherApps: true)
@@ -31,16 +47,7 @@ public final class OnboardingWindowController {
             }
         )
 
-        let win = NSWindow(
-            contentRect: CGRect(origin: .zero, size: OnboardingFlowView.size),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = L("Welcome to PopAllInOne", "欢迎使用 PopAllInOne")
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.contentViewController = NSHostingController(rootView: view)
+        let win = Self.makeWindow(view)
         win.center()
         win.isReleasedWhenClosed = false
         // Closing with the red button: done if selection already works (it can be reopened from Settings → General);
@@ -170,8 +177,8 @@ struct OnboardingFlowView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(settings.shortcutDisplay(for: .smartBrush))
-                text(L("Press the shortcut, then highlight the words on the right to copy them out, or circle the drawing to keep a screenshot.",
-                       "按下快捷键，涂抹右边的字就能取出文字，圈住图案就能留下截图。"), palette)
+                text(L("Press the shortcut, then highlight the words on the right to copy them out, or circle the volcano to keep a screenshot.",
+                       "按下快捷键，涂抹右边的字就能取出文字，圈住火山就能留下截图。"), palette)
                 if didBrush {
                     done(L("Got it. The result stays on screen until you close it.", "取到了。结果会留在屏幕上，直到你关闭它。"))
                 } else if !permissions.isScreenRecordingGranted {
@@ -256,38 +263,21 @@ struct OnboardingFlowView: View {
 
     // MARK: Right
 
-    private static let blue = Color(red: 0.106, green: 0.341, blue: 0.839), sky = Color(red: 0.498, green: 0.69, blue: 1), deep = Color(red: 0.059, green: 0.239, blue: 0.651)
-    private static let marker = Color(red: 1, green: 0.902, blue: 0), night = Color(red: 0.063, green: 0.067, blue: 0.078)
-
-    @ViewBuilder
-    private var stage: some View {
-        switch step {
-        case .access: ZStack { blueprint; accessPicture }
-        case .select: ZStack { blueprint; selectPaper }
-        case .brush: ZStack {
-            Self.marker
-            Canvas { context, size in
-                let strokes: [(CGFloat, CGFloat, Color)] = [(70, 64, Color(red: 0.949, green: 0.812, blue: 0)), (size.height - 76, 92, Color(red: 1, green: 0.949, blue: 0.478))]
-                for (y, width, color) in strokes {
-                    let wave = Path { $0.move(to: CGPoint(x: -60, y: y)); $0.addCurve(to: CGPoint(x: size.width + 60, y: y - 14), control1: CGPoint(x: size.width * 0.3, y: y - 70), control2: CGPoint(x: size.width * 0.6, y: y + 66)) }
-                    context.stroke(wave, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                }
-            }
-            .accessibilityHidden(true)
-            brushPicture
-        }
-        case .finish: ZStack(alignment: .topTrailing) { Self.night; finishPicture }
-        }
+    private static func picture(_ name: String) -> NSImage {
+        Bundle.module.url(forResource: name, withExtension: "webp").flatMap(NSImage.init(contentsOf:)) ?? NSImage()
     }
+    private static let desk = picture("guide-desk"), poster = picture("guide-poster")
 
-    private var blueprint: some View {
-        ZStack(alignment: .bottomLeading) {
-            Self.blue
-            Rectangle().fill(Self.deep).frame(width: 190, height: 170).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            Rectangle().fill(Self.sky).frame(width: 260, height: 190)
-            VStack(spacing: -1) { Circle().fill(Self.marker).frame(width: 18, height: 18); Rectangle().fill(Self.marker).frame(width: 5, height: 200) }.offset(x: 251)
+    private var stage: some View {
+        ZStack {
+            Image(nsImage: Self.desk).resizable().aspectRatio(contentMode: .fill).accessibilityHidden(true)
+            switch step {
+            case .access: accessPicture
+            case .select: selectPaper
+            case .brush: brushPicture
+            case .finish: finishPicture
+            }
         }
-        .accessibilityHidden(true)
     }
 
     /// The list in System Settings, so the user knows what to look for there.
@@ -330,7 +320,7 @@ struct OnboardingFlowView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 54)
-        .background(blank ? .clear : Self.marker.opacity(0.4))
+        .background(blank ? .clear : Color.accentColor.opacity(0.12))
     }
 
     private var selectPaper: some View {
@@ -347,32 +337,13 @@ struct OnboardingFlowView: View {
             .accessibilityLabel(L("Practice text", "练习文字"))
     }
 
-    /// A picture of a paused lecture: words that a mouse cannot select.
+    /// A real poster (WPA, 1938, public domain): words that a mouse cannot select, and something worth circling.
     private var brushPicture: some View {
-        ZStack(alignment: .topLeading) {
-            Color(red: 0.086, green: 0.192, blue: 0.29)
-            Canvas { context, _ in
-                let air = CGPoint(x: 250, y: 216)
-                func line(_ to: CGPoint, from: CGPoint, _ color: Color) {
-                    context.stroke(Path { $0.move(to: from); $0.addLine(to: to) }, with: .color(color), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                }
-                context.fill(Path(ellipseIn: CGRect(x: 336, y: 112, width: 64, height: 64)), with: .color(Color(red: 1, green: 0.784, blue: 0.239)))
-                line(air, from: CGPoint(x: 338, y: 160), Color(red: 1, green: 0.973, blue: 0.886))
-                for end in [CGPoint(x: 206, y: 190), CGPoint(x: 212, y: 236), CGPoint(x: 252, y: 266), CGPoint(x: 286, y: 254)] { line(end, from: air, Color(red: 0.42, green: 0.694, blue: 1)) }
-                context.fill(Path(ellipseIn: CGRect(x: 243, y: 209, width: 14, height: 14)), with: .color(Color(red: 1, green: 0.973, blue: 0.886)))
-                context.fill(Path(ellipseIn: CGRect(x: -80, y: 290, width: 580, height: 260)), with: .color(Color(red: 0.255, green: 0.494, blue: 0.365)))
-            }
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L("Why is the sky blue?", "天空为什么是蓝色的？")).font(.system(size: 26, weight: .bold))
-                Text(L("Air scatters blue light the most.", "空气最容易散射蓝光。")).font(.system(size: 17))
-            }
-            .foregroundStyle(Color(red: 1, green: 0.973, blue: 0.886))
-            .padding(28)
-        }
-        .frame(width: 430, height: 340)
-        .clipShape(RoundedRectangle(cornerRadius: PopRadius.lg, style: .continuous))
-        .shadow(color: .black.opacity(0.28), radius: 30, y: 16)
+        Image(nsImage: Self.poster).resizable().aspectRatio(contentMode: .fit)
+            .frame(width: 470)
+            .clipShape(RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
+            .shadow(color: .black.opacity(0.36), radius: 30, y: 16)
+            .accessibilityLabel(L("A national park poster with a volcano and a list of activities", "国家公园海报：一座火山和一份活动列表"))
     }
 
     private var finishPicture: some View {
@@ -381,7 +352,7 @@ struct OnboardingFlowView: View {
                 Spacer()
                 Image(nsImage: .popStatusIcon()).renderingMode(.template).foregroundStyle(.black)
                     .frame(width: 34, height: 26)
-                    .background(Self.marker, in: RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
+                    .background(.white, in: RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
                 Image(systemName: "wifi").font(.system(size: 14, weight: .medium))
                 Image(systemName: "battery.75percent").font(.system(size: 16))
                 Text(Date.now, format: .dateTime.weekday().hour().minute()).font(.system(size: 14, weight: .medium)).monospacedDigit()
@@ -389,10 +360,8 @@ struct OnboardingFlowView: View {
             .padding(.horizontal, 20)
             .frame(height: 44)
             .foregroundStyle(.white)
-            .background(Color.white.opacity(0.12))
+            .background(Color.black.opacity(0.34))
             Spacer()
-            HStack { PopWordmark(size: 32).environment(\.colorScheme, .dark).foregroundStyle(.white); Spacer() }
-                .padding(32)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Picture of the menu bar with the PopAllInOne icon highlighted", "示意图：菜单栏里高亮的 PopAllInOne 图标"))
