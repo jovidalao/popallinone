@@ -2,8 +2,8 @@
 
 <a href="https://popallin.one">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.png">
-    <img src="Resources/readme/hero.png" alt="PopAllInOne. Select text anywhere. The next step pops up.">
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.webp">
+    <img src="Resources/readme/hero.webp" alt="PopAllInOne. Select text anywhere. The next step pops up.">
   </picture>
 </a>
 
