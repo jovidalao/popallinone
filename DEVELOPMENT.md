@@ -10,6 +10,9 @@ This document is the primary architectural reference for engineers and AI coding
 # 1. Run the full automated unit, localization, and security regression suite (0 warnings required)
 swift test
 
+#    The translation shortcuts against a real app in front; takes the screen for 15 s, so only on request
+LIVE_FLOWS="$(mktemp -d)" swift test --filter LiveFlowTests
+
 # 2. Build Release .app bundle (including KubaiIcons bundle, AppIcon.icns, and lproj resources)
 #    and sign with your local Apple Development certificate
 ./Scripts/bundle_app.sh
@@ -88,6 +91,7 @@ PopAllInOne/
 │       │   ├── HotKeyManager.swift            # Carbon global hotkeys (conflict detection, system shortcut checks, recording suspension)
 │       │   ├── LoginShellPathResolver.swift   # Async `zsh +o monitor -ilc` PATH resolver (~0.2s without SIGTTOU hangs)
 │       │   ├── AppleTranslation.swift         # Built-in offline translator (macOS 26+) and its language download prompt
+│       │   ├── ImageTranslation.swift         # Translation drawn over a screenshot: paragraphs from OCR lines, sampled colors, fitted text
 │       │   ├── ServiceProviders.swift         # Customizable routers: OCR, Translation, Search, Custom Desktop AI, TTS, deadlock-free CLI runner
 │       │   ├── NoteIntegrationService.swift   # Notes targets: Apple Notes (parameterized JXA), Obsidian, Notion REST API (2025-09-03, data sources, image upload), Logseq, Bear, Local Markdown
 │       │   ├── WebClipService.swift           # Loads a page off screen and runs the bundled Defuddle (Services/Defuddle) in an isolated JS world: article as Markdown for URL note saves
@@ -121,7 +125,7 @@ PopAllInOne/
 │           ├── Theme/NativeGlassStyling.swift       # Surface modifiers (macOS 26+ Liquid Glass / material fallback, System / Light / Dark)
 │           ├── Theme/ChannelHoverMenu.swift         # Hover-triggered native NSMenu switcher for AI, Search, and Notes action buttons
 │           ├── Panels/CapsuleAndCardsViews.swift    # Action Bar, OCR refinement popover, redactable screenshot card, Toast HUD
-│           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (auto language pair, back-translation, side-by-side compare)
+│           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (language pair, editable original, other engines below) + the strip of Translate and Replace
 │           ├── Panels/PinnedImageWindow.swift       # Floating always-on-top reference image window (drag, scroll-zoom, ghost opacity)
 │           ├── Panels/CaptureHistoryView.swift      # Standalone History panel (`⌥H`): search (including image OCR text), filters, batch actions
 │           ├── Panels/StreamingResultPanel.swift    # Multi-turn streaming Markdown panel (generation-ID isolation, code copy, safe replace)
@@ -208,6 +212,10 @@ PopAllInOne/
 - **History Index & Search**: `RecentCapturesStore` builds the display/search index off the main thread after a restore (~120ms for 2,000 items); `indexEntry` builds single entries on demand until then. Search compares folded, precomposed UTF-8 bytes (`HistoryItemIndex.matcher`), about 10x faster than `String.contains`.
 - **Partial AI Translations**: `TranslationServiceRouter.translate(onPartial:)` streams AI engines into the popover (main result, comparison, back-translation) at up to ~30 updates/s. `isTranslating` stays on, so copy, replace, speak, and save wait for the full text; canceled or failed requests clear the partial text.
 - **Translation Engines & Voices**: An AI engine with `linkedAPIProviderID` uses only that connection; if it is gone the engine reports it and never falls back to the default one. `trans.apple` is part of the system, so `addingAppleEngine` adds it to older settings, imports and synced configs. Engines that must be told the source language (Apple Translation, system voices) use `likelyLanguage`, not `detectLanguage`: short words are detected wrong. A system voice speaks only its own language, so never leave `utterance.voice` empty: an English voice reads Chinese as silence.
+- **Translation Direction & Text**: `.auto` means `AppSettings.translationPair` (first ⇄ second language; `defaultTranslationTarget` is the stored key of the first). Pass the pair to every `translate` call. `cleanedForTranslation` joins wrapped lines of text the user only reads; an editable selection is a draft, so its breaks stay.
+- **Translation Window Keys**: `AppCoordinator.handleTranslationKey` handles them before the text field does. ↩ must not reach the field: it would select everything, and the next letter would erase the original. After an edit `hasUntranslatedEdit` blocks copy, replace and save until the new text is translated. Other engines (`TranslationProviderConfig.comparison`) only send a request when they are set to always or are opened, and changing the main engine keeps their answers.
+- **Translate and Replace**: The strip never becomes key, so the source app keeps its focus and selection. `HotKeyManager.onEscape` takes Esc from every app while the strip is up; it hangs on `replaceStripPanel` so that it is always given back.
+- **Translate Image**: Recognition always runs in the Vision helper, because cloud OCR gives no positions. The whole picture is one request with a line per paragraph; if the number of lines changes, each half is asked for again. The result is a new card, and it is dropped if the original was closed or redacted meanwhile.
 - **Vendored KubaiIcons**: `Vendor/kubai-icons-swift` maps uncompressed `line.json` and decodes icons lazily on demand instead of decoding all 1,450 icons up front. `Scripts/bundle_app.sh` copies `KubaiIcons_KubaiIcons.bundle` into `Contents/Resources/`.
 
 ### 3.7 External AI Agent Bridge (`popagent`)

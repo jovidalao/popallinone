@@ -18,6 +18,20 @@ public final class HotKeyManager: ObservableObject {
     /// The one shortcut recorder allowed to listen; starting another recorder cancels this one.
     @Published public var recordingAction: AppShortcutAction?
 
+    /// While set, Esc belongs to us in every app and the app in front does not see it: there it could close a dialog,
+    /// discard a draft or open the completion list. Only for something short that Esc must stop.
+    public var onEscape: (() -> Void)? {
+        didSet {
+            if let ref = escapeRef { UnregisterEventHotKey(ref) }
+            escapeRef = nil
+            guard onEscape != nil else { return }
+            installHandlerIfNeeded()
+            RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: Self.signature, id: Self.escapeID), GetEventDispatcherTarget(), 0, &escapeRef)
+        }
+    }
+    private var escapeRef: EventHotKeyRef?
+    private static let escapeID: UInt32 = 1000
+
     private var eventHandlerRef: EventHandlerRef?
     private var registeredRefs: [UInt32: EventHotKeyRef] = [:]
     private static let signature: OSType = 0x5041494F // 'PAIO'
@@ -166,6 +180,10 @@ public final class HotKeyManager: ObservableObject {
             nil,
             &hotKeyID
         )
+        if status == noErr, hotKeyID.signature == Self.signature, hotKeyID.id == Self.escapeID {
+            if GetEventKind(event) == UInt32(kEventHotKeyPressed) { onEscape?() }
+            return
+        }
         let actions = AppShortcutAction.allCases
         guard status == noErr,
               hotKeyID.signature == Self.signature,

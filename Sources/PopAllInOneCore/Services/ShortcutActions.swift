@@ -13,7 +13,7 @@ public enum ShortcutActions {
             throw NoteIntegrationError.executionFailed(L("No translation engine selected", "尚未选择翻译引擎"))
         }
         return try await TranslationServiceRouter.translate(
-            text: text, targetLanguage: s.defaultTranslationTarget, provider: engine, preferredAIRoute: s.preferredAIRoute,
+            text: text, targetLanguage: .auto, pair: s.translationPair, provider: engine, preferredAIRoute: s.preferredAIRoute,
             cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
         ).translatedText
     }

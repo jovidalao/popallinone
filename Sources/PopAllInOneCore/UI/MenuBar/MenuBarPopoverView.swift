@@ -158,6 +158,13 @@ public struct MenuBarPopoverView: View {
                 }
             }
 
+            actionRow("builtin.translate", L("Translate Text…", "输入文字翻译"), trailing: settings.shortcut(for: .translate)?.displayString) {
+                onClosePopover()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    AppCoordinator.shared.presentInputTranslation()
+                }
+            }
+
             if settings.isSelectionPaused, let until = settings.selectionPausedUntil {
                 let timeStr = until.formatted(
                     Date.FormatStyle(date: .omitted, time: .shortened)

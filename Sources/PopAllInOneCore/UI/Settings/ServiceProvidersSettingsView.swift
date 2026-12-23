@@ -70,7 +70,7 @@ public struct ServiceProvidersSettingsTab: View {
         public var cardSummary: String {
             switch self {
             case .ocr: return L("Used for Screen Brush OCR and Extract Text on screenshots", "用于屏幕画笔涂抹取字与截图「提取文字」")
-            case .translation: return L("Used for the Translate popover, back-translation, and engine comparison", "用于动作栏「翻译」浮窗、回译与双引擎对比")
+            case .translation: return L("Used for the Translate popover, back-translation, and engine comparison", "用于动作栏「翻译」浮窗、回译与多引擎对比")
             case .search: return L("Used for Search on the Action Bar: web engines and inline Search APIs", "用于动作栏「搜索」，支持网页直达与搜索 API 浮窗")
             case .ai: return L("Used for Ask AI and quick prompts", "用于「发给 AI」和快捷指令")
             case .tts: return L("Used for Read Aloud on the Action Bar and pronunciation in Translate", "用于动作栏「朗读」与翻译浮窗发音")
@@ -1128,7 +1128,7 @@ private struct TranslationProvidersSection: View {
         }
 
         VStack(alignment: .leading, spacing: 18) {
-            PopSettingsGroup(L("Default Translation", "默认翻译配置"), subtitle: L("Clicking Translate on the Action Bar opens an inline popover where you can switch engines or compare two side by side.", "动作栏点击「翻译」弹出原位翻译窗，窗口顶部可随时切换引擎或做双引擎对比。")) {
+            PopSettingsGroup(L("Default Translation", "默认翻译配置"), subtitle: L("Translate on the Action Bar opens a window at the selection, where you can switch engines or compare several.", "动作栏的「翻译」会在选中文字旁打开翻译窗，可以随时切换引擎，或对比几个引擎。")) {
                 PopSettingsRow(L("Default Engine", "默认翻译引擎"), icon: "character.bubble") {
                     PopMenuPicker(selection: $settings.activeTranslationProviderID, options: usable.map(\.id), width: 220) { id in
                         settings.translationProviders.first { $0.id == id }?.displayName ?? id
@@ -1144,8 +1144,21 @@ private struct TranslationProvidersSection: View {
                     Rectangle().fill(palette.subtleDivider).frame(height: 0.6).padding(.leading, 16)
                 }
 
-                PopSettingsRow(L("Default Target Language", "默认目标语言"), subtitle: L("Auto-detects source language: translates Chinese to English, and other languages to Simplified Chinese", "自动识别语种：中文译英文，其他语种译简体中文"), icon: "globe", showDivider: false) {
-                    PopMenuPicker(selection: $settings.defaultTranslationTarget, options: TranslationLanguage.allCases, width: 220, title: \.title)
+                PopSettingsRow(L("First Language", "第一语言"), subtitle: L("Text in any other language is translated into this one", "其他语言的文字都翻译成它"), icon: "globe") {
+                    PopMenuPicker(selection: $settings.defaultTranslationTarget, options: TranslationLanguage.allCases, width: 220) {
+                        $0 == .auto ? L("Same as This Mac (\(TranslationPair().first.title))", "跟随系统（\(TranslationPair().first.title)）") : $0.title
+                    }
+                }
+
+                let automaticSecond = TranslationPair(first: settings.defaultTranslationTarget).second
+                PopSettingsRow(L("Second Language", "第二语言"), subtitle: L("Text already in the first language is translated into this one", "原文已是第一语言时，翻译成它"), icon: "arrow.left.arrow.right", showDivider: false) {
+                    PopMenuPicker(
+                        selection: Binding(get: { settings.secondTranslationLanguage == settings.defaultTranslationTarget ? .auto : settings.secondTranslationLanguage },
+                                           set: { settings.secondTranslationLanguage = $0 }),
+                        options: TranslationLanguage.allCases.filter { $0 == .auto || $0 != settings.translationPair.first }, width: 220
+                    ) {
+                        $0 == .auto ? L("Automatic (\(automaticSecond.title))", "自动（\(automaticSecond.title)）") : $0.title
+                    }
                 }
             }
 
@@ -1352,6 +1365,16 @@ private struct TranslationProvidersSection: View {
             ProviderLabeledField(L("Engine Name", "引擎名称")) {
                 TextField(L("Engine Name", "引擎名称"), text: provider.name)
                     .textFieldStyle(.pop)
+            }
+
+            ProviderLabeledField(L("Comparison", "对比")) {
+                PopMenuPicker(selection: provider.comparison, options: [nil] + TranslationProviderConfig.ComparisonTrigger.allCases, width: 320) {
+                    switch $0 {
+                    case nil: L("Not shown", "不显示")
+                    case .onDemand: L("Below the translation, translates when opened", "显示在译文下方，展开时才翻译")
+                    case .always: L("Below the translation, translates every time", "显示在译文下方，每次都翻译")
+                    }
+                }
             }
 
             if p.kind == .apple {

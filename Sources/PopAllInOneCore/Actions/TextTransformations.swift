@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 // MARK: - PopClip-Parity Text Statistics & Transformations
 
@@ -202,18 +202,27 @@ public enum TextTransformations {
 
     /// Merges hard-wrapped lines (PDF columns, OCR) inside each paragraph; blank lines stay paragraph breaks.
     /// CJK boundaries join directly, Latin ones with one space. A line-end `-` is kept (never guess de-hyphenation).
-    public static func joinWrappedLines(_ input: String) -> String {
+    /// `onlyFilledLines`: keep breaks after short lines (a chat message, an address, a menu), for text nobody asked to join.
+    public static func joinWrappedLines(_ input: String, onlyFilledLines: Bool = false) -> String {
         let normalized = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var paragraphs: [String] = []
         var current = ""
-        for raw in normalized.components(separatedBy: "\n") {
+        let lines = normalized.components(separatedBy: "\n")
+        let fullWidth = onlyFilledLines ? lines.map(displayWidth).max() ?? 0 : 0
+        var previous = ""
+        for raw in lines {
             let line = raw.trimmingCharacters(in: .whitespaces)
+            defer { previous = line }
             if line.isEmpty {
                 if !current.isEmpty { paragraphs.append(current) }
                 current = ""
             } else if isStructuredLine(raw) || current.contains("\t") {
                 // List items and table rows keep their own line; joining them would garble the structure.
                 current += current.isEmpty ? line : "\n" + line
+            } else if onlyFilledLines, let rest = restOfSplitWord(previous, line) {
+                current = current.dropLast() + rest
+            } else if onlyFilledLines, !current.isEmpty, !isWrap(previous, line, fullWidth: fullWidth) {
+                current += "\n" + line
             } else if let last = current.unicodeScalars.last, let first = line.unicodeScalars.first {
                 // CJK ideographs/kana/hangul plus CJK & fullwidth punctuation (，。「」) need no space.
                 let wide = { (s: UnicodeScalar) in
@@ -227,6 +236,46 @@ public enum TextTransformations {
         }
         if !current.isEmpty { paragraphs.append(current) }
         return paragraphs.joined(separator: "\n\n")
+    }
+
+    /// What to send an engine for text the user only reads (never for their own draft, whose breaks are meant): wrapped
+    /// lines of a PDF, screenshot or terminal become sentences again, and comment marks go.
+    public static func cleanedForTranslation(_ input: String) -> String {
+        joinWrappedLines(strippingCommentMarks(input), onlyFilledLines: true)
+    }
+
+    /// `//`, `///`, `#`, `--` or `*` in front of every line, and `/* */` around them.
+    static func strippingCommentMarks(_ input: String) -> String {
+        let lines = input.components(separatedBy: .newlines)
+        let filled = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let isBlock = filled.first?.hasPrefix("/*") == true
+        // One `#` or `--` line may be a heading or a dash; `*` alone is a list.
+        guard isBlock || filled.count > 1 && ["#", "--"].contains(where: { mark in filled.allSatisfy { $0.hasPrefix(mark) } })
+                || !filled.isEmpty && filled.allSatisfy({ $0.hasPrefix("//") }) else { return input }
+        let mark = isBlock ? #"^\s*(/\*+|\*+/|\*)?\s?|\s*\*+/\s*$"# : #"^\s*(//[/!]*|#+|--)\s?"#
+        return lines.map { $0.replacingOccurrences(of: mark, with: "", options: .regularExpression) }
+            .joined(separator: "\n").trimmingCharacters(in: .newlines)
+    }
+
+    /// Columns a line takes: a CJK character is twice as wide as a Latin one.
+    static func displayWidth(_ line: String) -> Int {
+        line.trimmingCharacters(in: .whitespaces).unicodeScalars.reduce(0) { $0 + ($1.value >= 0x2E80 ? 2 : 1) }
+    }
+
+    /// A line was cut by the margin when the next word would not have fitted. Under 30 columns nothing is prose.
+    static func isWrap(_ line: String, _ next: String, fullWidth: Int) -> Bool {
+        let head = next.prefix { !$0.isWhitespace && $0.unicodeScalars.first!.value < 0x2E80 }
+        return fullWidth >= 30 && displayWidth(line) + max(2, displayWidth(String(head)) + 1) >= fullWidth * 85 / 100
+    }
+
+    /// "exam-" + "ination…" is one word: the dictionary knows it whole but not in halves. "well-" + "known" keeps its hyphen.
+    static func restOfSplitWord(_ line: String, _ next: String) -> String? {
+        guard line.hasSuffix("-"), let start = line.dropLast().split(whereSeparator: { !$0.isLetter }).last, line.dropLast().hasSuffix(start),
+              case let end = next.prefix(while: \.isLetter), end.first?.isLowercase == true else { return nil }
+        func isWord(_ s: some StringProtocol) -> Bool {
+            NSSpellChecker.shared.checkSpelling(of: String(s), startingAt: 0).location == NSNotFound
+        }
+        return isWord(start + end) && !(isWord(start) && isWord(end)) ? next : nil
     }
 
     /// A bullet / numbered list item or a tab-separated table row.

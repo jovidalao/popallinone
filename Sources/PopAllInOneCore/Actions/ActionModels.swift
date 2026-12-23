@@ -241,6 +241,13 @@ public struct ActionDescriptor: Identifiable, Equatable {
                 supportedKinds: [.image]
             ),
             ActionDescriptor(
+                id: "builtin.translate_image",
+                title: L("Translate Image", "翻译图片"),
+                icon: .sfSymbol("character.bubble"),
+                category: .builtin,
+                supportedKinds: [.image]
+            ),
+            ActionDescriptor(
                 id: "builtin.text_transform",
                 title: L("Transform Text", "文本转换"),
                 icon: .sfSymbol("textformat"),

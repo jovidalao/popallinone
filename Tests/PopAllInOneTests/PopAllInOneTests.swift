@@ -526,8 +526,9 @@ final class PopAllInOneTests: XCTestCase {
         )
 
         // Smart auto-translation target direction
-        XCTAssertEqual(TranslationServiceRouter.resolveEffectiveTarget(for: "今天去公园看樱花", requestedTarget: .auto).target, .en)
-        XCTAssertEqual(TranslationServiceRouter.resolveEffectiveTarget(for: "Hello native macOS app", requestedTarget: .auto).target, .zhHans)
+        let pair = TranslationPair(first: .zhHans, second: .en)
+        XCTAssertEqual(TranslationServiceRouter.resolveEffectiveTarget(for: "今天去公园看樱花", requestedTarget: .auto, pair: pair).target, .en)
+        XCTAssertEqual(TranslationServiceRouter.resolveEffectiveTarget(for: "Hello native macOS app", requestedTarget: .auto, pair: pair).target, .zhHans)
 
         // Settings backup export + P0 Security Boundary Verification on Import!
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("PopBackupTest_\(UUID().uuidString)")

@@ -12,6 +12,7 @@ struct ShortcutsSettingsTab: View {
     private var shortcutSections: [(title: String, subtitle: String?, actions: [AppShortcutAction])] {
         [
             (L("Selection & Action Bar", "划词与动作栏"), L("Summon the Action Bar via keyboard or toggle auto-popup in any app.", "在任意应用中通过快捷键呼出动作栏或临时暂停自动弹窗。"), [.keyboardSummon, .toggleSelectionPopup]),
+            (L("Translation", "翻译"), L("No shortcut is set at first, so none of your keys is taken.", "默认没有设置快捷键，不占用你的按键。"), [.translate, .translateReplace]),
             (L("Screen Brush", "屏幕画笔"), L("Press once to summon Screen Brush — no need to hold.", "按一下唤醒屏幕画笔，无需长按。"), [.smartBrush, .forceScreenshot, .forceOCR, .repeatLastOCR]),
             (L("History & Windows", "历史与窗口"), nil, [.showHistory, .reopenLastCapture, .openSettings])
         ]
@@ -25,6 +26,16 @@ struct ShortcutsSettingsTab: View {
                 ("← →", L("Navigate", "切换")),
                 ("↩", L("Run", "执行")),
                 ("Esc", L("Dismiss", "关闭"))
+            ]),
+            (L("Translation Window", "翻译窗"), "character.bubble", [
+                ("↩", L("Translate the original again after editing it", "修改原文后重新翻译")),
+                ("⇧↩", L("New line", "换行")),
+                ("⌘↩", L("Replace the original", "替换原文")),
+                ("⌘R", L("Translate again", "重新翻译")),
+                ("⌘P", L("Pin", "固定")),
+                ("⌘S", L("Save to Notes", "收藏到笔记")),
+                ("⌘+ ⌘−", L("Text size, ⌘0 resets it", "调整字号，⌘0 恢复")),
+                ("Esc / ⌘W", L("Hide / Close", "收起 / 关闭"))
             ]),
             (L("History Panel", "历史记录面板"), "clock.arrow.circlepath", [
                 ("↑ ↓", L("Move", "移动")),
@@ -102,7 +113,7 @@ struct ShortcutsSettingsTab: View {
             ) {
                 PopSettingsRow(
                     L("Fixed In-Panel Shortcuts", "查看面板内固定快捷键"),
-                    subtitle: L("Keyboard navigation for Action Bar, History panel, Screen Brush, and Settings", "包含动作栏键盘导航、历史记录面板、屏幕画笔与设置窗口"),
+                    subtitle: L("Keys for the Action Bar, translation window, History panel, Screen Brush, and Settings", "包含动作栏、翻译窗、历史记录面板、屏幕画笔与设置窗口"),
                     icon: "command",
                     showDivider: showsLocalShortcuts
                 ) {

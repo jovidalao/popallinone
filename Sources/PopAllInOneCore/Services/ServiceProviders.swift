@@ -667,7 +667,7 @@ public enum TranslationLanguage: String, Codable, CaseIterable, Identifiable, Se
 
     public var title: String {
         switch self {
-        case .auto: return L("Auto (Chinese ⇄ English)", "自动互译（中⇄英）")
+        case .auto: return L("Auto", "自动")
         case .zhHans: return L("Simplified Chinese", "简体中文")
         case .zhHant: return L("Traditional Chinese", "繁體中文")
         case .en: return "English"
@@ -687,11 +687,24 @@ public enum TranslationLanguage: String, Codable, CaseIterable, Identifiable, Se
         }
     }
 
+    /// The supported language of a detected or system code ("zh-Hans", "zh-HK", "en-US", "ja"); nil for any other.
+    public init?(languageCode code: String) {
+        let c = code.lowercased()
+        if c.hasPrefix("zh") {
+            self = !c.contains("hans") && ["hant", "tw", "hk", "mo"].contains(where: c.contains) ? .zhHant : .zhHans
+        } else {
+            self.init(rawValue: c.split(whereSeparator: { "-_".contains($0) }).first.map(String.init) ?? "")
+        }
+    }
+
     /// Maps an NLLanguageRecognizer code ("zh-Hans", "en", "ja") back to a translation target (for back-translation).
     public static func fromDetected(_ code: String) -> TranslationLanguage {
-        let c = code.lowercased()
-        if c.hasPrefix("zh") { return (c.contains("hant") || c.contains("tw")) ? .zhHant : .zhHans }
-        return TranslationLanguage(rawValue: String(c.prefix(2))) ?? .en
+        TranslationLanguage(languageCode: code) ?? .en
+    }
+
+    /// Simplified and Traditional Chinese are one language here: text in either is already readable to its user.
+    func isSameLanguage(asCode code: String) -> Bool {
+        rawValue.prefix(2) == code.lowercased().split(separator: "-").first ?? ""
     }
 
     public var shortLabel: String {
@@ -732,7 +745,32 @@ public enum TranslationLanguage: String, Codable, CaseIterable, Identifiable, Se
         if lower.hasPrefix("de") { return "Deutsch" }
         if lower.hasPrefix("es") { return "Español" }
         if lower.hasPrefix("ru") { return "Русский" }
-        return code.isEmpty ? L("Auto-Detect", "自动检测") : code
+        guard !code.isEmpty else { return L("Auto-Detect", "自动检测") }
+        return Locale(identifier: L("en", "zh-Hans")).localizedString(forLanguageCode: code) ?? code
+    }
+}
+
+/// What 「自动」 switches between: anything else goes into `first`, and text already in `first` goes into `second`.
+public struct TranslationPair: Equatable, Sendable {
+    public let first: TranslationLanguage
+    public let second: TranslationLanguage
+
+    /// `.auto` follows this Mac: its preferred language first, then English (or, for an English reader, the next language they use).
+    public init(
+        first: TranslationLanguage = .auto,
+        second: TranslationLanguage = .auto,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) {
+        let own = preferredLanguages.compactMap(TranslationLanguage.init(languageCode:))
+        let first = first == .auto ? own.first ?? .en : first
+        self.first = first
+        self.second = second != .auto && second != first
+            ? second
+            : ([.en] + own + [.zhHans]).first { !$0.isSameLanguage(asCode: first.rawValue) } ?? .en
+    }
+
+    func target(forDetected code: String) -> TranslationLanguage {
+        first.isSameLanguage(asCode: code) && TranslationLanguage(languageCode: code) != second ? second : first
     }
 }
 
@@ -770,6 +808,14 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
     /// nil = follow the default AI connection. Optional, so settings saved before these existed still decode.
     public var linkedAPIProviderID: String?
     public var linkedModel: String?
+    /// How this engine appears under the main result while another engine is the main one. nil = not at all.
+    public var comparison: ComparisonTrigger?
+
+    public enum ComparisonTrigger: String, Codable, CaseIterable, Sendable {
+        /// A closed row that costs nothing until it is opened.
+        case onDemand = "on_demand"
+        case always
+    }
 
     public static var defaultCustomPrompt: String {
         L(
@@ -1002,18 +1048,28 @@ public enum TranslationServiceRouter {
         return own ?? (isSure || detected.script != .latin ? detected : Locale.Language(identifier: "en"))
     }
 
-    public static func resolveEffectiveTarget(for text: String, requestedTarget: TranslationLanguage) -> (detectedCode: String, target: TranslationLanguage) {
-        let detected = detectLanguage(of: text)
-        if requestedTarget == .auto {
-            return (detected.code, detected.isChinese ? .en : .zhHans)
-        }
-        return (detected.code, requestedTarget)
+    /// `source`: what the user says the text is in, when the guess was wrong; `.auto` guesses, leaning towards `pair` for
+    /// text too short to tell, because the guess decides which way to translate.
+    public static func resolveEffectiveTarget(
+        for text: String,
+        requestedTarget: TranslationLanguage,
+        pair: TranslationPair = TranslationPair(),
+        source: TranslationLanguage = .auto
+    ) -> (detectedCode: String, target: TranslationLanguage) {
+        let language = source != .auto
+            ? AppleTranslation.language(source)
+            : likelyLanguage(of: String(text.prefix(4000)), preferredLanguages: [pair.first.rawValue, pair.second.rawValue])
+        let base = language.languageCode?.identifier ?? "en"
+        let code = base == "zh" ? "zh-" + (language.script?.identifier ?? "Hans") : base
+        return (code, requestedTarget == .auto ? pair.target(forDetected: code) : requestedTarget)
     }
 
     /// `onPartial`: all the text so far, while an AI engine is still writing. Other engines answer in one piece.
     public static func translate(
         text: String,
         targetLanguage: TranslationLanguage,
+        pair: TranslationPair = TranslationPair(),
+        source: TranslationLanguage = .auto,
         provider: TranslationProviderConfig,
         preferredAIRoute: PreferredAIDefaultRoute = .autoCLI,
         cliConfigs: [CLIToolConfig],
@@ -1027,19 +1083,19 @@ public enum TranslationServiceRouter {
         guard provider.isConfigured(preferredAIRoute: preferredAIRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID) else {
             throw NSError(domain: "PopAllInOne.Translate", code: 428, userInfo: [NSLocalizedDescriptionKey: L("Translation engine \"\(provider.displayName)\" is not configured. Enter its endpoint, API key, or AI channel in Settings.", "翻译引擎「\(provider.displayName)」尚未完成配置，请先在设置中填写接口地址、密钥或 AI 通道")])
         }
-        let resolved = resolveEffectiveTarget(for: text, requestedTarget: targetLanguage)
+        let resolved = resolveEffectiveTarget(for: text, requestedTarget: targetLanguage, pair: pair, source: source)
         let effTarget = resolved.target
 
         let output: String
         switch provider.kind {
         case .googleWeb:
-            output = try await translateViaGoogleGTX(text: text, target: effTarget, baseURL: provider.endpointURL)
+            output = try await translateViaGoogleGTX(text: text, source: source, target: effTarget, baseURL: provider.endpointURL)
 
         case .apple:
-            output = try await AppleTranslation.translate(text, to: effTarget)
+            output = try await AppleTranslation.translate(text, from: Locale.Language(identifier: resolved.detectedCode), to: effTarget)
 
         case .deepL:
-            output = try await translateViaDeepL(text: text, target: effTarget, provider: provider)
+            output = try await translateViaDeepL(text: text, source: source, target: effTarget, provider: provider)
 
         case .customHTTP:
             output = try await translateViaCustomHTTP(text: text, fromCode: resolved.detectedCode, target: effTarget, provider: provider)
@@ -1048,7 +1104,9 @@ public enum TranslationServiceRouter {
             output = try await translateViaAI(
                 text: text,
                 target: effTarget,
-                promptTemplate: provider.customPrompt,
+                // The local model only knows its own prompt; the others are told when the user corrected the source language.
+                promptTemplate: source == .auto || provider.linkedModel == TranslationProviderConfig.hyMTModel ? provider.customPrompt
+                    : L("The source text is in \(source.promptName).", "原文语言：\(source.promptName)。") + "\n" + provider.customPrompt,
                 linkedAPI: provider.linkedAPI(in: apiProviders),
                 preferredAIRoute: preferredAIRoute,
                 cliConfigs: cliConfigs,
@@ -1070,12 +1128,12 @@ public enum TranslationServiceRouter {
     static let googleEndpoint = "https://clients5.google.com/translate_a/t"
     static let legacyGoogleEndpoint = "https://translate.googleapis.com/translate_a/single"
 
-    private static func translateViaGoogleGTX(text: String, target: TranslationLanguage, baseURL: String) async throws -> String {
+    private static func translateViaGoogleGTX(text: String, source: TranslationLanguage, target: TranslationLanguage, baseURL: String) async throws -> String {
         let base = (baseURL.isEmpty || baseURL == legacyGoogleEndpoint) ? googleEndpoint : baseURL
         var comps = URLComponents(string: base)
         comps?.queryItems = [
             URLQueryItem(name: "client", value: base == googleEndpoint ? "dict-chrome-ex" : "gtx"),
-            URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "sl", value: source.rawValue),
             URLQueryItem(name: "tl", value: target.rawValue),
             URLQueryItem(name: "dt", value: "t")
         ]
@@ -1111,7 +1169,7 @@ public enum TranslationServiceRouter {
         return segments.isEmpty ? nil : segments.joined()
     }
 
-    private static func translateViaDeepL(text: String, target: TranslationLanguage, provider: TranslationProviderConfig) async throws -> String {
+    private static func translateViaDeepL(text: String, source: TranslationLanguage, target: TranslationLanguage, provider: TranslationProviderConfig) async throws -> String {
         if let bound = KeychainStore.boundHostMismatch(for: provider.id, destination: provider.endpointURL) {
             throw NSError(domain: "PopAllInOne.Translate", code: 401, userInfo: [NSLocalizedDescriptionKey: L("Credential for \(provider.displayName) is bound to \(bound). Re-save your DeepL Auth Key.", "\(provider.displayName) 的密钥只发往 \(bound)，请重新保存 DeepL Auth Key")])
         }
@@ -1134,10 +1192,9 @@ public enum TranslationServiceRouter {
         req.timeoutInterval = 18
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "text": [text],
-            "target_lang": target.deepLCode
-        ])
+        var body: [String: Any] = ["text": [text], "target_lang": target.deepLCode]
+        if source != .auto { body["source_lang"] = String(source.deepLCode.prefix(2)) } // sources have no script: ZH, EN…
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

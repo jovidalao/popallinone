@@ -224,6 +224,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
     case toggleSelectionPopup = "toggle_selection_popup"
     case openSettings = "open_settings"
     case repeatLastOCR = "repeat_last_ocr"
+    case translate = "translate"
+    case translateReplace = "translate_replace"
 
     public var id: String { rawValue }
 
@@ -238,6 +240,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .toggleSelectionPopup: return L("Pause / Resume Auto-Popup", "暂停 / 恢复自动弹出")
         case .openSettings: return L("Open Settings", "打开设置")
         case .repeatLastOCR: return L("Re-extract Last Region", "重新识别上一区域")
+        case .translate: return L("Translate", "翻译")
+        case .translateReplace: return L("Translate and Replace", "翻译并替换")
         }
     }
 
@@ -252,6 +256,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .toggleSelectionPopup: return L("Temporarily pause or resume showing the Action Bar on mouse selection.", "临时暂停鼠标选中文字时自动弹出动作栏，再按一次恢复")
         case .openSettings: return L("Open PopAllInOne Settings from any app.", "从任意 App 直接打开设置窗口")
         case .repeatLastOCR: return L("Re-run OCR on the last highlighted screen region; resets if displays or active app change.", "对上次涂抹的位置重新截屏提取文字；显示器或前台 App 切换后需重新涂抹")
+        case .translate: return L("Translate the selected text; with nothing selected, open an empty window to type in.", "翻译选中的文字；没有选中文字时，打开空白翻译窗供你输入")
+        case .translateReplace: return L("Write in your language: the selected text is replaced by its translation, without opening a window.", "先用母语写，再把选中的文字直接换成译文，不弹窗口")
         }
     }
 
@@ -266,6 +272,8 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .toggleSelectionPopup: return "cursorarrow.click.2"
         case .openSettings: return "gearshape"
         case .repeatLastOCR: return "arrow.clockwise.circle"
+        case .translate: return "character.bubble"
+        case .translateReplace: return "arrow.left.arrow.right"
         }
     }
 

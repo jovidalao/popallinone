@@ -59,7 +59,9 @@ public final class AppSettings: ObservableObject {
 
         public var translationProviders: [TranslationProviderConfig] = TranslationProviderConfig.defaultProviders
         public var activeTranslationProviderID: String = "trans.google"
+        /// The user's first language; the key predates the second one. `.auto` follows the Mac's preferred languages.
         public var defaultTranslationTarget: TranslationLanguage = .auto
+        public var secondTranslationLanguage: TranslationLanguage = .auto
 
         public var searchEngines: [SearchEngineConfig] = SearchEngineConfig.defaultEngines
         public var activeSearchEngineID: String = "search.google"
@@ -186,6 +188,7 @@ public final class AppSettings: ObservableObject {
             translationProviders = (try? c.decodeIfPresent([TranslationProviderConfig].self, forKey: .translationProviders)) ?? d.translationProviders
             activeTranslationProviderID = (try? c.decodeIfPresent(String.self, forKey: .activeTranslationProviderID)) ?? d.activeTranslationProviderID
             defaultTranslationTarget = (try? c.decodeIfPresent(TranslationLanguage.self, forKey: .defaultTranslationTarget)) ?? d.defaultTranslationTarget
+            secondTranslationLanguage = (try? c.decodeIfPresent(TranslationLanguage.self, forKey: .secondTranslationLanguage)) ?? d.secondTranslationLanguage
             let migratedSearchV2 = (try? c.decodeIfPresent(Bool.self, forKey: .hasMigratedSearchEnginesV2)) ?? false
             var decodedSearch = (try? c.decodeIfPresent([SearchEngineConfig].self, forKey: .searchEngines)) ?? d.searchEngines
             var decodedActiveSearch = (try? c.decodeIfPresent(String.self, forKey: .activeSearchEngineID)) ?? d.activeSearchEngineID
@@ -368,6 +371,7 @@ public final class AppSettings: ObservableObject {
     @Published public var translationProviders: [TranslationProviderConfig] { didSet { save() } }
     @Published public var activeTranslationProviderID: String { didSet { save() } }
     @Published public var defaultTranslationTarget: TranslationLanguage { didSet { save() } }
+    @Published public var secondTranslationLanguage: TranslationLanguage { didSet { save() } }
 
     @Published public var searchEngines: [SearchEngineConfig] { didSet { save() } }
     @Published public var activeSearchEngineID: String { didSet { save() } }
@@ -536,6 +540,7 @@ public final class AppSettings: ObservableObject {
         self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: loadedTrans)
         self.activeTranslationProviderID = loaded.activeTranslationProviderID
         self.defaultTranslationTarget = loaded.defaultTranslationTarget
+        self.secondTranslationLanguage = loaded.secondTranslationLanguage
         self.searchEngines = loaded.searchEngines.isEmpty ? SearchEngineConfig.defaultEngines : loaded.searchEngines
         self.activeSearchEngineID = loaded.activeSearchEngineID
         let speech = loaded.ttsProviders.droppingRetiredOpenAIPreset(activeID: loaded.activeTTSProviderID)
@@ -639,6 +644,10 @@ public final class AppSettings: ObservableObject {
         provider.isEnabled && provider.isConfigured(preferredAIRoute: preferredAIRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID)
     }
 
+    public var translationPair: TranslationPair {
+        TranslationPair(first: defaultTranslationTarget, second: secondTranslationLanguage)
+    }
+
     public var activeTranslationProvider: TranslationProviderConfig {
         // Never silently swap in another cloud translator; an unusable selection fails loudly when run.
         translationProviders.first(where: { $0.id == activeTranslationProviderID })
@@ -735,6 +744,7 @@ public final class AppSettings: ObservableObject {
         snapshot.translationProviders = translationProviders
         snapshot.activeTranslationProviderID = activeTranslationProviderID
         snapshot.defaultTranslationTarget = defaultTranslationTarget
+        snapshot.secondTranslationLanguage = secondTranslationLanguage
         snapshot.searchEngines = searchEngines
         snapshot.activeSearchEngineID = activeSearchEngineID
         snapshot.hasMigratedSearchEnginesV2 = true
@@ -1133,6 +1143,7 @@ public final class AppSettings: ObservableObject {
         self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: sanitizedTrans)
         self.activeTranslationProviderID = activeTrans
         self.defaultTranslationTarget = loaded.defaultTranslationTarget
+        self.secondTranslationLanguage = loaded.secondTranslationLanguage
         self.searchEngines = sanitizedSearch
         self.activeSearchEngineID = activeSearch
         self.ttsProviders = sanitizedTTS
