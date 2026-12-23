@@ -157,6 +157,7 @@ final class LiveFlowTests: XCTestCase {
         let image = try XCTUnwrap(NSImage(contentsOf: shot)), pixels = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let url = try XCTUnwrap(coordinator.recentCaptures.saveCGImage(pixels, prefix: "live"))
         StubProtocol.install { _ in ["data: {\"choices\":[{\"delta\":{\"content\":\"One answer for every line\"}}]}\n\n"] }
+        let before = coordinator.recentCaptures.items.count { $0.primaryKind == .image }
         let payload = CapturePayload(source: .brushLasso, imageURL: url, imageSize: CGSize(width: 720, height: 480), anchorRectOnScreen: .zero, screenFrame: NSScreen.screens[0].frame)
         coordinator.presentCapturedPayload(payload, image: image)
         let translate = try XCTUnwrap(coordinator.buildOrderedActions(for: payload).first { $0.id == "builtin.translate_image" })
@@ -165,7 +166,7 @@ final class LiveFlowTests: XCTestCase {
         try picture("card")
         let translated = try XCTUnwrap(coordinator.recentCaptures.items.first?.imageURL.flatMap(coordinator.recentCaptures.loadNSImage(at:)))
         try XCTUnwrap(translated.tiffRepresentation).write(to: folder.appendingPathComponent("translated.tiff"))
-        XCTAssertEqual(coordinator.recentCaptures.items.count { $0.primaryKind == .image }, 2, "The original stays")
+        XCTAssertEqual(coordinator.recentCaptures.items.count { $0.primaryKind == .image }, before + 2, "The original stays")
     }
 
     /// A selection in an editable place: a question of one's own, a rewrite put back in place, a spelling fix, reading aloud.
@@ -227,7 +228,7 @@ final class LiveFlowTests: XCTestCase {
         try reset()
         let player = TTSServicePlayer.shared
         coordinator.speak(String(repeating: "This is a rather long sentence. ", count: 6), near: CapturePayload(source: .mouseSelection, text: "", anchorRectOnScreen: CGRect(x: 500, y: 560, width: 80, height: 20), screenFrame: NSScreen.screens[0].frame))
-        try wait("the voice") { player.isPlaying }
+        try wait("the voice's strip") { self.panel(where: { $0.frame.height < 80 }) != nil }
         pump(0.6)
         try picture("speech", after: 0)
         player.togglePause()
@@ -236,9 +237,15 @@ final class LiveFlowTests: XCTestCase {
         player.setSpeed(1.5)
         pump(0.5)
         XCTAssertTrue(player.isPlaying, "A new speed goes on from the same sentence")
+        XCTAssertNotNil(panel(where: { $0.frame.height < 80 }), "… and the strip stays")
+        try picture("speech-faster", after: 0)
         player.setSpeed(1)
+        pump(0.3)
         player.stop()
         try wait("the strip to go") { self.panel(where: { $0.frame.height < 80 }) == nil }
+        coordinator.speak("Done.", near: CapturePayload(source: .mouseSelection, text: "", anchorRectOnScreen: CGRect(x: 500, y: 560, width: 80, height: 20), screenFrame: NSScreen.screens[0].frame))
+        XCTAssertNotNil(panel(where: { $0.frame.height < 80 }))
+        try wait("the end of the text", seconds: 8) { self.panel(where: { $0.frame.height < 80 }) == nil && !player.isPlaying }
     }
 
     /// The card's one entry leads to the editor; ↩ puts the annotated image on the card, Esc leaves everything as it was.
@@ -254,6 +261,7 @@ final class LiveFlowTests: XCTestCase {
         coordinator.openAnnotationEditor(for: payload, image: image, detected: [])
         let editor = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame.width > ImageAnnotationEditorView.minWidth && $0 is FloatingTransientPanel })
         try wait("the keyboard") { editor.isKeyWindow }
+        pump(0.3) // until the window server knows the window; before that a drag lands below it
         let top = NSScreen.screens[0].frame.height, middle = CGPoint(x: editor.frame.midX, y: top - editor.frame.midY)
         func drag(_ from: CGPoint, _ to: CGPoint) {
             for (type, at) in [(CGEventType.leftMouseDown, from), (.leftMouseDragged, CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)), (.leftMouseDragged, to), (.leftMouseUp, to)] {
@@ -268,11 +276,30 @@ final class LiveFlowTests: XCTestCase {
         key(36, "\r")
         try wait("the annotated card") { self.coordinator.recentCaptures.items.first?.imageURL?.lastPathComponent.hasPrefix("live") == false }
         XCTAssertFalse(editor.isVisible)
+        let annotated = try XCTUnwrap(coordinator.recentCaptures.items.first?.imageURL.flatMap(coordinator.recentCaptures.loadNSImage(at:)))
+        XCTAssertEqual(try changedBands(image, annotated), 2, "The arrow and the box below it")
         try picture("annotated-card")
         coordinator.closeTopImageCardExplicitly()
     }
 
     // MARK: - Helpers
+
+    /// How many separate horizontal bands of an image were drawn on.
+    private func changedBands(_ old: NSImage, _ new: NSImage) throws -> Int {
+        let width = 720, height = 480
+        func pixels(_ image: NSImage) throws -> [UInt8] {
+            let picture = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            try bytes.withUnsafeMutableBytes {
+                let context = try XCTUnwrap(CGContext(data: $0.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return bytes
+        }
+        let a = try pixels(old), b = try pixels(new)
+        let rows = (0..<height).map { row in (row * width * 4..<(row + 1) * width * 4).contains { abs(Int(a[$0]) - Int(b[$0])) > 60 } }
+        return rows.indices.count { rows[$0] && ($0 == 0 || !rows[$0 - 1]) }
+    }
 
     /// A small separate app with one text view, so that no document of the user is involved.
     private func openEditor() throws {
@@ -286,6 +313,12 @@ final class LiveFlowTests: XCTestCase {
         class Editor: NSTextView { override func keyDown(with event: NSEvent) { if event.keyCode == 53 { window?.title = "Esc" }; super.keyDown(with: event) } }
         let view = Editor(frame: window.contentView!.bounds)
         view.isRichText = false
+        view.allowsUndo = true
+        let edit = NSMenuItem()
+        edit.submenu = NSMenu(title: "Edit")
+        edit.submenu!.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        app.mainMenu = NSMenu()
+        app.mainMenu!.addItem(edit)
         view.font = .systemFont(ofSize: 18)
         view.textContainerInset = CGSize(width: 16, height: 16)
         window.contentView = view
