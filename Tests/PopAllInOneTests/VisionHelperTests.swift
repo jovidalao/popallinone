@@ -43,13 +43,35 @@ final class VisionHelperTests: XCTestCase {
         let image = try XCTUnwrap(Self.textImage("PopAllInOne 2026"))
         let kinds = [
             VisionOCRService.strokeTextOptions(languages: ["en-US"], accurate: true), SensitiveImageDetector.textOptions,
-            .init(languages: ["zh-Hans", "ja-JP"], accurate: true, languageCorrection: true, automaticLanguage: true, characterBoxes: false)
+            VisionOCRService.fullImageOptions(languages: ["zh-Hans", "ja-JP"], accurate: true, tables: true)
         ]
         let failures = NSMutableArray(), lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: kinds.count) { i in
             do { _ = try VisionHelperClient.perform(text: kinds[i], on: image) } catch { lock.withLock { failures.add("\(i): \(error)") } }
         }
         XCTAssertEqual(failures.count, 0, "\(failures)")
+    }
+
+    /// Line by line, Vision reads this column after column.
+    func testTableInScreenshotKeepsItsRows() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("Table recognition needs macOS 26") }
+        let rows = [["产品", "Units", "收入"], ["键盘 K3", "1,204", "¥361,200"], ["鼠标 M2", "860", "¥103,200"]]
+        let image = try XCTUnwrap(Self.image(width: 900, height: 420) { ctx in
+            Self.draw("季度销售汇总", at: CGPoint(x: 40, y: 350), size: 30)
+            for (r, row) in rows.enumerated() {
+                for (c, cell) in row.enumerated() {
+                    let box = CGRect(x: 40 + c * 260, y: 250 - r * 60, width: 260, height: 60)
+                    ctx.stroke(box)
+                    Self.draw(cell, at: CGPoint(x: box.minX + 16, y: box.minY + 16), size: 24)
+                }
+            }
+            Self.draw("以上数据截至十二月", at: CGPoint(x: 40, y: 40), size: 24)
+        })
+        // Spaces between Chinese and Latin letters come and go with the recognizer.
+        XCTAssertEqual(
+            try VisionOCRService.recognizeAllText(in: image, tables: true).replacingOccurrences(of: " ", with: ""),
+            (["季度销售汇总"] + rows.map { $0.joined(separator: "\t") } + ["以上数据截至十二月"]).joined(separator: "\n").replacingOccurrences(of: " ", with: "")
+        )
     }
 
     /// The screenshot card gets the pixels already in memory: they must match the PNG it used to read back.
@@ -66,16 +88,24 @@ final class VisionHelperTests: XCTestCase {
     }
 
     private static func textImage(_ text: String) -> CGImage? {
+        image(width: 480, height: 80) { _ in draw(text, at: CGPoint(x: 24, y: 20), size: 32) }
+    }
+
+    private static func draw(_ text: String, at point: CGPoint, size: CGFloat) {
+        (text as NSString).draw(at: point, withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.systemBlue])
+    }
+
+    private static func image(width: Int, height: Int, draw: (CGContext) -> Void) -> CGImage? {
         guard let ctx = CGContext(
-            data: nil, width: 480, height: 80, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: 480, height: 80))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        (text as NSString).draw(at: CGPoint(x: 24, y: 20), withAttributes: [.font: NSFont.systemFont(ofSize: 32), .foregroundColor: NSColor.systemBlue])
+        draw(ctx)
         return ctx.makeImage()
     }
 }

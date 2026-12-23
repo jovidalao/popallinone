@@ -87,18 +87,22 @@ PopAllInOne/
 │       │   ├── AXService.swift                # Off-main-thread serial AX queue (150ms timeout), 3-tier selection extractor, SafeTextReplacer
 │       │   ├── HotKeyManager.swift            # Carbon global hotkeys (conflict detection, system shortcut checks, recording suspension)
 │       │   ├── LoginShellPathResolver.swift   # Async `zsh +o monitor -ilc` PATH resolver (~0.2s without SIGTTOU hangs)
+│       │   ├── AppleTranslation.swift         # Built-in offline translator (macOS 26+) and its language download prompt
 │       │   ├── ServiceProviders.swift         # Customizable routers: OCR, Translation, Search, Custom Desktop AI, TTS, deadlock-free CLI runner
-│       │   ├── NoteIntegrationService.swift   # Notes targets: Apple Notes (parameterized JXA), Obsidian, Notion REST API, Logseq, Bear, Local Markdown
-│       │   ├── WebClipService.swift           # Full-page article extractor and HTML-to-Markdown converter for URL note saves
+│       │   ├── NoteIntegrationService.swift   # Notes targets: Apple Notes (parameterized JXA), Obsidian, Notion REST API (2025-09-03, data sources, image upload), Logseq, Bear, Local Markdown
+│       │   ├── WebClipService.swift           # Loads a page off screen and runs the bundled Defuddle (Services/Defuddle) in an isolated JS world: article as Markdown for URL note saves
 │       │   ├── AgentAccess.swift              # App-side Unix socket server for external AI agents: per-call permission checks, redaction, audit log
 │       │   ├── AgentSetup.swift               # Installs shared Agent Skill (~/.agents/skills/popallinone) and updates project AGENTS.md blocks
-│       │   └── SmartContentDetector.swift     # 16+ local offline semantic detectors (URLs, JSON, JWT, timestamps, math, cron, code/errors, etc.)
+│       │   ├── SmartContentDetector.swift     # 16+ local offline semantic detectors (URLs, JSON, JWT, timestamps, math, cron, code/errors, etc.)
+│       │   ├── EntityDetector.swift           # Dates, addresses, flights, parcels, units via DataDetection (macOS 26+), with the limits that keep it quiet
+│       │   ├── ShortcutActions.swift          # What the Shortcuts actions do (declared in Sources/PopAllInOne/ShortcutIntents.swift)
+│       │   └── AppUpdater.swift               # Sparkle; active only in published builds that carry the public key
 │       ├── Brush/
 │       │   ├── StrokeClassifier.swift         # Real-time geometric stroke classifier (highlight/underline vs closed/semi-closed circle lasso)
 │       │   ├── BrushOverlayController.swift   # Single-press Screen Brush overlay, edge glow, smooth Bezier stardust trail, settlement scan animation
 │       │   ├── VisionHelperClient.swift       # Subprocess client for PopAllInOneVisionHelper (prewarmed stdin/stdout BGRA frame IPC)
 │       │   ├── VisionOCRService.swift         # Character-box hit testing, underline upward offset pickup, small-ROI 2x upscaling, QR detection
-│       │   └── SensitiveImageDetector.swift   # Two-pass OCR (Chinese, then English) + face + barcode + NSDataDetector scanner for secrets, OTPs, IDs, and bank cards
+│       │   └── SensitiveImageDetector.swift   # Two-pass OCR (Chinese, then English) + face + barcode + NSDataDetector scanner for secrets, recovery phrases, OTPs, IDs, passports, plates, addresses, bank cards and accounts
 │       ├── AI/
 │       │   ├── AIActionRecognizer.swift       # Optional non-blocking intent recognizer for the Smart slot (secret-guarded)
 │       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)
@@ -178,7 +182,8 @@ PopAllInOne/
   3. **`ScreenCaptureKit` `CGImage` pixel coordinates**: Origin at the **top-left** of the captured display, scaled by `backingScaleFactor` (2x Retina). View point `(vx, vy)` (bottom-left origin) to pixel: `px = vx * scaleX`, `py = (screen.height - vy) * scaleY`.
   4. **Apple `Vision` normalized `[0, 1]` coordinates**: Origin at the **bottom-left** of the input ROI image. To top-left ROI pixels: `x = box.minX * roiW`, `y = (1.0 - box.maxY) * roiH`.
 - **Out-of-Process Vision Isolation (`PopAllInOneVisionHelper`)**: Running Apple Vision once inside the main process permanently pins 60 to 100 MB of Espresso kernels and weights in resident memory. All Apple Vision requests therefore run in short-lived `Contents/MacOS/PopAllInOneVisionHelper` child processes via `VisionHelperClient` (JSON header + raw BGRA bytes over `stdin`, JSON results over `stdout`, exit after one request). **Never `import Vision` inside `PopAllInOneCore`**, and never call Vision in the main process (sharing the `com.apple.e5rt.e5bundlecache` across two binary identities triggers 12 to 25s model recompilations). When Apple Vision is active, `BrushOverlayController` prewarms a helper with matching `strokeTextOptions`; canceling closes `stdin` cleanly (`dropPrewarmed`) without `SIGKILL` so any first-run model compilation finishes cleanly.
-- **One-Time Model Compile**: macOS compiles a text model per kind of request (with and without language correction) once per app build and OS version, 12 to 14s each on M5. Compiles that overlap **all fail** with `CRImageReaderError`, even in separate processes, and one capture starts several recognitions at once. `VisionHelperClient` therefore runs each kind alone until it has worked once (`firstRun`), and `compileModels` does both compiles in the background 3s after launch. The model cache belongs to the executable name: running tests from two checkouts at once makes them evict each other and fail.
+- **Tables**: Extract Text (`recognizeAllText(tables: true)`, macOS 26+) also runs `RecognizeDocumentsRequest`, after the text request and never beside it. Only its tables are used, as tab-separated rows in place of the lines inside them; its running text joins lines and misreads more than `VNRecognizeTextRequest`. Automatic language detection stays off there because it misreads `¥` and `"`.
+- **One-Time Model Compile**: macOS compiles a text model per kind of request (with and without language correction, and with tables) once per app build and OS version, 12 to 14s each on M5. Compiles that overlap **all fail** with `CRImageReaderError`, even in separate processes, and one capture starts several recognitions at once. `VisionHelperClient` therefore runs each kind alone until it has worked once (`firstRun`), and `compileModels` does these compiles in the background 3s after launch. The model cache belongs to the executable name: running tests from two checkouts at once makes them evict each other and fail.
 
 ### 3.5 Shell `$PATH`, CLI Sandboxing, and `.paio` Plugin Security
 
@@ -202,6 +207,7 @@ PopAllInOne/
 - **Strict Typography & Icon Scale**: Font and icon sizes >= 8pt in `Sources/**/*.swift` must belong to `[10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 26, 32]` (`TypeScaleTests` enforces this). Use `PopPrimaryButtonStyle`, `PopSecondaryButtonStyle`, `PopInlineButtonStyle`, and `PopTactileButtonStyle` rather than system `.bordered` or `.plain`.
 - **History Index & Search**: `RecentCapturesStore` builds the display/search index off the main thread after a restore (~120ms for 2,000 items); `indexEntry` builds single entries on demand until then. Search compares folded, precomposed UTF-8 bytes (`HistoryItemIndex.matcher`), about 10x faster than `String.contains`.
 - **Partial AI Translations**: `TranslationServiceRouter.translate(onPartial:)` streams AI engines into the popover (main result, comparison, back-translation) at up to ~30 updates/s. `isTranslating` stays on, so copy, replace, speak, and save wait for the full text; canceled or failed requests clear the partial text.
+- **Translation Engines & Voices**: An AI engine with `linkedAPIProviderID` uses only that connection; if it is gone the engine reports it and never falls back to the default one. `trans.apple` is part of the system, so `addingAppleEngine` adds it to older settings, imports and synced configs. Engines that must be told the source language (Apple Translation, system voices) use `likelyLanguage`, not `detectLanguage`: short words are detected wrong. A system voice speaks only its own language, so never leave `utterance.voice` empty: an English voice reads Chinese as silence.
 - **Vendored KubaiIcons**: `Vendor/kubai-icons-swift` maps uncompressed `line.json` and decodes icons lazily on demand instead of decoding all 1,450 icons up front. `Scripts/bundle_app.sh` copies `KubaiIcons_KubaiIcons.bundle` into `Contents/Resources/`.
 
 ### 3.7 External AI Agent Bridge (`popagent`)

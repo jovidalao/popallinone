@@ -345,7 +345,7 @@ public final class AgentAccessService: ObservableObject {
 /// Applied to everything that leaves through the agent interface; there is no switch for it.
 enum AgentPrivacy {
     /// Wider than what the in-app AI menu asks about: there the user sees the text before sending, here nobody does.
-    static let categoryKinds = SensitiveImageDetector.secretCategoryKinds.union([.verificationCode, .nationalID, .bankCard])
+    static let categoryKinds = SensitiveImageDetector.secretCategoryKinds.union([.verificationCode, .nationalID, .passport, .bankCard, .iban])
 
     static func mask(_ text: String, ocr: Bool = true) -> String {
         SensitiveImageDetector.maskSecrets(in: text, kinds: categoryKinds, ocr: ocr).masked

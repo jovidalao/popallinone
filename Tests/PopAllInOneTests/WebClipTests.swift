@@ -1,4 +1,5 @@
 import PopAllInOneAgentWire
+import WebKit
 import XCTest
 @testable import PopAllInOneCore
 
@@ -100,5 +101,36 @@ final class WebClipTests: XCTestCase {
             XCTAssertEqual(ActionDescriptor.standardBuiltinActions.first { $0.id == "builtin.save_to_note" }?.title, "收藏")
         }
         XCTAssertFalse(ActionDescriptor.standardBuiltinActions.contains { $0.id == "builtin.web_clip" })
+    }
+
+    @MainActor
+    func testExtractorKeepsTheArticleWithItsFormulaAndDropsTheRest() async throws {
+        let config = WKWebViewConfiguration()
+        config.userContentController.addUserScript(WKUserScript(
+            source: WebClipService.defuddle, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000), configuration: config)
+        let text = String(repeating: "The roots of the equation follow from completing the square. ", count: 12)
+        view.loadHTMLString("""
+            <html><head><title>Roots</title></head><body><nav><a href="/a">Home</a> <a href="/b">Pricing</a></nav>
+            <article><h1>Roots</h1><p>\(text)</p>
+            <p><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">x=\\frac{-b}{2a}</annotation></semantics></math></p>
+            <pre><code class="language-swift">let a = 1</code></pre><p><img src="/p.png" width="600" height="400"> <a href="javascript:alert(1)">run</a></p></article>
+            <footer>Cookie settings</footer></body></html>
+            """, baseURL: URL(string: "https://example.com/post"))
+        var article: WebClipArticle?
+        for _ in 0..<100 where article == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            let json = try? await view.evaluateJavaScript(WebClipService.extractorScript, contentWorld: .defaultClient) as? String
+            article = json.flatMap { try? JSONDecoder().decode(WebClipArticle.self, from: Data($0.utf8)) }.flatMap { $0.textLength > 0 ? $0 : nil }
+        }
+        let clip = try XCTUnwrap(article)
+        XCTAssertTrue(clip.markdown.contains(#"\frac{-b}{2a}"#), clip.markdown)
+        XCTAssertTrue(clip.contentHTML.contains(#"<tt>x=\frac{-b}{2a}</tt>"#), clip.contentHTML)
+        XCTAssertTrue(clip.markdown.contains("```swift\nlet a = 1\n```"), clip.markdown)
+        XCTAssertEqual(clip.images, ["https://example.com/p.png"])
+        XCTAssertFalse((clip.markdown + clip.contentHTML).contains("Pricing"))
+        XCTAssertFalse((clip.markdown + clip.contentHTML).contains("Cookie settings"))
+        XCTAssertFalse(clip.contentHTML.contains("javascript:"))
     }
 }

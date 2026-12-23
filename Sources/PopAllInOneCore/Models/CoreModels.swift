@@ -452,6 +452,12 @@ public struct SmartDetectionPreferences: Codable, Equatable {
         get { aiRecognition ?? .onDevice }
         set { aiRecognition = newValue }
     }
+    /// Optional for the same reason.
+    public var detectEntities: Bool?
+    public var detectsEntities: Bool {
+        get { detectEntities ?? true }
+        set { detectEntities = newValue }
+    }
 
     public init() {}
 }
@@ -750,6 +756,30 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
         self.requiresAPIKey = requiresAPIKey
     }
 
+    /// Earlier defaults whose service has shut the model down or announced the date. A saved connection still on one moves
+    /// to today's default. Decoding is the one place local settings, backups and iCloud all pass through.
+    private static let retiredDefaults = [
+        "api.openai": "gpt-4.1-mini", "api.anthropic": "claude-sonnet-4-0",
+        "api.gemini": "gemini-2.5-flash", "api.deepseek": "deepseek-chat"
+    ]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        protocolKind = try c.decode(APIProtocolKind.self, forKey: .protocolKind)
+        baseURL = try c.decode(String.self, forKey: .baseURL)
+        model = try c.decode(String.self, forKey: .model)
+        supportsVision = try c.decode(Bool.self, forKey: .supportsVision)
+        requiresAPIKey = try c.decode(Bool.self, forKey: .requiresAPIKey)
+        // A gateway behind the same entry may still serve the old name, so only the service's own address counts.
+        if model == Self.retiredDefaults[id], let current = Self.defaultProviders.first(where: { $0.id == id }),
+           URL(string: baseURL)?.host == URL(string: current.baseURL)?.host {
+            model = current.model
+            supportsVision = current.supportsVision
+        }
+    }
+
     /// Whether this API provider has a valid http(s) Base URL, a model name, and a matching Keychain key when required.
     public var isConfigured: Bool {
         guard isHTTPURLString(baseURL),
@@ -796,7 +826,7 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
             name: "OpenAI",
             protocolKind: .openAICompatible,
             baseURL: "https://api.openai.com/v1",
-            model: "gpt-4.1-mini",
+            model: "gpt-6-luna",
             supportsVision: true,
             requiresAPIKey: true
         ),
@@ -805,7 +835,7 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
             name: "Anthropic Claude",
             protocolKind: .anthropic,
             baseURL: "https://api.anthropic.com/v1",
-            model: "claude-sonnet-4-0",
+            model: "claude-haiku-5-5",
             supportsVision: true,
             requiresAPIKey: true
         ),
@@ -814,7 +844,7 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
             name: "Google Gemini",
             protocolKind: .gemini,
             baseURL: "https://generativelanguage.googleapis.com/v1beta",
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             supportsVision: true,
             requiresAPIKey: true
         ),
@@ -823,8 +853,8 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
             name: "DeepSeek",
             protocolKind: .openAICompatible,
             baseURL: "https://api.deepseek.com/v1",
-            model: "deepseek-chat",
-            supportsVision: false,
+            model: "deepseek-flash",
+            supportsVision: true,
             requiresAPIKey: true
         ),
         APIProviderConfig(
@@ -832,7 +862,7 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
             name: "Local Ollama",
             protocolKind: .openAICompatible,
             baseURL: "http://127.0.0.1:11434/v1",
-            model: "qwen2.5vl:latest",
+            model: "qwen3-vl:8b",
             supportsVision: true,
             requiresAPIKey: false
         )

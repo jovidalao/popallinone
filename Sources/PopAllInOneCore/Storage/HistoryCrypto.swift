@@ -158,7 +158,8 @@ public enum HistoryEnvelope {
 // MARK: - Envelope Key Management for E2EE iCloud Sync (DEK + PBKDF2 KEK + Recovery Key)
 
 public enum HistorySyncCrypto {
-    public static let defaultPBKDF2Iterations: UInt32 = 210_000
+    /// OWASP's figure for PBKDF2-SHA256. Each manifest stores its own count, so older passphrases still open.
+    public static let defaultPBKDF2Iterations: UInt32 = 600_000
     private static let fingerprintDomain = Data("POP-HISTORY-DEK-FINGERPRINT-V1:".utf8)
     private static let wrapAAD = Data("POP-HISTORY-DEK-WRAP-V1".utf8)
     private static let base32Alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ") // Crockford Base32

@@ -43,217 +43,81 @@ public enum WebClipService {
         return article
     }
 
+    /// Finds the article and writes it as Markdown, formulas included: https://github.com/kepano/defuddle, release 0.19.13,
+    /// file `dist/index.full.js` unchanged.
+    static let defuddle = Bundle.module.url(forResource: "defuddle", withExtension: "js", subdirectory: "Defuddle")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+
+    /// `parse()`, never `parseAsync()`: the latter may send the page's address to other services.
     static let extractorScript = #"""
 (() => {
+  const page = new Defuddle(document, { url: location.href, separateMarkdown: true, useAsync: false }).parse();
+  const body = new DOMParser().parseFromString(page.content || '', 'text/html').body;
   const abs = (u) => { try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } };
-  const meta = (...names) => {
-    for (const n of names) {
-      const el = document.querySelector(`meta[property="${n}"],meta[name="${n}"],meta[itemprop="${n}"]`);
-      const v = el && (el.getAttribute('content') || '').trim();
-      if (v) return v;
-    }
-    return '';
-  };
-  const textLen = (el) => (el.innerText || el.textContent || '').trim().length;
-  const NOISE = /(^|[\s_-])(comment|share|social|related|recommend|promo|sidebar|footer|nav|menu|subscribe|newsletter|cookie|banner|advert|ad-|popup|modal|breadcrumb)/i;
-
-  // Pick the container: the longest <article>, else main, else the block with the most paragraph text.
-  let root = null;
-  const articles = [...document.querySelectorAll('article')].filter(a => textLen(a) > 200);
-  if (articles.length) root = articles.sort((a, b) => textLen(b) - textLen(a))[0];
-  if (!root) root = document.querySelector('main, [role="main"]');
-  if (!root || textLen(root) < 200) {
-    const scores = new Map();
-    for (const p of document.querySelectorAll('p, pre, li')) {
-      const len = textLen(p);
-      if (len < 25) continue;
-      let el = p.parentElement, w = 1;
-      for (let d = 0; el && d < 3; d++, el = el.parentElement, w /= 2) scores.set(el, (scores.get(el) || 0) + len * w);
-    }
-    let best = null, bestScore = 0;
-    for (const [el, s] of scores) if (s > bestScore) { best = el; bestScore = s; }
-    root = best || document.body;
-  }
-
-  const skip = (el) => {
-    const tag = el.tagName;
-    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|NAV|FOOTER|ASIDE|FORM|BUTTON|INPUT|SELECT|TEXTAREA|IFRAME|SVG|CANVAS|DIALOG)$/.test(tag)) return true;
-    if (el.getAttribute('aria-hidden') === 'true' || el.hidden) return true;
-    if (tag !== 'ARTICLE' && el !== root && NOISE.test(((el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || '') + ' ' + (el.id || ''))) return true;
-    const cs = getComputedStyle(el);
-    return cs.display === 'none' || cs.visibility === 'hidden';
-  };
-  const imgSrc = (img) => {
-    const srcset = img.getAttribute('srcset') || '';
-    const best = srcset.split(',').map(s => s.trim().split(/\s+/)).filter(p => p[0])
-      .sort((a, b) => (parseFloat(b[1]) || 0) - (parseFloat(a[1]) || 0))[0];
-    const raw = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || (best && best[0]) || '';
-    return raw.startsWith('data:') ? '' : abs(raw);
-  };
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const STOP = /^(keep reading|related|read more|more from|recommended|you (may|might) also like|more stories|相关阅读|推荐阅读|延伸阅读|相关文章|猜你喜欢)/i;
-  const hasH1 = !!root.querySelector('h1');
-  let state;
-  const reset = () => { state = { started: !hasH1, stopped: false }; };
-  // Returns true when this node must be dropped because of the title / related-content cut.
-  const gate = (node) => {
-    if (state.stopped) return true;
-    if (/^H[1-6]$/.test(node.tagName)) {
-      if (!state.started && node.tagName === 'H1') { state.started = true; return true; }
-      if (STOP.test((node.innerText || '').trim())) { state.stopped = true; return true; }
-    }
-    return false;
-  };
   const images = [];
   const addImage = (u) => { if (u && !images.includes(u)) images.push(u); };
 
-  // ---------- Markdown ----------
-  const mdInline = (s) => s.replace(/\s+/g, ' ');
-  const md = (node, ctx) => {
-    if (state.stopped) return '';
-    if (node.nodeType === 3) return !state.started ? '' : ctx.pre ? node.nodeValue : mdInline(node.nodeValue).replace(/([*_`\[\]])/g, '\\$1');
-    if (node.nodeType !== 1 || skip(node) || gate(node)) return '';
-    if (!state.started && !node.querySelector('h1')) return '';
-    const tag = node.tagName;
-    const kids = (c = ctx) => [...node.childNodes].map(n => md(n, c)).join('');
-    switch (tag) {
-      case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': {
-        const t = kids().trim(); return t ? `\n\n${'#'.repeat(+tag[1])} ${t}\n\n` : '';
-      }
-      case 'P': case 'SECTION': case 'DIV': case 'ARTICLE': case 'MAIN': case 'HEADER': {
-        const t = kids(); return t.trim() ? `\n\n${t.trim()}\n\n` : '';
-      }
-      case 'BR': return ctx.pre ? '\n' : '  \n';
-      case 'HR': return '\n\n---\n\n';
-      case 'STRONG': case 'B': { const t = kids().trim(); return t ? `**${t}**` : ''; }
-      case 'EM': case 'I': { const t = kids().trim(); return t ? `*${t}*` : ''; }
-      case 'DEL': case 'S': { const t = kids().trim(); return t ? `~~${t}~~` : ''; }
-      case 'CODE': {
-        if (ctx.pre) return node.textContent;
-        const t = node.textContent; return t ? '`' + t.replace(/`/g, '\u02cb') + '`' : '';
-      }
-      case 'PRE': {
-        const code = node.querySelector('code');
-        const lang = ((code && code.className) || node.className || '').match(/(?:language|lang)-([\w+-]+)/);
-        const body = node.textContent.replace(/\n+$/, '');
-        return `\n\n\`\`\`${lang ? lang[1] : ''}\n${body}\n\`\`\`\n\n`;
-      }
-      case 'A': {
-        const t = kids().trim(); const href = abs(node.getAttribute('href') || '');
-        if (!t) return '';
-        return href && !href.startsWith('javascript:') ? `[${t}](${href})` : t;
-      }
-      case 'IMG': {
-        const src = imgSrc(node); if (!src) return '';
-        if ((node.naturalWidth && node.naturalWidth < 48) || (node.width && node.width < 48 && node.height < 48)) return '';
-        addImage(src);
-        return `![${(node.getAttribute('alt') || '').replace(/[\[\]\n]/g, ' ').trim()}](${src})`;
-      }
-      case 'PICTURE': { const img = node.querySelector('img'); return img ? md(img, ctx) : ''; }
-      case 'FIGURE': {
-        const parts = [...node.childNodes].filter(n => !(n.tagName === 'FIGCAPTION')).map(n => md(n, ctx)).join('').trim();
-        const cap = node.querySelector('figcaption'); const capText = cap ? cap.innerText.trim() : '';
-        return `\n\n${parts}${capText ? `\n\n*${capText}*` : ''}\n\n`;
-      }
-      case 'VIDEO': {
-        const src = abs(node.getAttribute('src') || (node.querySelector('source') || { getAttribute: () => '' }).getAttribute('src') || '');
-        if (!src || src.startsWith('blob:')) return '';
-        const poster = node.getAttribute('poster') ? abs(node.getAttribute('poster')) : '';
-        return `\n\n<video src="${esc(src)}"${poster ? ` poster="${esc(poster)}"` : ''} controls></video>\n\n`;
-      }
-      case 'BLOCKQUOTE': {
-        const t = kids().trim(); return t ? '\n\n' + t.split('\n').map(l => '> ' + l).join('\n') + '\n\n' : '';
-      }
-      case 'UL': case 'OL': {
-        let i = 0; const depth = ctx.depth || 0;
-        const items = [...node.children].filter(li => li.tagName === 'LI' && !skip(li)).map(li => {
-          i++;
-          const bullet = tag === 'OL' ? `${i}. ` : '- ';
-          const body = [...li.childNodes].map(n => md(n, { ...ctx, depth: depth + 1 })).join('').trim().replace(/\n{2,}/g, '\n');
-          return body ? '  '.repeat(depth) + bullet + body : '';
-        }).filter(Boolean);
-        return items.length ? `\n\n${items.join('\n')}\n\n` : '';
-      }
-      case 'TABLE': {
-        const rows = [...node.querySelectorAll('tr')].map(tr => [...tr.children].map(c => mdInline(c.innerText).replace(/\|/g, '\\|').trim()));
-        if (!rows.length) return '';
-        const w = Math.max(...rows.map(r => r.length));
-        const line = (r) => '| ' + Array.from({ length: w }, (_, k) => r[k] || '').join(' | ') + ' |';
-        return '\n\n' + [line(rows[0]), line(Array(w).fill('---')), ...rows.slice(1).map(line)].join('\n') + '\n\n';
-      }
-      default: return kids();
-    }
-  };
-
-  // ---------- Clean HTML (Apple Notes) ----------
-  const html = (node, ctx) => {
-    if (state.stopped) return '';
-    if (node.nodeType === 3) return !state.started ? '' : esc(ctx.pre ? node.nodeValue : node.nodeValue.replace(/\s+/g, ' '));
-    if (node.nodeType !== 1 || skip(node) || gate(node)) return '';
-    if (!state.started && !node.querySelector('h1')) return '';
-    const tag = node.tagName;
-    const kids = (c = ctx) => [...node.childNodes].map(n => html(n, c)).join('');
+  // The few tags Apple Notes keeps.
+  const html = (node, pre) => {
+    if (node.nodeType === 3) return esc(pre ? node.nodeValue : node.nodeValue.replace(/\s+/g, ' '));
+    if (node.nodeType !== 1) return '';
+    const tag = node.tagName.toUpperCase();
+    const kids = () => [...node.childNodes].map(n => html(n, pre)).join('');
     const wrap = (t) => { const k = kids(); return k.trim() ? `<${t}>${k}</${t}>` : ''; };
     switch (tag) {
-      case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': return wrap(tag.toLowerCase());
-      case 'P': return wrap('p');
-      case 'SECTION': case 'DIV': case 'ARTICLE': case 'MAIN': case 'HEADER': { const k = kids(); return k.trim() ? `<div>${k}</div>` : ''; }
+      case 'SCRIPT': case 'STYLE': case 'TEMPLATE': case 'BUTTON': case 'INPUT': case 'SVG': case 'CANVAS': return '';
+      case 'H1': case 'H2': case 'H3': case 'H4': case 'H5': case 'H6': case 'P': case 'BLOCKQUOTE': case 'UL': case 'OL': case 'LI':
+        return wrap(tag.toLowerCase());
+      case 'SECTION': case 'DIV': case 'ARTICLE': case 'MAIN': case 'HEADER': case 'FIGURE': return wrap('div');
       case 'BR': return '<br>';
       case 'HR': return '<hr>';
       case 'STRONG': case 'B': return wrap('b');
       case 'EM': case 'I': return wrap('i');
       case 'DEL': case 'S': return wrap('s');
-      case 'CODE': return ctx.pre ? esc(node.textContent) : `<tt>${esc(node.textContent)}</tt>`;
+      case 'CODE': return pre ? esc(node.textContent) : `<tt>${esc(node.textContent)}</tt>`;
       case 'PRE': return `<pre style="font-family: Menlo, monospace">${esc(node.textContent.replace(/\n+$/, ''))}</pre>`;
+      case 'MATH': return `<tt>${esc(node.getAttribute('data-latex') || node.textContent)}</tt>`;
       case 'A': {
         const k = kids(); const href = abs(node.getAttribute('href') || '');
-        return href && !href.startsWith('javascript:') ? `<a href="${esc(href)}">${k}</a>` : k;
+        return /^(https?|mailto):/.test(href) ? `<a href="${esc(href)}">${k}</a>` : k;
       }
       case 'IMG': {
-        const src = imgSrc(node); if (!src) return '';
-        if ((node.naturalWidth && node.naturalWidth < 48) || (node.width && node.width < 48 && node.height < 48)) return '';
+        const src = abs(node.getAttribute('src') || '');
+        if (!/^https?:/.test(src)) return '';
         addImage(src);
         return `<img src="${esc(src)}" alt="${esc(node.getAttribute('alt') || '')}">`;
       }
-      case 'PICTURE': { const img = node.querySelector('img'); return img ? html(img, ctx) : ''; }
       case 'FIGCAPTION': { const k = kids(); return k.trim() ? `<p><i>${k}</i></p>` : ''; }
-      case 'FIGURE': return `<div>${kids()}</div>`;
-      case 'VIDEO': {
-        const src = abs(node.getAttribute('src') || (node.querySelector('source') || { getAttribute: () => '' }).getAttribute('src') || '');
-        if (!src || src.startsWith('blob:')) return '';
+      case 'IFRAME': case 'VIDEO': {
+        const source = node.querySelector('source');
+        const src = abs(node.getAttribute('src') || (source && source.getAttribute('src')) || '');
+        if (!/^https?:/.test(src)) return '';
         const poster = node.getAttribute('poster') ? abs(node.getAttribute('poster')) : '';
         if (poster) addImage(poster);
-        return `<div>${poster ? `<img src="${esc(poster)}" alt="">` : ''}<p><a href="${esc(src)}">▶ Watch video</a></p></div>`;
+        return `<div>${poster ? `<img src="${esc(poster)}" alt="">` : ''}<p><a href="${esc(src)}">▶ ${esc(src)}</a></p></div>`;
       }
-      case 'BLOCKQUOTE': return wrap('blockquote');
-      case 'UL': case 'OL': return wrap(tag.toLowerCase());
-      case 'LI': return wrap('li');
       case 'TABLE': {
-        const rows = [...node.querySelectorAll('tr')].map(tr => '<tr>' + [...tr.children].map(c => `<td>${esc(c.innerText.trim())}</td>`).join('') + '</tr>');
+        const rows = [...node.querySelectorAll('tr')].map(tr => '<tr>' + [...tr.children].map(c => `<td>${esc(c.textContent.trim())}</td>`).join('') + '</tr>');
         return rows.length ? `<table border="1">${rows.join('')}</table>` : '';
       }
       default: return kids();
     }
   };
 
-  const title = (meta('og:title', 'twitter:title') || (document.querySelector('h1') || {}).innerText || document.title || '').trim();
-  reset();
-  let markdown = md(root, {}).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  reset();
-  const contentHTML = html(root, {});
-  const time = document.querySelector('time[datetime]');
+  const contentHTML = html(body, false);
   return JSON.stringify({
-    title,
-    byline: meta('author', 'article:author', 'twitter:creator', 'parsely-author') || '',
-    published: meta('article:published_time', 'datePublished', 'pubdate', 'date') || (time ? time.getAttribute('datetime') : '') || '',
-    siteName: meta('og:site_name', 'application-name') || location.hostname,
-    excerpt: meta('og:description', 'description', 'twitter:description') || '',
-    leadImage: abs(meta('og:image', 'twitter:image') || ''),
+    title: (page.title || document.title || '').trim(),
+    byline: page.author || '',
+    published: page.published || '',
+    siteName: page.site || location.hostname,
+    excerpt: page.description || '',
+    leadImage: page.image ? abs(page.image) : '',
     url: location.href,
-    markdown,
+    markdown: (page.contentMarkdown || '').trim(),
     contentHTML,
     images,
-    textLength: textLen(root)
+    textLength: body.textContent.trim().length
   });
 })()
 """#
@@ -269,6 +133,10 @@ private final class WebClipLoader: NSObject, WKNavigationDelegate {
         config.websiteDataStore = .nonPersistent()
         config.preferences.inactiveSchedulingPolicy = .none
         config.mediaTypesRequiringUserActionForPlayback = .all
+        // A world of its own: the page can neither see nor change the extractor.
+        config.userContentController.addUserScript(WKUserScript(
+            source: WebClipService.defuddle, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 1800), configuration: config)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         webView.navigationDelegate = self
@@ -300,8 +168,8 @@ private final class WebClipLoader: NSObject, WKNavigationDelegate {
 
     private func extract(from webView: WKWebView) async -> WebClipArticle? {
         let json: String? = await withCheckedContinuation { continuation in
-            webView.evaluateJavaScript(WebClipService.extractorScript) { result, _ in
-                continuation.resume(returning: result as? String)
+            webView.evaluateJavaScript(WebClipService.extractorScript, in: nil, in: .defaultClient) { result in
+                continuation.resume(returning: (try? result.get()) as? String)
             }
         }
         guard let data = json?.data(using: .utf8) else { return nil }
@@ -331,6 +199,12 @@ private final class WebClipLoader: NSObject, WKNavigationDelegate {
                 "This link is a file download rather than a web page and cannot be clipped as an article",
                 "该链接不是网页（可能是下载文件），无法收藏正文"
             ))
+            decisionHandler(.cancel)
+            return
+        }
+        // Other error codes may still turn into the page, as a bot check does.
+        if navigationResponse.isForMainFrame, let code = (navigationResponse.response as? HTTPURLResponse)?.statusCode, [404, 410].contains(code) {
+            failure = NoteIntegrationError.executionFailed(L("This page no longer exists (HTTP \(code))", "网页不存在（HTTP \(code)）"))
             decisionHandler(.cancel)
             return
         }

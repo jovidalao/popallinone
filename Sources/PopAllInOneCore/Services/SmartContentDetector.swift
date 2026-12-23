@@ -130,8 +130,15 @@ public struct SmartContentAnalysis: Equatable, Sendable {
     public var isForeignToSystemLocale: Bool = false
     public var isReadingExcerpt: Bool = false
     public var dominantLanguageCode: String?
+    public var entity: DetectedEntity?
 
     public init() {}
+
+    /// Already recognised as something exact, so a date or a unit inside it means nothing.
+    fileprivate var isExactFormat: Bool {
+        url != nil || email != nil || existingLocalFileURL != nil || color != nil || timestampDate != nil || mathFormattedResult != nil
+            || prettyJSON != nil || decodedJWTMarkdown != nil || cronDescription != nil || cleanShellCommand != nil || isCodeOrError
+    }
 
     public var summaryTags: [String] {
         var tags: [String] = []
@@ -153,6 +160,7 @@ public struct SmartContentAnalysis: Equatable, Sendable {
         if singleLookupWord != nil { tags.append(L("Word", "单词")) }
         else if isForeignToSystemLocale { tags.append(L("Foreign Text", "外语文本")) }
         if isReadingExcerpt { tags.append(L("Excerpt", "文章摘录")) }
+        if let entity { tags.append(entity.summaryTag) }
         return tags
     }
 }
@@ -179,6 +187,18 @@ public enum SmartContentDetector {
         "me", "gov", "edu", "cc", "gg", "xyz", "to", "tv", "so", "pro",
         "tech", "cloud", "info", "jp", "uk", "de", "fr", "au", "ca", "hk", "tw", "kr", "sg"
     ]
+
+    /// `analyze` plus what only the system's asynchronous detector finds.
+    public static func analyzeFully(text: String?, preferences: SmartDetectionPreferences) async -> SmartContentAnalysis {
+        var result = analyze(text: text, preferences: preferences)
+        guard preferences.isEnabled, preferences.detectsEntities, !result.isExactFormat else { return result }
+        result.entity = await EntityDetector.detect(in: text)
+        if case .parcel = result.entity {
+            result.phoneNumber = nil
+            result.decodedBase64 = nil
+        }
+        return result
+    }
 
     public static func analyze(
         text: String?,

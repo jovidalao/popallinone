@@ -59,15 +59,17 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
   - Full **English** (primary/fallback) and **Simplified Chinese (`zh-Hans`)** interface and plugin documentation, following macOS preferred language by default with an instant override in **Settings > General > Language**.
 - **12+ Offline Smart Content Detectors**:
   - Instant local detection for **URLs & bare domains**, **emails**, **phone numbers**, **existing local paths** (Reveal in Finder), **colors** (`#HEX`, `rgb()`, `hsl()` swatch + format converter), **math expressions** (inline `= result`), **Unix timestamps & ISO dates**, **JSON** (pretty-print / replace), **JWT** (offline header/payload/expiry inspector), **Base64 & URL encoding**, **Cron expressions**, and **code snippets / stack traces**.
+  - On macOS 26+ also **dates** (add to Calendar), **addresses** (Maps), **flights**, **parcels** and **units** (converted to your region's).
 - **Single-Stroke Screen Brush & Redacted Screenshot Cards**:
   - `⌥ S` Screen Brush (highlight or underline text for offline character-level OCR; circle any region for a pinned screenshot card), `⌥ ⇧ S` Circle Screenshot, `⌥ ⌘ S` Highlight Text (OCR).
   - Persistent screenshot cards support multi-shot stacks, drag-and-drop export, desktop pinning, solid blackout, pixelation, red callout boxes, and one-click offline **Auto-Redact** via Apple Vision + `NSDataDetector` (fail-closed rendering; drag/export locked while editing redactions).
 - **Customizable AI & Service Providers (Keychain-backed)**:
-  - **OCR**: Apple Vision (isolated short-lived helper process), Multimodal Vision AI, Baidu Cloud OCR, custom HTTP REST, and local CLI (`tesseract`, `paddleocr`).
-  - **Translation**: Inline popover with back-translation, side-by-side comparison, safe in-place replacement, Google Translate, AI Translation, DeepL API, and custom HTTP REST.
+  - **OCR**: Apple Vision (isolated short-lived helper process; keeps table rows and columns on macOS 26+), Multimodal Vision AI, Baidu Cloud OCR, custom HTTP REST, and local CLI (`tesseract`, `paddleocr`).
+  - **Translation**: Inline popover with back-translation, side-by-side comparison, safe in-place replacement, Google Translate, offline Apple Translation (macOS 26+), AI Translation (each engine can use its own model, such as local Hy-MT3), DeepL API, and custom HTTP REST.
   - **Search**: Web URL templates + inline Search APIs (Firecrawl, Tavily, Exa, Brave, Serper, custom HTTP / SearXNG).
   - **AI Connections**: Desktop AI apps (ChatGPT, Claude, Cursor, custom web AI), local CLI tools (`claude --restricted`, `codex exec -s read-only`, custom CLI), direct SSE APIs (OpenAI-compatible, Anthropic, Gemini, local Ollama, magpie gateway), and reusable Quick Prompts.
-  - **Speech (TTS) & Notes**: Offline macOS System Voices + OpenAI-compatible TTS; one-click capture and full-page web clipping to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
+  - **Speech (TTS) & Notes**: Offline macOS System Voices that follow the language of the text + OpenAI-compatible TTS (including local Kokoro); one-click capture and full-page web clipping (via [Defuddle](https://github.com/kepano/defuddle); keeps formulas, code and tables) to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
+- **Shortcuts**: translate, ask AI, save to notes, redact an image, or open Screen Brush from Apple's Shortcuts app.
 - **Plugins (`.paio`)**:
   - One readable UTF-8 `.paio` file per plugin. Install via Finder double-click or drag-and-drop after reviewing full source and permissions.
   - Script plugins run inside a macOS `sandbox-exec` profile with explicit `permissions` (`network`, `files`, `full`) and optional Ed25519 official review signatures. See the [Plugin Developer Guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md).
@@ -88,7 +90,7 @@ You can also invoke the bundled helper directly:
 Security boundaries:
 
 - Exposes only two scopes: user screen content (history excerpts, screenshots, or interactive Screen Brush capture) and plugin management.
-- History and screenshots are off by default. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID numbers, and bank cards (fail-closed on error).
+- History and screenshots are off by default. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID and passport numbers, and bank cards and accounts (fail-closed on error).
 - Live screen capture (`request_capture`) always prompts the user to circle a region and click **Send**; silent screenshots are never supported.
 - Creating, updating, or deleting plugins always requires interactive user confirmation.
 

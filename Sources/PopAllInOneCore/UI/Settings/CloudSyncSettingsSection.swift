@@ -564,7 +564,7 @@ struct CloudSyncSettingsSection: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
                 } else {
-                    Text(L("Uses envelope encryption (PBKDF2-SHA256, 210,000 iterations). Changing the passphrase does not re-upload data, and your sync key remains valid.", "采用信封加密（PBKDF2-SHA256 21 万次迭代），修改口令不会重传数据，原有同步密钥依然有效。"))
+                    Text(L("Uses envelope encryption (PBKDF2-SHA256, 600,000 iterations). Changing the passphrase does not re-upload data, and your sync key remains valid.", "采用信封加密（PBKDF2-SHA256 60 万次迭代），修改口令不会重传数据，原有同步密钥依然有效。"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }

@@ -13,6 +13,8 @@ public final class TranslationSessionViewModel: ObservableObject {
     @Published public var selectedProviderID: String
     @Published public var isTranslating: Bool = false
     @Published public var errorMessage: String?
+    /// Set with `errorMessage` when Apple Translation only lacks its languages: the error then offers to download them.
+    @Published var missingLanguages: AppleTranslation.LanguagePair?
     @Published public var isPinned: Bool = false
     @Published public var showSourceExpanded: Bool = false
     /// Back-translation check (Easydict 2.23): the result translated back into the source language.
@@ -57,6 +59,7 @@ public final class TranslationSessionViewModel: ObservableObject {
         self.activeRequestID = requestID
         self.translatedText = ""
         self.errorMessage = nil
+        self.missingLanguages = nil
         self.backTranslation = nil
         self.isBackTranslating = false
         self.backRequestID = nil
@@ -116,6 +119,7 @@ public final class TranslationSessionViewModel: ObservableObject {
                 guard !Task.isCancelled, self.activeRequestID == requestID else { return }
                 self.translatedText = ""
                 self.isTranslating = false
+                self.missingLanguages = (error as? AppleTranslation.LanguagesMissing)?.pair
                 self.errorMessage = error.localizedDescription
             }
         }
@@ -238,6 +242,7 @@ public struct TranslationPopoverView: View {
     public let onSaveToNote: ((String) -> Void)?
 
     @State private var didCopy = false
+    @State private var languageDownload: AppleTranslation.LanguagePair?
 
     public init(
         vm: TranslationSessionViewModel,
@@ -423,7 +428,14 @@ public struct TranslationPopoverView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(.orange)
                             .textSelection(.enabled)
+                        if let pair = vm.missingLanguages {
+                            Spacer(minLength: 4)
+                            Button(L("Download…", "下载…")) { languageDownload = pair }
+                                .buttonStyle(PopSecondaryButtonStyle())
+                                .controlSize(.small)
+                        }
                     }
+                    .appleLanguageDownload($languageDownload) { vm.runTranslation(settings: settings) }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PopRadius.sm))

@@ -1765,7 +1765,7 @@ public struct TopImageFloatingCardView: View {
         guard let regions = detectedRegions else { return L("Scanning for sensitive info on-device…", "正在本地识别敏感信息…") }
         if sensitiveScanFailed { return L("Auto-scan failed; drag to select boxes", "自动识别失败，请拖拽框选") }
         if regions.isEmpty { return L("Drag across regions to redact or highlight", "拖拽框选区域以打码或标注") }
-        return L("\(regions.count) boxed · Click box to remove, drag to add", "已框出 \(regions.count) 处 · 点框移除，拖拽补充")
+        return L("\(regions.count) boxed, names not included · Click box to remove, drag to add", "已框出 \(regions.count) 处（不含姓名）· 点框移除，拖拽补充")
     }
 
     private var detectedCountLabel: String? {

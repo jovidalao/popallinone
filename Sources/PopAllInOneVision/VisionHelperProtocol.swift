@@ -70,4 +70,20 @@ public enum VisionHelperRunner {
         }
         return reply
     }
+
+    /// The tables alone: this request's running text is worse than `VNRecognizeTextRequest`'s (it joins lines without a space).
+    public static func tables(_ request: VisionHelperRequest, pixels: Data) async throws -> [VisionHelperReply.Table] {
+        guard #available(macOS 26.0, *), let options = request.text, options.tables, let image = request.image(from: pixels) else { return [] }
+        var documents = RecognizeDocumentsRequest()
+        documents.textRecognitionOptions.recognitionLanguages = options.languages.map { Locale.Language(identifier: $0) }
+        // Detection on reads `¥` and `"` wrong in mixed Chinese and English tables.
+        documents.textRecognitionOptions.automaticallyDetectLanguage = false
+        documents.textRecognitionOptions.useLanguageCorrection = options.languageCorrection
+        return try await documents.perform(on: image).flatMap(\.document.tables).map { table in
+            .init(
+                box: table.boundingRegion.boundingBox.cgRect,
+                rows: table.rows.map { $0.map { $0.content.text.transcript.split(whereSeparator: \.isWhitespace).joined(separator: " ") } }
+            )
+        }
+    }
 }
