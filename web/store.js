@@ -169,7 +169,7 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
         run(`UPDATE submissions SET status = 'withdrawn', review_note = 'Replaced by a newer upload' WHERE plugin_id = ? AND user_id = ? AND status = 'pending'`, id, user.id)
         if (!isAdmin(user)) {
           const { pending } = one(`SELECT count(*) AS pending FROM submissions WHERE user_id = ? AND status = 'pending'`, user.id)
-          if (pending >= MAX_PENDING) throw new StoreError(`You already have ${MAX_PENDING} plugins waiting for review. Please wait for those first.`, `你已有 ${MAX_PENDING} 个插件在等待审核，请等审核完成后再提交`)
+          if (pending >= MAX_PENDING) throw new StoreError(`You already have ${MAX_PENDING} plugins waiting for review. Please wait until they are reviewed.`, `你已有 ${MAX_PENDING} 个插件在等待审核，请等审核完成后再提交`)
           const { today } = one('SELECT count(*) AS today FROM submissions WHERE user_id = ? AND created_at > ?', user.id, now() - DAY)
           if (today >= MAX_PER_DAY) throw new StoreError('Daily submission limit reached. Please try again tomorrow.', '今天的提交次数已达上限，请明天再试')
         }
@@ -184,7 +184,7 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
     submissionsBy: user => all('SELECT * FROM submissions WHERE user_id = ? ORDER BY id DESC LIMIT 100', user.id).map(toSubmission),
     withdraw(user, id) {
       const { changes } = run(`UPDATE submissions SET status = 'withdrawn' WHERE id = ? AND user_id = ? AND status = 'pending'`, id, user.id)
-      if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不在等待审核')
+      if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不再等待审核')
       log(user, 'withdraw', id)
     },
     /** Authors can take their own plugin down; the maintainer can take down any. */
@@ -211,15 +211,15 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
     async approve(admin, id) {
       requireAdmin(admin)
       const found = one(`SELECT * FROM submissions WHERE id = ? AND status = 'pending'`, id)
-      if (!found) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不在等待审核')
+      if (!found) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不再等待审核')
       const signed = await sign(found.source)
       const result = await check(signed)
-      if (result.signature !== 'reviewed' || result.source !== found.source) throw new StoreError('Signing failed: the signed file does not verify.', '签名失败：签名后的文件未通过校验')
+      if (result.signature !== 'reviewed' || result.source !== found.source) throw new StoreError('Signing failed: the signed file could not be verified.', '签名失败：签名后的文件未通过校验')
       transaction(() => {
         const { errors } = assess(JSON.parse(found.report), { id: found.user_id })
         if (errors.length) throw new StoreError(errors[0].en, errors[0].zh)
         const { changes } = run(`UPDATE submissions SET status = 'approved', signed = ?, reviewed_at = ?, reviewer_id = ? WHERE id = ? AND status = 'pending'`, signed, now(), admin.id, id)
-        if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不在等待审核')
+        if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不再等待审核')
         run(`INSERT INTO plugins (id, owner_id, current_id, created_at) VALUES (?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET current_id = excluded.current_id, delisted_at = NULL, delist_reason = NULL`, found.plugin_id, found.user_id, id, now())
         log(admin, 'approve', `${found.plugin_id} ${found.version}`, sha256(signed))
@@ -230,7 +230,7 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
       if (!['changes', 'rejected'].includes(status)) throw new StoreError('Unknown decision.', '未知的审核结果')
       if (!note.trim()) throw new StoreError('Tell the author why.', '请写明原因，作者会看到')
       const { changes } = run(`UPDATE submissions SET status = ?, review_note = ?, reviewed_at = ?, reviewer_id = ? WHERE id = ? AND status = 'pending'`, status, note.trim().slice(0, 2000), now(), admin.id, id)
-      if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不在等待审核')
+      if (!changes) throw new StoreError('This submission is no longer waiting for review.', '这次提交已不再等待审核')
       log(admin, status, id, note)
     },
     relist(admin, id) {

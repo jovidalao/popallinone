@@ -92,7 +92,7 @@ struct OnboardingFlowView: View {
     let onFinish: () -> Void
 
     @State private var practice = L(
-        "Select this sentence with your mouse, then let go.",
+        "Select this sentence, then let go.",
         "选中这句话，然后松手。"
     )
     @State private var foundAI: [String] = []
@@ -154,7 +154,7 @@ struct OnboardingFlowView: View {
         VStack(alignment: .leading, spacing: 12) {
             switch step {
             case .access:
-                title(L("Let it see what you select", "先让它看见你选中的文字"))
+                title(L("Let it read what you select", "允许读取选中的文字"))
                 text(L("PopAllInOne needs Accessibility access to read selected text and to put a replacement back. It reads only when you select something.",
                        "PopAllInOne 需要「辅助功能」权限，才能读取选中的文字、写回替换结果。只在你选中内容时读取。"), palette)
                 if permissions.isAccessibilityGranted {
@@ -166,8 +166,8 @@ struct OnboardingFlowView: View {
                 }
             case .select:
                 title(L("Now select some text", "现在选一段文字"))
-                text(L("Drag across the sentence on the right. The bar appears where you let go, and works the same in every app.",
-                       "用鼠标划过右边的句子，松手的地方就会弹出动作栏。在其他 App 里也一样。"), palette)
+                text(L("Drag across the sentence on the right. The action bar appears where you let go, and works the same in every app.",
+                       "划选右边的句子，动作栏会在松手的地方弹出，在任何 App 里都一样。"), palette)
                 if didSelect { done(L("It works. Try a button on the bar.", "成功了，点一下动作栏上的按钮试试。")) }
                 else if !permissions.isAccessibilityGranted { text(L("This needs Accessibility access. Go back to turn it on.", "需要先开启「辅助功能」，请返回上一步。"), palette, small: true) }
             case .brush:
@@ -191,8 +191,8 @@ struct OnboardingFlowView: View {
                 title(L("You’re ready", "准备好了"))
                 text(L("PopAllInOne has no window of its own. It waits in the menu bar.", "PopAllInOne 没有主窗口，平时待在菜单栏里。"), palette)
                 VStack(alignment: .leading, spacing: 10) {
-                    shortcut(.smartBrush, L("Draw on the screen", "屏幕画笔"), palette)
-                    shortcut(.keyboardSummon, L("Show the bar without the mouse", "不用鼠标，直接弹出动作栏"), palette)
+                    shortcut(.smartBrush, L("Screen Brush", "屏幕画笔"), palette)
+                    shortcut(.keyboardSummon, L("Show the action bar without the mouse", "不用鼠标，直接弹出动作栏"), palette)
                     shortcut(.showHistory, L("Open history", "打开历史记录"), palette)
                 }
                 .padding(.vertical, 6)

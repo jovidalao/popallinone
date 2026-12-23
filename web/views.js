@@ -121,7 +121,7 @@ export function directory(ctx, plugins) {
     <div class="store-head">
       <div>
         <h1>${t('Add a button for the thing you do every day', raw('给每天都做的事<wbr>加一个按钮'))}</h1>
-        <p class="lead">${t('Each plugin is one readable text file. A person reads the source and signs it before it is listed, and the app checks that signature when you install.', '每个插件都是一个能直接读懂的文本文件。上架前由人工阅读源码并签名，安装时 App 会校验签名。')}</p>
+        <p class="lead">${t('Each plugin is one readable text file. A person reads the source and signs it before it is listed, and the app checks that signature when you install it.', '每个插件都是一个可直接阅读的文本文件。上架前由人工阅读源码并签名，安装时 App 会校验签名。')}</p>
       </div>
       <p class="store-actions"><a class="button quiet" href="${ctx.path('/plugins/submit')}">${icon('upload', 16)}${t('Submit a plugin', '投稿插件')}</a>${ctx.user && html`<a href="${ctx.path('/plugins/mine')}">${t('My plugins', '我的插件')}</a>`}</p>
     </div>
@@ -130,7 +130,7 @@ export function directory(ctx, plugins) {
       <fieldset><legend class="hidden">${t('Kind', '类型')}</legend>${groups.map(([value, label], i) => html`<label class="chip"><input type="radio" name="kind" value="${value}"${i ? '' : raw(' checked')}><span>${label}</span></label>`)}</fieldset>
     </form>
     <ul class="plugins">${plugins.map(p => pluginRow(ctx, p))}</ul>
-    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No plugin matches. You can write it in five minutes:', '没有匹配的插件。自己写一个只要五分钟：') : t('The first plugins are being reviewed. Meanwhile:', '首批插件正在审核中，你也可以：')} <a href="${ctx.path('/plugins/guide')}">${t('read the guide', '阅读编写指南')}</a></p>
+    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No matching plugins. You can write one in five minutes:', '没有匹配的插件。自己写一个只要五分钟：') : t('The first plugins are being reviewed. Meanwhile:', '首批插件正在审核中，你也可以：')} <a href="${ctx.path('/plugins/guide')}">${t('read the guide', '阅读编写指南')}</a></p>
     ${installHelp(ctx)}`
   })
 }
@@ -164,7 +164,7 @@ export function detail(ctx, p, history) {
     <div class="plugin-body">
       <div>
         <h2>${t('What it can do', '它能做什么')}</h2>
-        <p class="note">${t('Worked out from the code by the same checker the app uses, not from the description.', '由 App 使用的同一套检查工具根据代码得出，而不是作者的描述。')}</p>
+        <p class="note">${t('Worked out from the code by the same checker the app uses, not from the description.', '由 App 同一套检查工具直接分析代码得出，而不是取自描述。')}</p>
         ${abilities(ctx, p.report)}
         <h2>${t('Source', '源代码')}</h2>
         <p class="note">${t('This is the whole plugin.', '这就是整个插件。')}</p>
@@ -226,18 +226,18 @@ export function submit(ctx, { source: text = '', note = '', report } = {}) {
         <label for="note">${t('Note for the reviewer (optional)', '给审核者的说明（选填）')}</label>
         <textarea id="note" name="note" rows="3" maxlength="1000" placeholder="${t('What changed, or why it needs a permission', '更新了什么，或为什么需要某项权限')}">${note}</textarea>
         <button class="button" data-send>${t('Submit for review', '提交审核')}</button>
-        <p class="note">${t('Signed in as', '当前账号')} @${ctx.user.login}. ${t('By submitting you confirm you wrote this plugin or may share it, and that it can be listed for free.', '提交即表示这是你写的或你有权分享，并同意免费上架。')}</p>`
+        <p class="note">${t('Signed in as', '当前账号')} @${ctx.user.login}. ${t('By submitting, you confirm you wrote this plugin or have the right to share it, and agree it can be listed for free.', '提交即确认该插件由你编写或你有权分享，并同意免费上架。')}</p>`
         : html`<a class="button" href="/auth/login?next=${encodeURIComponent(ctx.path('/plugins/submit'))}" data-login>${icon('log-in', 18)}${t('Sign in with GitHub to submit', '用 GitHub 登录后提交')}</a>
-        <p class="note">${t('We only read your public profile, to show who made the plugin. Your draft stays in this tab.', '只读取你的公开资料，用来显示插件作者。你的草稿会保留在当前标签页。')}</p>`}
+        <p class="note">${t('We only read your public profile to show who made the plugin. Your draft stays in this tab.', '只读取你的公开资料，用于显示插件作者。草稿会保留在当前标签页。')}</p>`}
       </div>
     </form>
     <section class="rules">
       <h2>${t('What happens next', '提交之后')}</h2>
       <ol>
         <li>${t('The automatic checks run again on the server. Anything with an error never enters the queue.', '服务器会重新运行自动检查，有错误的插件不会进入审核队列。')}</li>
-        <li>${t('The maintainer reads the source line by line. Link and AI plugins without permissions are looked at first.', '维护者逐行阅读源码。不需要权限的链接类和 AI 类插件优先处理。')}</li>
-        <li>${t('You see the decision and the reason under My plugins. If changes are needed, upload a new file with the same id.', '审核结果和原因会显示在「我的插件」。如果需要修改，用相同 id 重新上传即可。')}</li>
-        <li>${t('Approved plugins are signed and listed right away. Only you can publish updates to your id.', '通过后立即签名并上架。只有你能更新自己的 id。')}</li>
+        <li>${t('The maintainer reads the source line by line. Link and AI plugins that need no permissions are reviewed first.', '维护者逐行阅读源码。不需要权限的链接类和 AI 类插件优先审核。')}</li>
+        <li>${t('The decision and reason appear under My plugins. If changes are needed, upload a new file with the same id.', '审核结果和原因会显示在「我的插件」。如果需要修改，用相同 id 重新上传即可。')}</li>
+        <li>${t('Approved plugins are signed and listed right away. Only you can publish updates to your id.', '通过后立即签名并上架。只有你能为自己的 id 发布更新。')}</li>
       </ol>
       <h2>${t('What gets turned down', '哪些不会通过')}</h2>
       <ul>
@@ -281,7 +281,7 @@ export function mine(ctx, submissions, plugins) {
 
 // MARK: - Review desk
 
-const RISK = { low: ['Low risk', '低风险'], medium: ['Script', '脚本'], high: ['Needs care', '需重点审核'] }
+const RISK = { low: ['Low risk', '低风险'], medium: ['Script', '脚本'], high: ['Needs close review', '需重点审核'] }
 const adminNav = ctx => html`<nav class="tabs" aria-label="${ctx.t('Review desk', '审核后台')}">${[['/admin', ctx.t('Queue', '待审核')], ['/admin/plugins', ctx.t('Listed plugins', '已上架插件')], ['/admin/audit', ctx.t('Log', '操作记录')]].map(([href, label]) => html`<a href="${ctx.path(href)}"${ctx.pathname === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav>`
 
 export function queue(ctx, pending, recent) {
@@ -306,7 +306,7 @@ function checklist(ctx, s) {
     s.info.action === 'ai' && t('The prompt has no instruction that would leak data or mislead', '提示词中没有会泄露数据或误导用户的指令'),
     script && t('I read every line. The selection is always treated as data, never run or pasted into a command', '已逐行阅读。所选文字始终当作数据处理，不会被执行或拼进命令'),
     s.info.permissions.length > 0 && t('Every permission is needed for the job', '每项权限都是功能所必需的'),
-    s.info.hosts.length > 0 && script && t(`It only talks to: ${s.info.hosts.join(', ')}`, `只访问：${s.info.hosts.join('、')}`),
+    s.info.hosts.length > 0 && script && t(`Only connects to: ${s.info.hosts.join(', ')}`, `只访问：${s.info.hosts.join('、')}`),
     s.previous && t('I read the changes since the published version', '已阅读与线上版本的差异')
   ].filter(Boolean)
 }
@@ -364,7 +364,7 @@ export function adminPlugins(ctx, plugins) {
       <div><b><a href="${ctx.path(`/plugins/${p.id}`)}">${p.info.name}</a></b> ${p.version} ${p.delisted_at ? html`<span class="status rejected">${t('Removed', '已下架')}</span>` : ''}<br><span class="note">${p.id} · @${p.owner} · ${t(`${p.downloads} downloads`, `${p.downloads} 次下载`)}${p.delist_reason ? ` · ${p.delist_reason}` : ''}</span></div>
       <div class="pair">
       ${p.delisted_at ? html`<form method="post" action="${ctx.path(`/admin/plugins/${p.id}`)}"><button class="button quiet small" name="action" value="relist">${t('List again', '重新上架')}</button></form>`
-      : html`<form method="post" action="${ctx.path(`/admin/plugins/${p.id}`)}"><button class="button quiet small" name="action" value="${p.featured ? 'unfeature' : 'feature'}">${p.featured ? t('Remove from top', '取消置顶') : t('Pin to top', '置顶')}</button></form>
+      : html`<form method="post" action="${ctx.path(`/admin/plugins/${p.id}`)}"><button class="button quiet small" name="action" value="${p.featured ? 'unfeature' : 'feature'}">${p.featured ? t('Unpin', '取消置顶') : t('Pin to top', '置顶')}</button></form>
       <details class="confirm"><summary>${t('Remove', '下架')}</summary><form method="post" action="${ctx.path(`/plugins/${p.id}/delist`)}"><input type="hidden" name="from" value="admin"><label>${t('Reason, shown publicly', '原因，会公开显示')}<input name="reason" required></label><button class="button danger small">${t('Remove', '确认下架')}</button></form></details>`}
       </div></li>`)}</ul>`
   })
@@ -403,11 +403,11 @@ export function privacy(ctx) {
     title: t('Privacy', '隐私'), page: 'docs single', description: t('What PopAllInOne and this website do with your data.', 'PopAllInOne 与本网站如何处理你的数据。'),
     body: html`<article class="prose">
     <h1>${t('Privacy', '隐私')}</h1>
-    <p>${t('PopAllInOne has no account, no analytics and no server of its own that receives your selections. The code is public, so you can check every statement here.', 'PopAllInOne 没有账号，没有统计分析，也没有接收你所选内容的自有服务器。代码是公开的，下面每一条都可以查证。')}</p>
+    <p>${t('PopAllInOne has no accounts, no analytics and no server of its own that receives your selections. The code is public, so you can check every statement here.', 'PopAllInOne 没有账号系统，没有统计分析，也没有接收你所选内容的自有服务器。代码是公开的，下面每一条都可以查证。')}</p>
     <h2>${t('What stays on your Mac', '留在你 Mac 上的内容')}</h2>
     ${list([
-      t('Reading selections, recognising content such as links, colors and dates, and text transformations.', '读取所选文字，识别链接、颜色、日期等内容，以及文本变换。'),
-      t('Text recognition with Apple Vision, and the automatic redaction of screenshots.', '使用 Apple Vision 提取文字，以及截图自动打码。'),
+      t('Reading selections, recognizing content such as links, colors and dates, and text transformations.', '读取所选文字，识别链接、颜色、日期等内容，以及文本变换。'),
+      t('Text recognition with Apple Vision and automatic screenshot redaction.', '使用 Apple Vision 提取文字，以及截图自动打码。'),
       t('History, encrypted with AES-256-GCM. You choose how long it is kept.', '历史记录，使用 AES-256-GCM 加密，保留时长由你决定。'),
       t('API keys, stored in the macOS Keychain.', 'API 密钥，保存在 macOS 钥匙串。')
     ])}
@@ -416,18 +416,18 @@ export function privacy(ctx) {
       t('When you click an action that uses an online service, the selection goes from your Mac straight to that service: for example Google Translate, DeepL, your search engine, or the AI provider you set up. Their privacy policies apply.', '点击需要在线服务的动作时，所选内容会从你的 Mac 直接发送到该服务，例如 Google 翻译、DeepL、你的搜索引擎或你配置的 AI 服务，并适用它们各自的隐私政策。'),
       t('If you turn on iCloud sync, history is end-to-end encrypted before it is uploaded to your own iCloud.', '开启 iCloud 同步后，历史记录会先端到端加密，再上传到你自己的 iCloud。'),
       t('Plugins do what their page and the install window say. Scripts run in a sandbox without network access unless they declare it.', '插件的行为会在插件页面和安装窗口中列明。脚本在沙盒中运行，未声明联网权限就无法联网。'),
-      t('Local AI agents get nothing unless you turn that on, and what they receive is redacted first.', '本机 AI 智能体默认拿不到任何内容，开启后也会先经过脱敏。')
+      t('Local AI agents get nothing unless you turn this on, and what they receive is redacted first.', '本机 AI 智能体默认拿不到任何内容；开启后，发给它们的内容也会先脱敏。')
     ])}
     <h2>${t('System permissions', '系统权限')}</h2>
     ${list([
-      t('Accessibility, to read the text you selected and to put a replacement back.', '辅助功能：读取你选中的文字，并把替换结果写回去。'),
-      t('Screen Recording, only for Screen Brush and screenshots.', '屏幕录制：仅用于屏幕画笔和截图。')
+      t('Accessibility, to read the text you select and put a replacement back.', '「辅助功能」：读取你选中的文字，并把替换结果写回去。'),
+      t('Screen Recording, only for Screen Brush and screenshots.', '「屏幕录制」：仅用于屏幕画笔和截图。')
     ])}
     <h2>${t('This website', '本网站')}</h2>
     ${list([
-      t('No analytics, no ads, no third-party scripts. Traffic passes through Cloudflare, which protects the site and sees standard request data.', '没有统计分析、广告或第三方脚本。访问流量会经过 Cloudflare，它负责防护，并会看到常规请求数据。'),
+      t('No analytics, no ads, no third-party scripts. Traffic passes through Cloudflare, which protects the site and sees standard request data.', '没有统计分析、广告和第三方脚本。访问流量会经过 Cloudflare，由它负责防护，并会看到常规请求数据。'),
       t('A plugin download adds one to that plugin\'s counter. Nothing about you is stored with it.', '下载插件时，该插件的下载次数加一，不会记录与你有关的信息。'),
-      t('If you sign in to submit a plugin, we store your GitHub id, username and display name, your submissions and the review result. One cookie keeps you signed in for up to 30 days. We request no access to your repositories or email.', '登录投稿时，我们会保存你的 GitHub ID、用户名、显示名称、投稿内容和审核结果。登录状态由一个 Cookie 保存，最长 30 天。我们不会请求访问你的仓库或邮箱。'),
+      t('If you sign in to submit a plugin, we store your GitHub ID, username and display name, your submissions and review results. One cookie keeps you signed in for up to 30 days. We request no access to your repositories or email.', '登录投稿时，我们会保存你的 GitHub ID、用户名、显示名称、投稿内容和审核结果。登录状态由一个 Cookie 保存，最长 30 天。我们不会请求访问你的仓库或邮箱。'),
       t('To have your account data removed, open an issue on GitHub from that account.', '如需删除账号数据，请用该账号在 GitHub 上提交 issue。')
     ])}
     </article>`

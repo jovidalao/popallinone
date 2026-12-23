@@ -188,7 +188,7 @@ const routes = [
 
   ['GET', /^\/auth\/login$/, ctx => {
     limit(ctx.ip, 'auth', 20)
-    if (!CLIENT_ID || !clientSecret()) return ctx.page(views.message(ctx, ctx.t('Sign-in opens soon', '登录即将开放'), ctx.t('Plugin submissions are not open yet. You can already check your plugin on the submit page.', '插件投稿暂未开放，你现在可以先在投稿页检查插件。')), 503)
+    if (!CLIENT_ID || !clientSecret()) return ctx.page(views.message(ctx, ctx.t('Sign-in opens soon', '登录即将开放'), ctx.t('Plugin submissions are not open yet. You can still check your plugin on the submit page.', '插件投稿暂未开放，可以先在投稿页检查插件。')), 503)
     const state = randomBytes(24).toString('base64url'), verifier = randomBytes(48).toString('base64url')
     const query = new URLSearchParams({
       client_id: CLIENT_ID, redirect_uri: `${ORIGIN}/auth/callback`, state, allow_signup: 'true',
@@ -271,7 +271,7 @@ async function handle(req, res) {
     page: (content, status = 200) => ctx.send(status, 'text/html; charset=utf-8', `<!doctype html>\n${content}`),
     json: value => ctx.send(200, 'application/json; charset=utf-8', JSON.stringify(value)),
     redirect: to => res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' }).end(),
-    notFound: () => ctx.page(views.message(ctx, ctx.t('Page not found', '找不到这个页面'), ctx.t('It may have moved or never existed.', '它可能已移动，或从未存在。'), { href: ctx.path('/'), label: ctx.t('Go to the home page', '回到首页') }), 404),
+    notFound: () => ctx.page(views.message(ctx, ctx.t('Page not found', '找不到这个页面'), ctx.t('It may have moved or never existed.', '页面可能已移至别处，或从未存在。'), { href: ctx.path('/'), label: ctx.t('Go to the home page', '回到首页') }), 404),
     needUser() { if (!ctx.user) throw { login: true } },
     needAdmin() {
       if (!ctx.user) throw { login: true }
@@ -287,7 +287,7 @@ async function handle(req, res) {
     if (!route) return ctx.notFound()
     if (method === 'POST') {
       // Browsers always send Origin on POST. Together with SameSite cookies this blocks cross-site requests.
-      if (req.headers.origin !== ORIGIN) throw Object.assign(new StoreError('This request came from another site.', '这个请求来自其他网站'), { status: 403 })
+      if (req.headers.origin !== ORIGIN) throw Object.assign(new StoreError('This request came from another site. Try again from this site.', '这个请求来自其他网站，请在本站重试'), { status: 403 })
       ctx.raw = await body(req)
       ctx.form = new URLSearchParams(ctx.raw)
     }
