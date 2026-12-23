@@ -4,6 +4,7 @@ import CoreGraphics
 // Wire format for the short-lived `PopAllInOneVisionHelper` process (DEVELOPMENT.md 3.4).
 // stdin = VisionHelperRequest JSON on one line, then pixels (`VisionHelperRequest.pixels(of:)`); stdout = VisionHelperReply JSON.
 // argv[1], optional = VisionHelperRequest.Text JSON: load the text model with these options before reading stdin.
+// An app that is still running when its bundle is replaced starts the new helper: a field added to the request must be optional.
 // Foundation only: the app links this, never Vision. The runner (PopAllInOneVision) is linked by the helper alone.
 
 public struct VisionHelperError: LocalizedError, Sendable {
@@ -21,7 +22,7 @@ public struct VisionHelperRequest: Codable, Sendable {
         /// One `VNRecognizedText.boundingBox(for:)` per `Character`, for stroke hit-testing and masking.
         public var characterBoxes: Bool
         /// Also find tables (macOS 26 and later; none before).
-        public var tables: Bool
+        public var tables: Bool?
 
         public init(
             languages: [String], accurate: Bool, languageCorrection: Bool, automaticLanguage: Bool, characterBoxes: Bool, tables: Bool = false
