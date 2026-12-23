@@ -21,6 +21,15 @@ final class VisionHelperTests: XCTestCase {
         XCTAssertNil(SensitiveImageDetector.characterBox(of: try XCTUnwrap(line.text.range(of: "12")), in: line))
     }
 
+    /// An app still running after its bundle was replaced sends the new helper what it always sent: the first version's request, as is.
+    func testRequestOfAnOlderAppIsStillRead() throws {
+        let text = #"{"languages":["zh-Hans"],"accurate":true,"languageCorrection":true,"automaticLanguage":true,"characterBoxes":false}"#
+        let (request, pixels) = try VisionHelperRequest.parse(Data((#"{"width":1,"height":1,"faces":false,"text":"# + text + "}\n1234").utf8))
+        XCTAssertEqual(request.text?.languages, ["zh-Hans"])
+        XCTAssertEqual(pixels.count, 4)
+        XCTAssertNoThrow(try JSONDecoder().decode(VisionHelperRequest.Text.self, from: Data(text.utf8)), "The same options, given ahead to a prewarmed helper")
+    }
+
     /// A helper started ahead of the stroke answers exactly like a cold one, once; an unused one is dropped.
     func testPrewarmedHelperReadsLikeAColdOne() throws {
         let image = try XCTUnwrap(Self.textImage("PopAllInOne 2026"))
