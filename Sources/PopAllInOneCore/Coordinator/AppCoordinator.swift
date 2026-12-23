@@ -42,6 +42,10 @@ public final class AppCoordinator: ObservableObject {
     private var searchSession: SearchSession?
     private var streamingPanel: FloatingTransientPanel?
     private var translationPanel: FloatingTransientPanel?
+    /// Shown instead of `translationPanel` while 「翻译并替换」 runs.
+    private var replaceStripPanel: FloatingTransientPanel? {
+        didSet { hotKeys.onEscape = replaceStripPanel == nil ? nil : { [weak self] in self?.dismissTranslationPanel() } }
+    }
 
     @Published public private(set) var activeStreamingVM: StreamingSessionViewModel?
     @Published public private(set) var activeTranslationVM: TranslationSessionViewModel?
@@ -57,6 +61,7 @@ public final class AppCoordinator: ObservableObject {
     private let extractionEpochBox = AtomicEpochBox()
     private var presentationEpoch: UInt64 = 0
     private var ocrExtractGenerationID: UInt64 = 0
+    private var translatingImages: Set<URL> = []
 
     // Transient Selection State + Smart Analysis + Keyboard Navigation
     private var currentTransientPayload: CapturePayload?
@@ -181,6 +186,7 @@ public final class AppCoordinator: ObservableObject {
                 if let p = self.searchPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let p = self.streamingPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let p = self.translationPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                if let p = self.replaceStripPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let id = self.agentCapturePrompt?.windowID { ids.insert(id) }
             }
             if let toastID = ToastHUDController.shared.currentWindowID {
@@ -225,6 +231,7 @@ public final class AppCoordinator: ObservableObject {
             if let p = self.searchPanel, p.isVisible, p.frame.contains(pt) { return true }
             if let stream = self.streamingPanel, stream.isVisible, NSMouseInRect(pt, stream.frame, false) { return true }
             if let trans = self.translationPanel, trans.isVisible, NSMouseInRect(pt, trans.frame, false) { return true }
+            if let strip = self.replaceStripPanel, strip.isVisible, NSMouseInRect(pt, strip.frame, false) { return true }
             if ChannelHoverMenu.shared.contains(pt) { return true }
             if self.agentCapturePrompt?.contains(pt) == true { return true }
             if PinnedImageManager.shared.containsPoint(pt) { return true }
@@ -249,7 +256,7 @@ public final class AppCoordinator: ObservableObject {
                 || PluginReviewWindowController.shared.isPointInsideWindow(pt)
         }
 
-        inputMonitor.onOutsideInteractionForTransientDismiss = { [weak self] _ in
+        inputMonitor.onOutsideInteractionForTransientDismiss = { [weak self] point in
             // Clicks and Esc on the brush overlay belong to it: refining a recognised stroke keeps its card up.
             guard let self, !self.brushController.isSessionActive else { return }
             self.cancelPendingExtractionAndDismissSelection()
@@ -257,9 +264,13 @@ public final class AppCoordinator: ObservableObject {
             if let vm = self.activeStreamingVM, !vm.isPinned {
                 self.streamingPanel?.orderOut(nil)
             }
-            if let tvm = self.activeTranslationVM, !tvm.isPinned {
+            // Esc while an input method is composing belongs to the input method.
+            let isComposing = point == nil && (self.translationPanel?.firstResponder as? NSTextView)?.hasMarkedText() == true
+            if let tvm = self.activeTranslationVM, !tvm.isPinned, !isComposing {
                 self.translationPanel?.orderOut(nil)
             }
+            // A running replacement goes on (only Esc or ✕ stops it); a failed one has nothing more to say.
+            if self.activeTranslationVM?.errorMessage != nil { self.dismissReplaceStrip() }
             // IMPORTANT: `topImagePanel` NEVER dismisses on outside click — it closes ONLY when user clicks `✕`!
         }
 
@@ -395,6 +406,22 @@ public final class AppCoordinator: ObservableObject {
             SettingsWindowController.shared.open(tab: 0)
         case .repeatLastOCR:
             repeatLastOCRRegion()
+        case .translate:
+            if let panel = translationPanel, panel.isKeyWindow { // pressed again: put it away
+                panel.orderOut(nil)
+                return
+            }
+            withKeyboardSelection { [weak self] payload, _ in
+                self?.recentCaptures.record(payload)
+                self?.presentTranslationPanel(for: payload, takesFocus: true)
+            } orElse: { [weak self] in
+                self?.presentInputTranslation()
+            }
+        case .translateReplace:
+            withKeyboardSelection { [weak self] payload, _ in
+                self?.recentCaptures.record(payload) // the original stays findable after it is replaced
+                self?.translateAndReplace(payload)
+            }
         case .smartBrush, .forceScreenshot, .forceOCR:
             break
         }
@@ -464,6 +491,8 @@ public final class AppCoordinator: ObservableObject {
 
     public func reopenActiveTranslationSession() {
         guard let vm = activeTranslationVM else { return }
+        dismissReplaceStrip()
+        vm.onFinish = nil // from here on the user decides what happens with the result
         if let panel = translationPanel {
             panel.orderFrontRegardless()
         } else if let anchor = lastTranslationAnchorPayload {
@@ -537,6 +566,13 @@ public final class AppCoordinator: ObservableObject {
     // MARK: - PopClip-Style Keyboard Summon (`⌥⌘P`)
 
     public func triggerKeyboardSelectionCapture() {
+        withKeyboardSelection { [weak self] payload, latencyMs in
+            self?.presentCapturedPayload(payload, latencyMs: latencyMs, enableKeyboardNavigation: true)
+        }
+    }
+
+    /// Reads the selection of the app in front for a shortcut. Without one, `orElse` runs in place of the hint that nothing is selected.
+    private func withKeyboardSelection(_ use: @escaping (CapturePayload, _ latencyMs: Int) -> Void, orElse: (() -> Void)? = nil) {
         cancelPendingExtractionAndDismissSelection()
         guard !brushController.isSessionActive else { return }
 
@@ -551,12 +587,14 @@ public final class AppCoordinator: ObservableObject {
                     symbol: "exclamationmark.shield",
                     tint: .orange
                 )
+                orElse?()
                 return
             }
 
             let frontApp = NSWorkspace.shared.frontmostApplication
             // Disabled / password managers are a hard mute: explicit triggers honour it too (Shortcut-Only does not block).
             if self.settings.isSelectionDisabled(for: frontApp?.bundleIdentifier) {
+                if let orElse { return orElse() }
                 let appLabel = frontApp?.localizedName ?? L("Current App", "当前应用")
                 ToastHUDController.shared.show(
                     message: L("Selection is disabled in \"\(appLabel)\"", "已在「\(appLabel)」停用取词"),
@@ -571,6 +609,7 @@ public final class AppCoordinator: ObservableObject {
                 isStillCurrent: { epochBox.current == myEpoch }
             ) else {
                 guard self.extractionEpochBox.current == myEpoch else { return }
+                if let orElse { return orElse() }
                 ToastHUDController.shared.show(
                     message: L("No selected text detected in the current app", "当前应用未检测到已选中文字"),
                     symbol: "text.cursor"
@@ -578,8 +617,7 @@ public final class AppCoordinator: ObservableObject {
                 return
             }
             guard !Task.isCancelled, self.extractionEpochBox.current == myEpoch else { return }
-            let latencyMs = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
-            self.presentCapturedPayload(payload, latencyMs: latencyMs, enableKeyboardNavigation: true)
+            use(payload, Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))
         }
     }
 
@@ -1429,11 +1467,17 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func dismissTranslationPanel() {
+        dismissReplaceStrip()
         activeTranslationVM?.cancel()
         activeTranslationVM = nil
         lastTranslationAnchorPayload = nil
         translationPanel?.orderOut(nil)
         translationPanel = nil
+    }
+
+    private func dismissReplaceStrip() {
+        replaceStripPanel?.orderOut(nil)
+        replaceStripPanel = nil
     }
 
     // MARK: - Action Filtering, Smart Semantic Injection & Ordering
@@ -2463,6 +2507,10 @@ public final class AppCoordinator: ObservableObject {
             presentTranslationPanel(for: payload)
             return
 
+        case "builtin.translate_image":
+            translateImage(payload, isFromPersistentImageCard: isFromPersistentImageCard)
+            return
+
         case "builtin.pin_image":
             if let url = payload.imageURL {
                 let pt = topImagePanel.map { CGPoint(x: $0.frame.minX, y: $0.frame.minY) }
@@ -2824,13 +2872,149 @@ public final class AppCoordinator: ObservableObject {
 
     // MARK: - Dedicated Bob-Style Translation Window
 
-    private func presentTranslationPanel(for payload: CapturePayload) {
+    /// `takesFocus`: opened from the keyboard, so ⌘↩, ⌘R and Esc work without a click first.
+    private func presentTranslationPanel(for payload: CapturePayload, takesFocus: Bool = false) {
         dismissTranslationPanel()
         let vm = TranslationSessionViewModel(payload: payload, settings: settings)
         self.activeTranslationVM = vm
         self.lastTranslationAnchorPayload = payload
         presentTranslationPanel(vm: vm, near: payload)
+        if takesFocus { translationPanel?.makeKeyAndOrderFront(nil) }
         vm.runTranslation(settings: settings)
+    }
+
+    /// An empty translation window to type in. The last one comes back with its text, so hiding it never loses a draft.
+    public func presentInputTranslation() {
+        if activeTranslationVM?.isInput == true {
+            reopenActiveTranslationSession()
+        } else {
+            let screen = AXService.screenContaining(appKitPoint: NSEvent.mouseLocation) ?? NSScreen.main ?? NSScreen.screens.first
+            let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            presentTranslationPanel(for: CapturePayload(
+                source: .keyboardSelection, text: "",
+                anchorRectOnScreen: CGRect(x: visible.midX, y: visible.maxY - visible.height * 0.2, width: 1, height: 1),
+                screenFrame: screen?.frame ?? visible
+            ))
+        }
+        translationPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 「翻译并替换」: no window, only a strip under the selection. The write goes through the same check as every other
+    /// replacement, so a selection that changed meanwhile gets the translation on the clipboard instead.
+    private func translateAndReplace(_ payload: CapturePayload) {
+        guard payload.isEditable, payload.originToken != nil else { // nothing to replace: show it instead
+            presentTranslationPanel(for: payload, takesFocus: true)
+            return
+        }
+        dismissTranslationPanel()
+        let vm = TranslationSessionViewModel(payload: payload, settings: settings)
+        activeTranslationVM = vm
+        lastTranslationAnchorPayload = payload
+        let panel = FloatingTransientPanel(contentRect: .zero)
+        replaceStripPanel = panel
+        installResultView(in: panel, near: payload) { _ in
+            TranslationReplaceStrip(vm: vm, settings: settings, onOpen: { [weak self] in
+                self?.reopenActiveTranslationSession()
+            }, onCancel: { [weak self] in
+                self?.dismissTranslationPanel()
+            })
+        }
+        panel.orderFrontRegardless()
+        vm.onFinish = { [weak self, weak vm] in
+            guard let self, let vm, vm.canActOnTranslation else { return } // an error stays on the strip
+            self.dismissReplaceStrip()
+            self.applyTransformedOrCopy(vm.replacementText, on: payload, toastPrefix: L("Translate", "翻译"))
+        }
+        vm.runTranslation(settings: settings)
+    }
+
+    /// Puts a copy of the screenshot with its text translated on top of the card stack; ‹ › goes back to the original.
+    private func translateImage(_ payload: CapturePayload, isFromPersistentImageCard: Bool) {
+        guard let url = payload.imageURL, !translatingImages.contains(url),
+              let image = recentCaptures.loadNSImage(at: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        translatingImages.insert(url)
+        let progress = L("Translating the image…", "正在翻译图片…")
+        ToastHUDController.shared.show(message: progress, symbol: "character.bubble", duration: 120)
+        Task { @MainActor in
+            defer {
+                translatingImages.remove(url)
+                ToastHUDController.shared.dismiss(ifShowing: progress)
+            }
+            do {
+                let lines = try await Task.detached(priority: .userInitiated) {
+                    let options = VisionOCRService.fullImageOptions(languages: ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"], accurate: true, tables: false)
+                    return try VisionHelperClient.perform(text: options, on: image).lines
+                }.value
+                let blocks = ImageTranslation.blocks(from: lines, width: image.width, height: image.height)
+                guard !blocks.isEmpty else {
+                    ToastHUDController.shared.show(message: L("No text detected in image", "图片中未识别到文字"), symbol: "text.magnifyingglass")
+                    return
+                }
+                let texts = blocks.map(\.text), s = settings
+                // One direction for the whole picture: a single word in another language must not turn around by itself.
+                let target = TranslationServiceRouter.resolveEffectiveTarget(for: texts.joined(separator: "\n"), requestedTarget: .auto, pair: s.translationPair).target
+                let translations = try await ImageTranslation.translate(texts) { text in
+                    try await TranslationServiceRouter.translate(
+                        text: text, targetLanguage: target, pair: s.translationPair, provider: s.activeTranslationProvider, preferredAIRoute: s.preferredAIRoute,
+                        cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
+                    ).translatedText
+                }
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try ImageTranslation.render(image, blocks: blocks, translations: translations)
+                }.value
+                guard let newURL = await recentCaptures.saveCGImageInBackground(result, prefix: "translated") else { throw ImageTranslation.DrawingError() }
+                // Closed or redacted meanwhile: a copy of the old picture must not come back.
+                if isFromPersistentImageCard, !topImageStack.contains(where: { $0.id == payload.id && $0.imageURL == url }) {
+                    try? FileManager.default.removeItem(at: newURL)
+                    return
+                }
+                presentCapturedPayload(CapturePayload(
+                    source: payload.source, imageURL: newURL, imageSize: payload.imageSize, sourceBundleID: payload.sourceBundleID, sourceAppName: payload.sourceAppName,
+                    anchorRectOnScreen: payload.anchorRectOnScreen, screenFrame: payload.screenFrame
+                ), image: NSImage(cgImage: result, size: payload.imageSize ?? CGSize(width: result.width, height: result.height)))
+            } catch {
+                ToastHUDController.shared.show(
+                    message: L("Could not translate the image: \(error.localizedDescription)", "图片翻译失败：\(error.localizedDescription)"),
+                    symbol: "exclamationmark.triangle", tint: .orange, duration: 3.2
+                )
+            }
+        }
+    }
+
+    private func saveTranslationToNote(_ vm: TranslationSessionViewModel) {
+        guard vm.canActOnTranslation else { return }
+        var note = vm.payload
+        note.text = vm.sourceText + "\n\n" + vm.translatedText
+        executeSaveToNote(target: settings.activeNoteTarget, on: note)
+    }
+
+    /// ⌘ shortcuts of the translation window. Text editing keys (⌘C, ⌘A…) stay with the field.
+    private func handleTranslationKey(_ event: NSEvent, vm: TranslationSessionViewModel) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn, flags.isEmpty || flags == .shift, let field = translationPanel?.firstResponder as? NSTextView, field.isEditable, !field.hasMarkedText() {
+            if flags.isEmpty {
+                vm.runTranslation(settings: settings) // the field itself would select everything, and the next letter would erase it
+            } else {
+                field.insertNewlineIgnoringFieldEditor(nil)
+            }
+            return true
+        }
+        if isReturn, flags == .command, vm.hasUntranslatedEdit { // ⌘↩ replaces; after an edit the new text comes first
+            vm.runTranslation(settings: settings)
+            return true
+        }
+        guard flags.subtracting(.shift) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "r": vm.runTranslation(settings: settings)
+        case "p": vm.isPinned.toggle()
+        case "s": saveTranslationToNote(vm)
+        case "+", "=": TranslationPopoverView.changeFontSize(by: 1)
+        case "-": TranslationPopoverView.changeFontSize(by: -1)
+        case "0": TranslationPopoverView.changeFontSize(by: 0)
+        default: return false
+        }
+        return true
     }
 
     public func presentPreviewTranslation(payload: CapturePayload) {
@@ -2847,9 +3031,14 @@ public final class AppCoordinator: ObservableObject {
 
     private func presentTranslationPanel(vm: TranslationSessionViewModel, near payload: CapturePayload) {
         let panel = FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 450, height: 260))
+        panel.becomesKeyOnlyIfNeeded = false // a click anywhere on it makes its ⌘ keys work
         panel.onCloseRequest = { [weak self, weak panel] in
             guard let self, self.translationPanel === panel else { return }
             self.dismissTranslationPanel()
+        }
+        panel.onKeyDown = { [weak self, weak vm] event in
+            guard let self, let vm else { return false }
+            return self.handleTranslationKey(event, vm: vm)
         }
         let view = TranslationPopoverView(
             vm: vm,
@@ -2857,12 +3046,7 @@ public final class AppCoordinator: ObservableObject {
             onClose: { [weak self] in
                 self?.dismissTranslationPanel()
             },
-            onSaveToNote: { [weak self] combined in
-                guard let self else { return }
-                var notePayload = vm.payload
-                notePayload.text = combined
-                self.executeSaveToNote(target: self.settings.activeNoteTarget, on: notePayload)
-            }
+            onSaveToNote: { [weak self] in self?.saveTranslationToNote(vm) }
         )
         let hosting = FirstMouseHostingView(rootView: view)
         hosting.layoutSubtreeIfNeeded()
@@ -3169,7 +3353,7 @@ public final class AppCoordinator: ObservableObject {
             self.dismissSearchPanel()
         }
         let open: (URL) -> Void = { [weak self] url in self?.openRespectingModifiers(url) }
-        panel.handleSearchKey = { [weak session, weak panel] event in
+        panel.onKeyDown = { [weak session, weak panel] event in
             guard let session, (panel?.firstResponder as? NSTextView)?.hasMarkedText() != true,
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
             switch event.keyCode {
@@ -3369,11 +3553,16 @@ class CommandWClosablePanel: NSPanel {
 }
 
 final class FloatingTransientPanel: CommandWClosablePanel {
-    var handleSearchKey: ((NSEvent) -> Bool)?
+    var onKeyDown: ((NSEvent) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, handleSearchKey?(event) == true { return }
+        if event.type == .keyDown, onKeyDown?(event) == true { return }
         super.sendEvent(event)
+    }
+
+    /// ⌘ keys come here first; the main menu would otherwise take some of them.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        event.type == .keyDown && onKeyDown?(event) == true || super.performKeyEquivalent(with: event)
     }
 
     init(contentRect: NSRect) {

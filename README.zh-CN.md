@@ -62,10 +62,10 @@ https://github.com/search?q={text}
   - macOS 26 起还能识别**日期**（加入日历）、**地址**（打开地图）、**航班**、**快递单号**和**单位**（换算成你所在地区的单位）。
 - **单笔屏幕画笔与隐私打码截图卡**：
   - `⌥ S` 屏幕画笔（涂抹或下划线即时取字，画圈框选截图）、`⌥ ⇧ S` 圈选截图、`⌥ ⌘ S` 涂抹取字。
-  - 常驻截图卡片支持多图堆叠翻页、拖拽导出、置顶桌面贴图、纯色遮盖、马赛克、红框标注，以及基于离线 Apple Vision 的一键**自动打码**（Fail-Closed 防泄密渲染，编辑打码期间自动锁定拖拽与外部发送）。
+  - 常驻截图卡片支持原位翻译图中文字、多图堆叠翻页、拖拽导出、置顶桌面贴图、纯色遮盖、马赛克、红框标注，以及基于离线 Apple Vision 的一键**自动打码**（Fail-Closed 防泄密渲染，编辑打码期间自动锁定拖拽与外部发送）。
 - **全服务可定制（密钥加密存于 macOS 钥匙串且绑定服务器域名）**：
   - **OCR 识别**：Apple Vision 本地离线（独立短命辅助进程零常驻内存；macOS 26 起保留表格行列）、多模态视觉模型、百度智能云 OCR、自定义 HTTP REST 与本地命令行 CLI（Tesseract / PaddleOCR）。
-  - **翻译引擎**：独立原位翻译窗，支持自动语种互译、回译校验、双引擎并排对比与安全替换原文；内置 Google 翻译、离线 Apple 翻译（macOS 26 起）、AI 翻译（每个引擎可单独指定模型，如本地 Hy-MT3）、DeepL API 与自定义 HTTP REST。
+  - **翻译引擎**：在选中文字旁打开翻译窗，在第一语言和第二语言之间互译；可修改原文、回译校验、在译文下方对比其他引擎，并安全替换原文；内置 Google 翻译、离线 Apple 翻译（macOS 26 起）、AI 翻译（每个引擎可单独指定模型，如本地 Hy-MT3）、DeepL API 与自定义 HTTP REST。
   - **搜索引擎**：网页 URL 模板 + 原位搜索 API 浮窗（Firecrawl、Tavily、Exa、Brave、Serper、自建 SearXNG 等）。
   - **AI 连接**：桌面 AI 客户端（ChatGPT、Claude、Cursor 及自定义网页 AI）、本机命令行工具（`claude --restricted`、`codex exec -s read-only`、自定义 CLI）、直连流式 API（OpenAI 兼容、Anthropic、Gemini、本地 Ollama、magpie 网关）与快捷指令。
   - **朗读语音与笔记同步**：macOS 离线系统语音（按文字语种自动选音色）+ OpenAI 兼容语音 API（含本地 Kokoro）；一键摘录与整页网页剪藏（采用 [Defuddle](https://github.com/kepano/defuddle)，保留公式、代码与表格）直达 **Apple 备忘录、Obsidian、Notion、Logseq、Bear 与本地 Markdown**。

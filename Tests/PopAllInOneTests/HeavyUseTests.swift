@@ -172,7 +172,7 @@ final class HeavyUseTests: XCTestCase {
     }
 }
 
-private final class Counter: @unchecked Sendable {
+final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var value: Int { lock.withLock { count } }
@@ -180,7 +180,7 @@ private final class Counter: @unchecked Sendable {
 }
 
 /// Answers `URLSession.shared` in place of the network, one piece every 60 ms.
-private final class StubProtocol: URLProtocol, @unchecked Sendable {
+final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var answer: (@Sendable (URL) -> [String])?
     static func install(_ answer: @escaping @Sendable (URL) -> [String]) { self.answer = answer; URLProtocol.registerClass(self) }
     static func remove() { URLProtocol.unregisterClass(self); answer = nil }

@@ -129,6 +129,8 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
     public var translationProviders: [TranslationProviderConfig]
     public var activeTranslationProviderID: String
     public var defaultTranslationTarget: TranslationLanguage
+    /// nil = automatic, or written by a version without it. Omitted from the JSON then, so older records keep their hash.
+    public var secondTranslationLanguage: TranslationLanguage?
     public var searchEngines: [SearchEngineConfig]
     public var activeSearchEngineID: String
     public var ttsProviders: [TTSProviderConfig]
@@ -143,6 +145,7 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
         self.translationProviders = data.translationProviders
         self.activeTranslationProviderID = data.activeTranslationProviderID
         self.defaultTranslationTarget = data.defaultTranslationTarget
+        self.secondTranslationLanguage = data.secondTranslationLanguage == .auto ? nil : data.secondTranslationLanguage
         self.searchEngines = data.searchEngines
         self.activeSearchEngineID = data.activeSearchEngineID
         self.ttsProviders = data.ttsProviders
@@ -176,6 +179,7 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
             translationProviders: trans,
             activeTranslationProviderID: activeTrans,
             defaultTranslationTarget: ThreeWayMerge.mergeScalar(base: base?.defaultTranslationTarget, local: local.defaultTranslationTarget, remote: remote.defaultTranslationTarget, preferRemoteOnConflict: preferRemoteOnConflict),
+            secondTranslationLanguage: ThreeWayMerge.mergeScalar(base: base?.secondTranslationLanguage, local: local.secondTranslationLanguage, remote: remote.secondTranslationLanguage, preferRemoteOnConflict: preferRemoteOnConflict),
             searchEngines: search,
             activeSearchEngineID: activeSearch,
             ttsProviders: tts,
@@ -192,6 +196,7 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
         translationProviders: [TranslationProviderConfig],
         activeTranslationProviderID: String,
         defaultTranslationTarget: TranslationLanguage,
+        secondTranslationLanguage: TranslationLanguage?,
         searchEngines: [SearchEngineConfig],
         activeSearchEngineID: String,
         ttsProviders: [TTSProviderConfig],
@@ -205,6 +210,7 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
         self.translationProviders = translationProviders
         self.activeTranslationProviderID = activeTranslationProviderID
         self.defaultTranslationTarget = defaultTranslationTarget
+        self.secondTranslationLanguage = secondTranslationLanguage
         self.searchEngines = searchEngines
         self.activeSearchEngineID = activeSearchEngineID
         self.ttsProviders = ttsProviders
@@ -2314,6 +2320,7 @@ extension AppSettings {
             trans: [TranslationProviderConfig],
             activeTrans: String,
             defaultTarget: TranslationLanguage,
+            secondLanguage: TranslationLanguage,
             search: [SearchEngineConfig],
             activeSearch: String,
             tts: [TTSProviderConfig],
@@ -2441,7 +2448,7 @@ extension AppSettings {
 
             nextServices = (
                 sanitizedOCR, activeOCR,
-                sanitizedTrans, activeTrans, svc.defaultTranslationTarget,
+                sanitizedTrans, activeTrans, svc.defaultTranslationTarget, svc.secondTranslationLanguage ?? .auto,
                 sanitizedSearch, activeSearch,
                 sanitizedTTS, activeTTS,
                 sanitizedNotes, activeNote, svc.includeSourceMetadataInNotes
@@ -2472,6 +2479,7 @@ extension AppSettings {
                 self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: svc.trans)
                 self.activeTranslationProviderID = svc.activeTrans
                 self.defaultTranslationTarget = svc.defaultTarget
+                self.secondTranslationLanguage = svc.secondLanguage
                 self.searchEngines = svc.search
                 self.activeSearchEngineID = svc.activeSearch
                 self.ttsProviders = svc.tts

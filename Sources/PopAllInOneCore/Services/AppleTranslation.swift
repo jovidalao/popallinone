@@ -24,10 +24,9 @@ enum AppleTranslation {
         if #available(macOS 26.0, *) { return true } else { return false }
     }
 
-    static func translate(_ text: String, to target: TranslationLanguage) async throws -> String {
+    static func translate(_ text: String, from source: Locale.Language, to target: TranslationLanguage) async throws -> String {
         guard #available(macOS 26.0, *) else { throw failure(L("Apple Translation requires macOS 26 or later.", "Apple 翻译需要 macOS 26 或更高版本。")) }
-        let likely = TranslationServiceRouter.likelyLanguage(of: text)
-        let pair = LanguagePair(source: Locale.Language(languageCode: likely.languageCode, script: likely.script), target: language(target))
+        let pair = LanguagePair(source: source, target: language(target))
         switch await LanguageAvailability().status(from: pair.source, to: pair.target) {
         case .installed:
             return try await TranslationSession(installedSource: pair.source, target: pair.target).translate(text).targetText
