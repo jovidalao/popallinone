@@ -29,7 +29,7 @@ PopAllInOne is a native Mac app. Select text in any app, or mark something on sc
 
 Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest), open it and drag the app to Applications. Requires macOS 14 or later on Apple silicon or Intel.
 
-On first launch it asks for **Accessibility** access to read the text you select. It asks for **Screen Recording** only when you first use Screen Brush.
+On first launch it asks for **Accessibility** access to read the text you select. macOS 27.3 and later call it **System & App Protection Override**: click +, choose PopAllInOne, then **Override System Protections**, and confirm each item. It asks for **Screen Recording** only when you first use Screen Brush.
 
 ## Plugins
 

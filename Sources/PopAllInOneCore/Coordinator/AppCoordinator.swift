@@ -546,7 +546,7 @@ public final class AppCoordinator: ObservableObject {
             if !AXIsProcessTrusted() {
                 self.permissions.refreshPermissions()
                 ToastHUDController.shared.show(
-                    message: L("Accessibility permission is required to summon Action Bar via shortcut", "快捷键唤起动作栏需要授予「辅助功能」权限"),
+                    message: L("Turn on \(PermissionManager.accessibilityName()) to open the action bar with the shortcut", "需要先开启「\(PermissionManager.accessibilityName())」，才能用快捷键唤起动作栏"),
                     symbol: "exclamationmark.shield",
                     tint: .orange
                 )

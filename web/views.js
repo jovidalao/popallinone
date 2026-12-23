@@ -420,7 +420,7 @@ export function privacy(ctx) {
     ])}
     <h2>${t('System permissions', '系统权限')}</h2>
     ${list([
-      t('Accessibility, to read the text you select and put a replacement back.', '「辅助功能」：读取你选中的文字，并把替换结果写回去。'),
+      t('Accessibility, called System & App Protection Override since macOS 27.3, to read the text you select and put a replacement back.', '「辅助功能」（macOS 27.3 起叫「系统与App保护覆盖」）：读取你选中的文字，并把替换结果写回去。'),
       t('Screen Recording, only for Screen Brush and screenshots.', '「屏幕录制」：仅用于屏幕画笔和截图。')
     ])}
     <h2>${t('This website', '本网站')}</h2>

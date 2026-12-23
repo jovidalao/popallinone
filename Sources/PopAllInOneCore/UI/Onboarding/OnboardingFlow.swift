@@ -155,21 +155,28 @@ struct OnboardingFlowView: View {
             switch step {
             case .access:
                 title(L("Let it read what you select", "允许读取选中的文字"))
-                text(L("PopAllInOne needs Accessibility access to read selected text and to put a replacement back. It reads only when you select something.",
-                       "PopAllInOne 需要「辅助功能」权限，才能读取选中的文字、写回替换结果。只在你选中内容时读取。"), palette)
+                text(L("PopAllInOne needs \(PermissionManager.accessibilityName()) to read selected text and to put a replacement back. It reads only when you select something.",
+                       "PopAllInOne 需要「\(PermissionManager.accessibilityName())」权限，才能读取选中的文字、写回替换结果。只在你选中内容时读取。"), palette)
                 if permissions.isAccessibilityGranted {
-                    done(L("Accessibility is on", "辅助功能已开启"))
+                    done(L("Access is on", "权限已开启"))
                 } else {
-                    Button(L("Turn On Accessibility", "开启辅助功能")) { permissions.requestAccessibilityPermission() }
+                    Button(L("Turn On Access", "开启权限")) { permissions.requestAccessibilityPermission() }
                         .buttonStyle(PopPrimaryButtonStyle()).controlSize(.large)
-                    text(L("Turn on PopAllInOne in the list. This guide moves on by itself.", "在列表里打开 PopAllInOne，引导会自动进入下一步。"), palette, small: true)
+                    if PermissionManager.usesOverrideList {
+                        text(L("1. Click + and choose PopAllInOne under Recently Requested.\n2. Choose Override System Protections. Choose Apps would limit it to the apps you pick.\n3. Click OK beside each item, then Allow, and enter your password.",
+                               "1. 点按 +，在「最近请求」里选 PopAllInOne。\n2. 选「覆盖系统保护」。「选取App」只会让它在你选的 App 里工作。\n3. 逐条点「好」，再点「允许」，输入密码。"), palette, small: true)
+                        text(L("macOS shows this warning for most apps that work across your other apps. This guide moves on by itself.",
+                               "大多数要跨 App 工作的软件，macOS 都会显示这段警告。完成后引导会自动进入下一步。"), palette, small: true)
+                    } else {
+                        text(L("Turn on PopAllInOne in the list. This guide moves on by itself.", "在列表里打开 PopAllInOne，引导会自动进入下一步。"), palette, small: true)
+                    }
                 }
             case .select:
                 title(L("Now select some text", "现在选一段文字"))
                 text(L("Drag across the sentence on the right. The action bar appears where you let go, and works the same in every app.",
                        "划选右边的句子，动作栏会在松手的地方弹出，在任何 App 里都一样。"), palette)
                 if didSelect { done(L("It works. Try a button on the bar.", "成功了，点一下动作栏上的按钮试试。")) }
-                else if !permissions.isAccessibilityGranted { text(L("This needs Accessibility access. Go back to turn it on.", "需要先开启「辅助功能」，请返回上一步。"), palette, small: true) }
+                else if !permissions.isAccessibilityGranted { text(L("This needs access to selected text. Go back to turn it on.", "需要先开启权限，请返回上一步。"), palette, small: true) }
             case .brush:
                 title(L("Can’t select it? Draw on it", "选不中的，画一笔"))
                 HStack(spacing: 6) {
@@ -283,14 +290,22 @@ struct OnboardingFlowView: View {
     /// The list in System Settings, so the user knows what to look for there.
     private var accessPicture: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L("Accessibility", "辅助功能")).font(.system(size: 16, weight: .semibold)).padding(.bottom, 4)
-            Text(L("Allow the applications below to control your computer.", "允许下面的应用程序控制你的电脑。")).font(.system(size: 12)).foregroundStyle(.black.opacity(0.55)).padding(.bottom, 16)
+            Text(PermissionManager.accessibilityName()).font(.system(size: 16, weight: .semibold)).padding(.bottom, 4)
+            Text(PermissionManager.usesOverrideList
+                ? L("Apps that override system and app protections can fully control your Mac and apps.", "覆盖系统和App保护的App可完全控制Mac和App。")
+                : L("Allow the applications below to control your computer.", "允许下面的应用程序控制你的电脑。"))
+                .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true).foregroundStyle(.black.opacity(0.55)).padding(.bottom, 16)
             VStack(spacing: 0) {
                 row(on: true, blank: true)
                 Divider()
                 row(on: permissions.isAccessibilityGranted, blank: false)
                 Divider()
                 row(on: false, blank: true)
+                if PermissionManager.usesOverrideList {
+                    Divider()
+                    HStack(spacing: 14) { Image(systemName: "plus"); Image(systemName: "minus").opacity(0.4); Spacer() }
+                        .font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 32)
+                }
             }
             .background(Color.black.opacity(0.035), in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
         }
@@ -301,7 +316,7 @@ struct OnboardingFlowView: View {
         .shadow(color: .black.opacity(0.28), radius: 30, y: 16)
         .environment(\.colorScheme, .light)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Picture of the Accessibility list in System Settings with PopAllInOne in it", "示意图：系统设置的「辅助功能」列表，其中有 PopAllInOne"))
+        .accessibilityLabel(L("Picture of the \(PermissionManager.accessibilityName()) list in System Settings with PopAllInOne in it", "示意图：系统设置的「\(PermissionManager.accessibilityName())」列表，其中有 PopAllInOne"))
     }
 
     private func row(on: Bool, blank: Bool) -> some View {
@@ -311,12 +326,23 @@ struct OnboardingFlowView: View {
                 Capsule().fill(.black.opacity(0.09)).frame(width: on ? 96 : 72, height: 9)
             } else {
                 PopAppIcon()
-                Text(verbatim: "PopAllInOne").font(.system(size: 14, weight: .medium))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "PopAllInOne").font(.system(size: 14, weight: .medium))
+                    if on && PermissionManager.usesOverrideList {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                            Text(L("Control your entire Mac and all apps", "控制整台Mac和所有App")).foregroundStyle(.black.opacity(0.55))
+                        }
+                        .font(.system(size: 11))
+                    }
+                }
             }
             Spacer()
-            Capsule().fill(on ? Color(red: 0.2, green: 0.78, blue: 0.35) : .black.opacity(0.14)).frame(width: 38, height: 22)
+            if PermissionManager.usesOverrideList {
+                Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(.black.opacity(blank ? 0.2 : 0.45))
+            } else { Capsule().fill(on ? Color(red: 0.2, green: 0.78, blue: 0.35) : .black.opacity(0.14)).frame(width: 38, height: 22)
                 .overlay(alignment: on ? .trailing : .leading) { Circle().fill(.white).padding(2).shadow(color: .black.opacity(0.2), radius: 1, y: 1) }
-                .opacity(blank ? 0.45 : 1)
+                .opacity(blank ? 0.45 : 1) }
         }
         .padding(.horizontal, 14)
         .frame(height: 54)

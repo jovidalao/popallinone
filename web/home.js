@@ -77,6 +77,7 @@ export function home(ctx, plugins) {
   const faq = [
     [t('Is it really free?', '真的免费吗？'), t('Yes. There is no paid version, and the source is public under GPL-3.0. Online services you connect, such as DeepL or an AI provider, bill you directly.', '是的。没有付费版，源代码以 GPL-3.0 许可公开。你自己接入的在线服务（如 DeepL 或 AI 服务）由服务商直接收费。')],
     [t('Why does it need Accessibility and Screen Recording access?', '为什么需要「辅助功能」和「屏幕录制」权限？'), t('Accessibility lets it read the text you select and put a replacement back. Screen Recording is used only by Screen Brush and screenshots. You can use the app with just the first one.', '「辅助功能」用来读取选中的文字，并把替换结果写回去。「屏幕录制」只用于屏幕画笔和截图。只开启前者也能使用。')],
+    [t('Why does macOS 27.3 show such a strong warning?', '为什么 macOS 27.3 的警告这么吓人？'), t('It lists everything an app with this access could do, and most apps that work across your other apps get the same one. macOS now calls the access System & App Protection Override. PopAllInOne uses it to read what you select and to write a replacement back. It does not log what you type, and the source is public. Access you gave before 27.3 stays on.', '警告列出的是拥有这项权限的 App 能做的所有事，大多数要跨 App 工作的软件都会看到同一段。这项权限现在叫「系统与App保护覆盖」。PopAllInOne 用它读取你选中的文字、写回替换结果，不记录键盘输入，源代码也是公开的。27.3 之前给过的权限继续有效。')],
     [t('Can I use it without AI?', '不用 AI 可以吗？'), t('Yes. Copying, text transforms, content recognition, text extraction and screenshots all work offline.', '可以。复制、文本变换、内容识别、提取文字和截图都能离线使用。')],
     [t('How do I keep it from popping up in one app?', '怎么让它在某个 App 里不弹出？'), t('Open the ••• menu on the action bar and turn it off for that app. You can also set it to appear only when you press ⌥⌘P.', '打开动作栏的 ••• 菜单，为该 App 关闭即可。也可以设为只在按下 ⌥⌘P 时显示。')],
     [t('How do I update it?', '怎么更新？'), t('Download the new version and replace the app. Your settings, history and permissions stay.', '下载新版本并替换原来的 App 即可，设置、历史记录和权限都会保留。')]
@@ -171,7 +172,7 @@ ${selecting(ctx)}
        ${t('Fixing Dialog.swift, line 48.', '正在修改 Dialog.swift 第 48 行。')}</code></pre>
 </section>
 
-<section class="faq">
+<section class="faq" id="faq">
   <h2>${t('Questions', '常见问题')}</h2>
   <div>${faq.map(([q, a]) => html`<details><summary>${q}</summary><p>${a}</p></details>`)}</div>
 </section>
@@ -191,7 +192,7 @@ export function download(ctx) {
   const { t, path, release, repo } = ctx
   return layout(ctx, {
     title: t('Install', '下载与安装'), page: 'install',
-    description: t('Download PopAllInOne for Mac, drag it into Applications, turn on Accessibility and select some text.', '下载 PopAllInOne，拖进「应用程序」，开启「辅助功能」，然后选中一段文字。'),
+    description: t('Download PopAllInOne for Mac, drag it into Applications, turn on access and select some text.', '下载 PopAllInOne，拖进「应用程序」，开启权限，然后选中一段文字。'),
     body: html`
 <div class="install-head">
   <img src="${ctx.asset('icon-512.png')}" width="128" height="128" alt="">
@@ -211,10 +212,12 @@ export function download(ctx) {
     </div></div>
   </li>
   <li>
-    <div><h2>${t('Turn on Accessibility', '开启「辅助功能」')}</h2>
-    <p>${t('macOS asks before any app can read selected text. The welcome guide opens the right page in System Settings and moves on by itself once the switch is on.', 'macOS 要求先经你同意，App 才能读取选中的文字。欢迎引导会打开「系统设置」里的对应页面，打开开关后会自动进入下一步。')}</p>
+    <div><h2>${t('Let it read your selection', '允许读取选中的文字')}</h2>
+    <p>${t('macOS asks before any app can read selected text. The welcome guide opens the right page in System Settings and moves on by itself once access is on.', 'macOS 要求先经你同意，App 才能读取选中的文字。欢迎引导会打开「系统设置」里的对应页面，权限开启后会自动进入下一步。')}</p>
+    <p>${t('On macOS 27.3 and later the page is called System & App Protection Override. Click +, choose PopAllInOne, then Override System Protections, and click OK beside each item.', '在 macOS 27.3 及以上，这个页面叫「系统与App保护覆盖」：点按 +，选 PopAllInOne，再选「覆盖系统保护」，逐条点「好」。')} <a href="${path('/')}#faq">${t('Why the warning?', '为什么会有警告？')}</a></p>
+    <p>${t('On macOS 27.0 to 27.2 it is Device Control and Data Access, and before that Accessibility. There you only turn on the switch.', '在 macOS 27.0 到 27.2 叫「设备控制和数据访问」，更早的版本叫「辅助功能」，打开开关即可。')}</p>
     <p class="note">${t('Screen Recording is requested later, only if you use Screen Brush.', '「屏幕录制」权限稍后才会申请，只在使用屏幕画笔时需要。')}</p></div>
-    <div>${picture(ctx, 'guide', t('The welcome guide, showing PopAllInOne switched on in the Accessibility list', '欢迎引导，图中「辅助功能」列表里的 PopAllInOne 已打开'))}</div>
+    <div>${picture(ctx, 'guide', t('The welcome guide, showing PopAllInOne in the System & App Protection Override list', '欢迎引导，图中「系统与App保护覆盖」列表里有 PopAllInOne'))}</div>
   </li>
   <li>
     <div><h2>${t('Select some text', '选中一段文字')}</h2>

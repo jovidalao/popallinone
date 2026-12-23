@@ -177,7 +177,7 @@ internal struct SettingsMainView: View {
             (L("Launch at Login", "登录时自动启动"), "开机 自启 login startup", SettingsWindowController.generalTab, nil),
             (L("Language", "界面语言"), "language english chinese 中文 英文 语言 i18n locale", SettingsWindowController.generalTab, nil),
             (L("Floating Panel Theme", "悬浮窗主题"), "主题 外观 浅色 深色 跟随系统 theme appearance light dark system", SettingsWindowController.generalTab, nil),
-            (L("System Permissions", "系统权限"), "辅助功能 屏幕录制 录屏 accessibility screen recording", SettingsWindowController.generalTab, nil),
+            (L("System Permissions", "系统权限"), "辅助功能 系统与App保护覆盖 设备控制和数据访问 屏幕录制 录屏 accessibility system app protection override device control screen recording", SettingsWindowController.generalTab, nil),
             (L("iCloud Sync", "iCloud 同步"), "icloud sync 同步 云盘 多设备 AI 配置 API 密钥 服务商 动作栏 快捷键 划词 画笔 外观 插件 历史 密钥 口令 端到端", SettingsWindowController.generalTab, nil),
             (L("Configuration & Plugin Backup", "配置与插件备份"), "backup json export import 迁移 导入 导出", SettingsWindowController.generalTab, nil),
             (L("Selection Diagnostics", "取词诊断"), "耗时 捕获诊断 diagnostics latency debug 调试", SettingsWindowController.generalTab, nil),
@@ -337,7 +337,7 @@ internal struct SettingsMainView: View {
                             Circle()
                                 .fill(Color.orange)
                                 .frame(width: 6.5, height: 6.5)
-                            Text(L("Accessibility Required", "需开启辅助功能"))
+                            Text(L("Permission Required", "需开启权限"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(palette.primaryText)
                             Spacer()
@@ -616,7 +616,7 @@ private struct GeneralSettingsTab: View {
 
             PopSettingsGroup(L("System Permissions", "系统权限"), subtitle: L("Requested only when needed. Text selection works without Screen Recording.", "按需申请权限，未开启屏幕录制不影响划词使用。")) {
                 PopSettingsRow(
-                    L("Accessibility", "辅助功能"),
+                    PermissionManager.accessibilityName(),
                     subtitle: L("Reads selected text and safely replaces text in editable fields. Never logs keystrokes or reads password fields.", "用于读取选中文字并在可编辑框内安全替换；不记录键盘输入，不读取密码框。"),
                     icon: "accessibility"
                 ) {
