@@ -2229,15 +2229,11 @@ public final class TTSServicePlayer: ObservableObject {
     /// What the system voice still has to read (from the last restart on), and how far into it the voice is.
     private var utterance: (text: String, voice: AVSpeechSynthesisVoice?, baseRate: Double)?
     private var spokenOffset = 0
-    private lazy var delegateBridge = PlaybackDelegateBridge { [weak self] finishedAudio in
+    private lazy var delegateBridge = PlaybackDelegateBridge { [weak self] finished in
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let finishedAudio, self.audioPlayer.map(ObjectIdentifier.init) == finishedAudio { self.audioPlayer = nil }
-            if !self.synthesizer.isSpeaking && self.audioPlayer == nil && self.activeTask == nil {
-                self.activeProviderID = nil
-                self.isLoading = false
-                self.isPaused = false
-            }
+            // A new speed cancels one utterance and goes on with the next: only the end of the current one is the end.
+            guard let self, finished == self.currentUtterance || finished == self.audioPlayer.map(ObjectIdentifier.init) else { return }
+            self.stop()
         }
     } onWord: { [weak self] utterance, location in
         Task { @MainActor [weak self] in
@@ -2251,9 +2247,8 @@ public final class TTSServicePlayer: ObservableObject {
         synthesizer.delegate = delegateBridge
     }
 
-    public var isPlaying: Bool {
-        synthesizer.isSpeaking || audioPlayer != nil || activeTask != nil
-    }
+    /// Not `synthesizer.isSpeaking`: that turns true only some milliseconds after `speak`.
+    public var isPlaying: Bool { activeProviderID != nil }
 
     public func togglePause() {
         guard isPlaying, !isLoading else { return }
@@ -2431,16 +2426,16 @@ public final class TTSServicePlayer: ObservableObject {
 }
 
 private final class PlaybackDelegateBridge: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate, @unchecked Sendable {
-    /// The audio player that ended; nil when it was the system voice.
-    let onFinished: (ObjectIdentifier?) -> Void
+    /// The utterance or audio player that ended.
+    let onFinished: (ObjectIdentifier) -> Void
     let onWord: (_ utterance: ObjectIdentifier, _ location: Int) -> Void
-    init(onFinished: @escaping (ObjectIdentifier?) -> Void, onWord: @escaping (ObjectIdentifier, Int) -> Void) {
+    init(onFinished: @escaping (ObjectIdentifier) -> Void, onWord: @escaping (ObjectIdentifier, Int) -> Void) {
         self.onFinished = onFinished
         self.onWord = onWord
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinished(nil) }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinished(nil) }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinished(ObjectIdentifier(utterance)) }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinished(ObjectIdentifier(utterance)) }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange, utterance: AVSpeechUtterance) {
         onWord(ObjectIdentifier(utterance), range.location)
     }
