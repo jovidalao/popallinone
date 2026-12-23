@@ -31,6 +31,16 @@ final class SiteMediaTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.resume(accessibility: true, screenRecording: true), .brush)
     }
 
+    /// The guide must name the list the way this version of System Settings does.
+    func testPermissionIsNamedAsInSystemSettings() {
+        func name(_ major: Int, _ minor: Int) -> String {
+            PopLocalization.withLanguage(.english) { PermissionManager.accessibilityName(.init(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
+        }
+        XCTAssertEqual([name(14, 0), name(26, 4)], ["Accessibility", "Accessibility"])
+        XCTAssertEqual([name(27, 0), name(27, 2)], ["Device Control and Data Access", "Device Control and Data Access"])
+        XCTAssertEqual([name(27, 3), name(28, 0)], ["System & App Protection Override", "System & App Protection Override"])
+    }
+
     /// Every word on the poster with its box, so that the brush on the site picks up what the app would.
     private func readPoster(to out: URL) throws {
         let request = VNRecognizeTextRequest()

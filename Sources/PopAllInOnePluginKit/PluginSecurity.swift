@@ -29,7 +29,7 @@ public enum PluginPermission: String, Codable, CaseIterable, Identifiable, Senda
         switch self {
         case .network: return L("Can connect to any URL; selected content may be sent over the network", "可访问任意网址，所选内容可能通过网络发送")
         case .files: return L("Can read and write Desktop, Documents, Downloads, Pictures, Movies, Music, and external drives", "可读写桌面、文稿、下载、图片、影片、音乐与外接磁盘")
-        case .full: return L("Unsandboxed: can control other apps, access all files and the network, and inherit PopAllInOne's Accessibility and Screen Recording permissions", "不受沙盒限制：可控制其他 App、读写任意文件、联网，并继承本应用的辅助功能与屏幕录制权限")
+        case .full: return L("Unsandboxed: can control other apps, access all files and the network, and inherit PopAllInOne's permissions to control your Mac and record the screen", "不受沙盒限制：可控制其他 App、读写任意文件、联网，并继承本应用控制 Mac 和录制屏幕的权限")
         }
     }
 

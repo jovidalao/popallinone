@@ -10,6 +10,21 @@ public final class PermissionManager: ObservableObject {
     @Published public private(set) var isAccessibilityGranted: Bool = false
     @Published public private(set) var isScreenRecordingGranted: Bool = false
 
+    /// macOS 27.3 moved apps that use the Accessibility API to a list of their own, where each one is added with + and
+    /// a warning is confirmed line by line. Access granted before stays on.
+    nonisolated static let usesOverrideList = isOverrideList(ProcessInfo.processInfo.operatingSystemVersion)
+
+    nonisolated static func isOverrideList(_ v: OperatingSystemVersion) -> Bool {
+        (v.majorVersion, v.minorVersion) >= (27, 3)
+    }
+
+    /// What System Settings calls the list that `Privacy_Accessibility` opens.
+    nonisolated static func accessibilityName(_ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        if isOverrideList(v) { return L("System & App Protection Override", "系统与App保护覆盖") }
+        if v.majorVersion >= 27 { return L("Device Control and Data Access", "设备控制和数据访问") }
+        return L("Accessibility", "辅助功能")
+    }
+
     private var pollingTimer: Timer?
 
     private var didPromptAccessibility = false

@@ -29,7 +29,7 @@ PopAllInOne 是原生 Mac App。在任意 App 里选中文字，或在屏幕上�
 
 从[最新版本](https://github.com/jovidalao/popallinone/releases/latest)下载 `PopAllInOne.dmg`，打开后把 App 拖进「应用程序」。需要 macOS 14 及以上，Apple 芯片和 Intel 都支持。
 
-首次启动会请求「辅助功能」权限，用来读取选中的文字。「屏幕录制」只在第一次使用屏幕画笔时请求。
+首次启动会请求「辅助功能」权限，用来读取选中的文字。macOS 27.3 起它叫「系统与App保护覆盖」：点按 +，选 PopAllInOne，再选「覆盖系统保护」，逐条确认。「屏幕录制」只在第一次使用屏幕画笔时请求。
 
 ## 插件
 

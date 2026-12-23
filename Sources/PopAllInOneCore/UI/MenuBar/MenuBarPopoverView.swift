@@ -92,7 +92,7 @@ public struct MenuBarPopoverView: View {
     }
 
     private var statusLine: String {
-        guard permissions.isAccessibilityGranted else { return L("Accessibility permission needed", "等待开启辅助功能") }
+        guard permissions.isAccessibilityGranted else { return L("Permission needed", "等待开启权限") }
         if settings.isSelectionPaused { return L("Auto-popup paused · Shortcuts active", "自动弹出暂停中 · 热键常开") }
         return settings.isSelectionEnabled
             ? L("Auto-popup on · Shortcuts active", "划选自动弹出 · 热键常开")
@@ -106,7 +106,7 @@ public struct MenuBarPopoverView: View {
         } label: {
             HStack(spacing: 8) {
                 PopIconView("shield-alert", size: 15, color: .orange)
-                Text(L("Enable Accessibility for text selection", "开启辅助功能以启用划词动作栏"))
+                Text(L("Turn on access to read selected text", "开启权限以启用划词动作栏"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(palette.primaryText)
                 Spacer()
