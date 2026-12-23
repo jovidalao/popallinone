@@ -1522,6 +1522,7 @@ public struct TopImageFloatingCardView: View {
                             if detected > 0 {
                                 PopIconView("shield-alert", size: 12, color: .orange)
                                 Text(L("\(detected) Found · Redact", "检出 \(detected) 处 · 一键打码"))
+                                    .fixedSize()
                                     .font(.system(size: 11, weight: .medium))
                             } else {
                                 PopIconView("redact", size: 12, color: fg.opacity(0.82))

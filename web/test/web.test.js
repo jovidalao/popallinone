@@ -40,14 +40,15 @@ test('pages render in both languages and unknown ones are 404', async () => {
   assert.match((await guest.go('/')).headers.get('content-security-policy'), /script-src 'self'/)
 })
 
-test('videos answer range requests, which Safari needs', async () => {
-  const url = /src="([^"]+\.mp4[^"]*)"/.exec((await guest.go('/')).text)[1]
-  const part = async range => { const r = await fetch(BASE + url, { headers: range ? { range } : {} }); return [r.status, (await r.arrayBuffer()).byteLength, r.headers.get('content-range')] }
-  const [, size] = await part()
-  assert.deepEqual(await part('bytes=0-1'), [206, 2, `bytes 0-1/${size}`])
-  assert.deepEqual(await part('bytes=-5'), [206, 5, `bytes ${size - 5}-${size - 1}/${size}`])
-  assert.deepEqual(await part(`bytes=10-${size + 99}`), [206, size - 10, `bytes 10-${size - 1}/${size}`])
-  assert.equal((await part(`bytes=${size}-`))[0], 416)
+test('every file the pages name is served', async () => {
+  const pages = await Promise.all(['/', '/zh', '/download', '/zh/download'].map(p => guest.go(p)))
+  const urls = new Set(pages.flatMap(p => [...p.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1].replaceAll('&#38;', '&'))))
+  assert.ok(urls.size > 12)
+  for (const url of urls) {
+    const r = await fetch(BASE + url)
+    assert.equal(r.status, 200, url)
+    assert.equal((await r.arrayBuffer()).byteLength, Number(r.headers.get('content-length')), url)
+  }
 })
 
 test('anyone can check, only signed-in people can submit', async () => {
@@ -165,4 +166,29 @@ test('rendering helpers', () => {
 
 test('no em dash in site copy', () => {
   for (const f of ['home.js', 'views.js', 'store.js', 'public/site.js', 'public/submit.js']) assert.ok(!readFileSync(new URL(`../${f}`, import.meta.url), 'utf8').includes('\u2014'), f)
+})
+
+test('the brush on the site tells a circle from a highlight and picks up whole words', async () => {
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), document: { documentElement: { lang: 'en' }, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} } })
+  const { isLoop, wordsUnder } = await import('../public/site.js')
+  const circle = Array.from({ length: 60 }, (_, i) => [200 + 90 * Math.cos(i / 9.5), 200 + 60 * Math.sin(i / 9.5)])
+  assert.ok(isLoop(circle))
+  assert.ok(!isLoop(circle.slice(0, 25)), 'half a circle')
+  assert.ok(!isLoop(Array.from({ length: 40 }, (_, i) => [i * 8, 100 + Math.sin(i) * 4])), 'a line')
+  assert.ok(!isLoop([[0, 0], [1, 1]]))
+  const lines = [[['MOTOR', 673, 420, 95, 33], ['CARAVANS', 771, 420, 153, 33]], [['HIKES', 673, 372, 93, 32]]]
+  assert.equal(wordsUnder([[680, 436], [720, 437], [760, 436]], lines), 'MOTOR')
+  assert.equal(wordsUnder([[680, 436], [900, 437]], lines), 'MOTOR CARAVANS')
+  assert.equal(wordsUnder([[680, 386], [760, 388], [900, 436], [680, 437]], lines), 'MOTOR CARAVANS\nHIKES')
+  assert.equal(wordsUnder([[100, 100], [200, 100]], lines), '')
+})
+
+test('icons clear a gap where one part covers another, like in the app', async () => {
+  const { icon } = await import('../html.js')
+  const copy = String(icon('copy', 15, 2.2)), ids = [...copy.matchAll(/mask id="(\w+)"/g)].map(m => m[1])
+  assert.equal(ids.length, 1)
+  assert.ok(copy.includes(`mask="url(#${ids[0]})"`))
+  assert.ok(copy.includes('stroke-width="5.9"'), '2 × 2.2 + 1.5')
+  assert.ok(!String(icon('copy')).includes(ids[0]), 'ids are not shared')
+  assert.ok(!String(icon('x')).includes('mask'))
 })

@@ -2,22 +2,14 @@
 <style>
 *{box-sizing:border-box;margin:0}
 body{width:1000px;font-family:-apple-system,'PingFang SC',sans-serif;-webkit-font-smoothing:antialiased}
-#lecture{width:1000px;height:600px;background:#16324a;color:#fdf6e3;position:relative;overflow:hidden}
-#lecture h1{position:absolute;left:56px;top:46px;font-size:46px;letter-spacing:-.01em}
-#lecture ul{position:absolute;left:56px;top:142px;list-style:none;padding:0;font-size:27px;line-height:1.95}
-#lecture svg{position:absolute;inset:0}
 #receipt{width:620px;padding:40px 44px;background:#fff;color:#1b1d22;font-size:21px}
 #receipt h1{font-size:30px;margin-bottom:6px}#receipt p{color:#7a7f89;margin-bottom:24px}
 #receipt dl{display:grid;grid-template-columns:130px 1fr;gap:15px 0}#receipt dt{color:#7a7f89}
 #receipt dd{margin:0;font-variant-numeric:tabular-nums}
 #receipt div{margin-top:28px;padding-top:20px;border-top:2px dashed #dcdfe5;display:flex;justify-content:space-between;font-weight:700;font-size:24px}
 </style>
-<div id="lecture"></div><div id="receipt"></div>
+<div id="receipt"></div>
 <script>
 const zh = location.hash === '#zh', t = (en, cn) => zh ? cn : en
-lecture.innerHTML = `<svg viewBox="0 0 1000 600"><rect y="430" width="1000" height="170" fill="#0f2435"/><path d="M0 600 A 760 330 0 0 1 1000 600Z" fill="#3f7d5d"/>
-<circle cx="860" cy="120" r="54" fill="#ffc83d"/><g fill="none" stroke-width="5" stroke-linecap="round"><path d="M812 160 L640 306" stroke="#fdf6e3"/><path d="M640 306L560 250M640 306L578 340M640 306L700 380M640 306L646 420" stroke="#6db8ff"/><path d="M850 182L610 512" stroke="#ff8b6b"/></g>
-<circle cx="640" cy="306" r="13" fill="#fdf6e3"/><g font-size="20" fill="#fdf6e3"><text x="668" y="300">${t('air', '空气分子')}</text><text x="728" y="392" fill="#9bd0ff">450 nm</text><text x="508" y="506" fill="#ffb39c">700 nm</text></g></svg>
-<h1>${t('Why is the sky blue?', '天空为什么是蓝色的？')}</h1><ul><li>${t('Air scatters short waves most.', '空气最容易散射短波。')}</li><li>${t('Blue scatters 5 times as much.', '蓝光散射约为红光 5 倍。')}</li></ul>`
 receipt.innerHTML = `<h1>${t('Order confirmed', '订单已确认')}</h1><p>#20418</p><dl><dt>${t('Name', '收货人')}</dt><dd>${t('Mia Torres', '林小满')}</dd><dt>${t('Phone', '电话')}</dt><dd>${t('+1 (415) 555-0134', '13800138000')}</dd><dt>${t('Email', '邮箱')}</dt><dd>mia@example.com</dd><dt>${t('Card', '银行卡')}</dt><dd>4242 4242 4242 4242</dd></dl><div><span>${t('Total', '合计')}</span><span>${t('$128.00', '¥ 899.00')}</span></div>`
 </script>

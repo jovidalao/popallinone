@@ -1,4 +1,4 @@
-// Demos on the home page (action bar, content detection, Screen Brush, films), and search in the directory.
+// Demos (action bar, content detection, Screen Brush, redaction) and search in the directory.
 const zh = document.documentElement.lang === 'zh-Hans'
 const t = (en, cn) => zh ? cn : en
 const $ = (s, root = document) => root.querySelector(s)
@@ -36,256 +36,475 @@ export function detect(text) {
   }
   if (/^1[5-9]\d{8}$/.test(s)) {
     const label = new Date(s * 1000).toLocaleString(zh ? 'zh-CN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })
-    return { label, value: label }
+    return { label, value: label, icon: 'clock' }
   }
   if ((m = /^(\d{1,2}) (\d{1,2}) \* \* (?:([0-6])-([0-6])|\*)$/.exec(s))) {
     const at = `${m[2].padStart(2, '0')}:${m[1].padStart(2, '0')}`
     const label = m[3] ? t(`${DAYS[m[3]]} to ${DAYS[m[4]]} at ${at}`, `${DAYS[m[3]]}至${DAYS[m[4]]} ${at}`) : t(`Every day at ${at}`, `每天 ${at}`)
-    return { label, value: label }
+    return { label, value: label, icon: 'clock' }
   }
   const sum = calculate(s)
-  if (sum !== null) return { label: `= ${sum.toLocaleString('en-US', { maximumFractionDigits: 6 })}`, value: String(sum) }
-  if (/^[[{]/.test(s)) try { return { label: t('Format JSON', '格式化 JSON'), show: JSON.stringify(JSON.parse(s), null, 2), code: true } } catch { /* not JSON */ }
-  if (/^https:\/\/\S+$/.test(s)) return { label: t('Open link', '打开链接'), href: s }
-  if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(s)) return { label: t('Write email', '写邮件'), href: `mailto:${s}` }
+  if (sum !== null) return { label: `= ${sum.toLocaleString('en-US', { maximumFractionDigits: 6 })}`, value: String(sum), icon: 'calculator' }
+  if (/^[[{]/.test(s)) try { return { label: t('Format JSON', '格式化 JSON'), show: JSON.stringify(JSON.parse(s), null, 2), code: true, icon: 'code' } } catch { /* not JSON */ }
+  if (/^https:\/\/\S+$/.test(s)) return { label: t('Open link', '打开链接'), href: s, icon: 'external-link' }
+  if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(s)) return { label: t('Write email', '写邮件'), href: `mailto:${s}`, icon: 'mail' }
   if (s.length >= 12 && s.length % 4 === 0 && /^[A-Za-z\d+/]+={0,2}$/.test(s) && /[A-Z]/.test(s) && /[a-z\d]/.test(s)) try {
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)))
-    if (/^[\P{C}\s]+$/u.test(decoded)) return { label: t('Decode Base64', '解码 Base64'), show: decoded }
+    if (/^[\P{C}\s]+$/u.test(decoded)) return { label: t('Decode Base64', '解码 Base64'), show: decoded, icon: 'lock' }
   } catch { /* not text */ }
   return null
 }
 
-// MARK: - Action bar
+// MARK: - Panels, wired up to do what they do in the app
 
+const wait = ms => new Promise(r => setTimeout(r, ms))
 const words = s => s.trim().replace(/[.,!?。，！？]+$/, '').split(/[\s_-]+/)
 const TRANSFORMS = zh
-  ? [['加直角引号', s => `「${s.trim()}」`], ['Markdown 加粗', s => `**${s.trim()}**`], ['全部大写', s => s.toUpperCase()]]
-  : [['UPPERCASE', s => s.toUpperCase()], ['Title Case', s => s.replace(/\S+/g, w => w[0].toUpperCase() + w.slice(1))], ['snake_case', s => words(s).join('_').toLowerCase()], ['camelCase', s => words(s).map((w, i) => i ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase()).join('')]]
+  ? [['加直角引号', s => `「${s.trim()}」`], ['Markdown 加粗', s => `**${s.trim()}**`]]
+  : [['UPPERCASE', s => s.toUpperCase()], ['camelCase', s => words(s).map((w, i) => i ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase()).join('')]]
+let copies = 0
+/** A fresh copy of a panel. Its icons' masks get names of their own, or hiding one copy would break the others. */
+function panel(id) {
+  const node = $(`#${id}`).content.firstElementChild.cloneNode(true), n = ++copies
+  for (const mask of node.querySelectorAll('mask')) { mask.nextElementSibling.setAttribute('mask', `url(#${mask.id}-${n})`); mask.id += `-${n}` }
+  return node
+}
 
-/** Makes a bar work on whatever `text()` returns. `replace` puts a transformed text back, `translation` is a known answer. */
-function wire(bar, { text, replace, translation }) {
-  let typing
-  const close = () => { clearInterval(typing); $('.bubble', bar)?.remove(); bar.querySelectorAll('[aria-expanded]').forEach(b => b.removeAttribute('aria-expanded')) }
+/** Writes text the way an answer streams in. */
+function stream(node, text) {
+  clearInterval(node.timer)
+  let n = 0
+  node.textContent = calm ? text : ''
+  if (!calm) node.timer = setInterval(() => { node.textContent = text.slice(0, n += zh ? 1 : 3); if (n >= text.length) clearInterval(node.timer) }, 34)
+}
+
+/**
+ * Makes a panel's buttons work. `text()` is what they act on, `translation()` a known answer `{ from, to, source, text }`,
+ * `swap(card)` puts another panel in this one's place, `close()` removes it, `acts` adds the buttons of one kind of card and gets `bubble` to answer with.
+ */
+function wire(root, { text, translation, swap, close, acts: more = {} }) {
+  const settle = () => { $('.bubble', root)?.remove(); root.querySelectorAll('[aria-expanded]').forEach(b => b.removeAttribute('aria-expanded')) }
   const bubble = (from, ...content) => {
-    close()
+    settle()
     from.setAttribute('aria-expanded', 'true')
     const box = el('div', { className: 'bubble' }, ...content)
     box.setAttribute('role', 'status')
-    bar.append(box)
-    const over = box.getBoundingClientRect().right - innerWidth + 16
-    if (over > 0) box.style.left = `${-over}px`
+    const host = from.closest('.bar') ?? root
+    host.append(box)
+    const edge = (root.closest('.desk') ?? document.documentElement).getBoundingClientRect(), r = box.getBoundingClientRect()
+    if (r.right > edge.right - 12) box.style.left = `${edge.right - 12 - r.right}px`
+    if (r.bottom > edge.bottom - 8 && root.closest('.desk')) box.classList.add('above')
     return box
   }
-  const copy = async (from, value, done = t('Copied', '已复制')) => {
-    try { await navigator.clipboard.writeText(value); bubble(from, done) } catch { bubble(from, t('The browser blocked copying', '浏览器阻止了复制')) }
+  const copy = async (from, value) => {
+    try { await navigator.clipboard.writeText(value); bubble(from, t('Copied', '已复制')) } catch { bubble(from, t('The browser blocked copying', '浏览器阻止了复制')) }
   }
   const menu = (from, items) => bubble(from, ...items).classList.add('menu')
   const link = (label, href) => el('a', { textContent: label, href, target: '_blank', rel: 'noopener' })
   const acts = {
     copy: b => copy(b, text()),
-    translate: b => translation?.() ? bubble(b, translation(), el('small', { textContent: t('Example. The app uses the translator you choose.', '示例译文。App 会使用你选择的翻译服务。') }))
-      : menu(b, [link(t('Open in Google Translate', '在 Google 翻译中打开'), `https://translate.google.com/?sl=auto&tl=${zh ? 'zh-CN' : 'en'}&text=${encodeURIComponent(text())}`)]),
-    search: b => menu(b, [['Google', 'https://www.google.com/search?q='], ['Wikipedia', `https://${zh ? 'zh' : 'en'}.wikipedia.org/w/index.php?search=`], ['GitHub', 'https://github.com/search?q=']].map(([n, u]) => link(n, u + encodeURIComponent(text())))),
-    ai: b => {
-      const answer = t('In the app, this goes to the AI you connected, and the answer streams in right here. No tab, no copy and paste.', '在 App 里，所选内容会发给你接入的 AI，回答就在这里逐字出现，不用切换窗口，也不用复制粘贴。')
-      const box = bubble(b, calm ? answer : '')
-      let n = 0
-      if (!calm) typing = setInterval(() => { box.textContent = answer.slice(0, n += 3); if (n >= answer.length) clearInterval(typing) }, 40)
+    translate: b => {
+      const known = translation?.()
+      if (!known) return menu(b, [link(t('Open in Google Translate', '在 Google 翻译中打开'), `https://translate.google.com/?sl=auto&tl=${zh ? 'zh-CN' : 'en'}&text=${encodeURIComponent(text())}`)])
+      const card = panel('translate')
+      $('[data-from]', card).textContent = known.from; $('[data-to]', card).textContent = known.to
+      $('[data-source]', card).textContent = known.source.replace(/\n/g, ' ')
+      const answer = $('p[data-text]', card)
+      wire(card, { text: () => known.text, close, acts: {
+        back: (b, bubble) => bubble(b, t('The app translates the result back, so you can check that the meaning held.', 'App 会把译文翻回原语言，方便确认没有曲解原意。')),
+        explain: (b, bubble) => bubble(b, t('Select a word in the original, and the app asks AI what it means in this sentence.', '在原文里选中一个词，App 会让 AI 解释它在这句话里的意思。')),
+        compare: (b, bubble) => bubble(b, t('The app adds a second translation from another engine below this one.', 'App 会在下方再给出另一个引擎的译文。'))
+      } })
+      swap(card)
+      stream(answer, known.text)
     },
+    save: b => bubble(b, t('The app saves this to Apple Notes, Obsidian, Notion, Logseq, Bear or a Markdown file.', 'App 会把它存进 Apple 备忘录、Obsidian、Notion、Logseq、Bear 或 Markdown 文件。')),
+    ai: b => stream(bubble(b), t('The app sends this to the AI you connected, and the answer streams in right here.', 'App 会把它发给你接入的 AI，回答就在这里逐字出现。')),
+    more: b => menu(b, [
+      link(t('Search Google', '用 Google 搜索'), `https://www.google.com/search?q=${encodeURIComponent(text())}`),
+      el('button', { type: 'button', textContent: t('Read aloud', '朗读'), onclick: e => { e.stopPropagation(); acts.speak(b) } }),
+      ...TRANSFORMS.map(([label, change]) => el('button', { type: 'button', textContent: label, onclick: e => { e.stopPropagation(); copy(b, change(text())) } }))
+    ]),
     speak: b => {
-      if (speechSynthesis.speaking) { speechSynthesis.cancel(); return close() }
+      if (speechSynthesis.speaking) { speechSynthesis.cancel(); return settle() }
       const say = new SpeechSynthesisUtterance(text())
-      say.lang = /\p{Script=Han}/u.test(say.text) ? 'zh-CN' : 'en-US'
-      say.onend = close
+      say.lang = /\p{Script=Hiragana}/u.test(say.text) ? 'ja-JP' : /\p{Script=Han}/u.test(say.text) ? 'zh-CN' : 'en-US'
+      say.onend = settle
       speechSynthesis.speak(say)
       bubble(b, t('Reading aloud. Click again to stop.', '正在朗读，再点一次停止。'))
     },
-    transform: b => menu(b, TRANSFORMS.map(([label, change]) => el('button', { type: 'button', textContent: label, onclick: e => {
-      e.stopPropagation()
-      const result = change(text())
-      if (replace) { replace(result); close() } else copy(b, result, `${result}\n${t('Copied', '已复制')}`)
-    } }))),
     smart: b => {
       const found = detect(text())
       if (found.show) bubble(b, found.code ? el('pre', { textContent: found.show }) : found.show)
       else if (found.href) location.href = found.href
       else copy(b, found.value)
-    }
+    },
+    pin: b => b.setAttribute('aria-pressed', String(b.ariaPressed !== 'true')),
+    close: () => close(),
+    ...more
   }
-  bar.addEventListener('click', e => {
+  root.addEventListener('click', e => {
     const b = e.target.closest('[data-act]')
     if (!b) return
-    b.hasAttribute('aria-expanded') && b.dataset.act !== 'speak' ? close() : acts[b.dataset.act](b)
+    b.hasAttribute('aria-expanded') && b.dataset.act !== 'speak' ? settle() : acts[b.dataset.act](b, bubble)
   })
-  document.addEventListener('pointerdown', e => { if (!bar.contains(e.target)) close() })
-  return { close }
+  document.addEventListener('pointerdown', e => { if (!root.contains(e.target)) settle() })
 }
 
-const heroBar = $('[data-hero-bar] .bar')
-if (heroBar) {
-  const target = $('[data-hero-text]'), original = target.textContent
-  wire(heroBar, {
-    text: () => target.textContent, replace: s => { target.textContent = s },
-    translation: () => zh ? 'Select text anywhere.' : '选中任意文字。'
-  })
-  addEventListener('keydown', e => { if (e.key === 'Escape') target.textContent = original })
+/** Puts what was recognized in the bar's third place, where the app puts it. */
+function suggest(bar, text) {
+  const found = detect(text)
+  if (!found) return
+  const b = el('button', { type: 'button' })
+  b.dataset.act = 'smart'
+  if (found.color) { const s = el('span', { className: 'swatch' }); s.style.background = found.color; b.append(s) } else b.append($(`[data-icon=${found.icon}] svg`, $('#icons').content).cloneNode(true))
+  b.append(found.label)
+  $('.slot', bar).replaceChildren(b)
+}
 
-  // One floating bar for the note and for any text selected on the page.
-  let selected = '', anchor = null
-  const floating = el('div', { className: 'pop', hidden: true })
-  const bar = heroBar.cloneNode(true)
-  floating.append(bar)
-  document.body.append(floating)
-  wire(bar, { text: () => selected })
-  const hide = () => { if (floating.hidden) return; floating.hidden = true; anchor?.removeAttribute('aria-expanded'); anchor = null }
-  const show = (text, rect, from = null) => {
-    hide()
-    selected = text; anchor = from; from?.setAttribute('aria-expanded', 'true')
-    $('.bubble', bar)?.remove(); $('.smart', bar)?.remove()
-    const found = detect(text)
-    if (found) {
-      const b = el('button', { type: 'button', className: 'smart' }, found.label)
-      b.dataset.act = 'smart'
-      if (found.color) { const s = el('span', { className: 'swatch' }); s.style.background = found.color; b.prepend(s) }
-      bar.append(b)
-    }
-    floating.hidden = false
-    const { width, height } = floating.getBoundingClientRect()
-    const above = rect.top - height - 10
-    floating.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, rect.left + rect.width / 2 - width / 2)) + scrollX}px`
-    floating.style.top = `${(above > 8 ? above : rect.bottom + 10) + scrollY}px`
+/** The bar that follows a selection, inside a demo or over the whole page. */
+function popup(host) {
+  const box = el('div', { className: 'pop', hidden: true })
+  host.append(box)
+  let anchor = null
+  const hide = () => { box.hidden = true; box.replaceChildren(); anchor?.removeAttribute('aria-expanded'); anchor = null }
+  const put = (content, rect) => {
+    box.replaceChildren(content)
+    box.hidden = false
+    const o = host === document.body ? { left: -scrollX, top: -scrollY, width: innerWidth, y: 0 } : { ...host.getBoundingClientRect().toJSON(), y: host.getBoundingClientRect().top }
+    const { width, height } = box.getBoundingClientRect(), x = host === document.body ? rect.left : rect.left - o.left
+    const above = content.matches('.bar') && rect.top - height - 10 > o.y + 6
+    box.style.left = `${Math.max(10, Math.min(o.width - width - 10, x + rect.width / 2 - width / 2)) + (host === document.body ? scrollX : 0)}px`
+    box.style.top = `${(above ? rect.top - height - 10 : rect.bottom + 10) - o.top}px`
   }
-  $('[data-note]').addEventListener('click', e => {
+  const show = (text, rect, { from = null, line = null } = {}) => {
+    hide()
+    anchor = from; from?.setAttribute('aria-expanded', 'true')
+    const bar = panel('bar')
+    wire(bar, {
+      text: () => text, close: hide, swap: card => put(card, rect),
+      translation: () => line && { from: line.dataset.from, to: line.dataset.to, source: line.textContent, text: line.dataset.translation }
+    })
+    suggest(bar, text)
+    put(bar, rect)
+    return bar
+  }
+  return { box, show, hide, anchor: () => anchor }
+}
+
+if ($('#bar')) {
+  const floating = popup(document.body)
+  $('[data-note]')?.addEventListener('click', e => {
     const b = e.target.closest('button')
     if (!b) return
-    show(b.textContent, b.getBoundingClientRect(), b)
-    if (e.detail === 0) $('.smart', bar)?.focus()
+    const bar = floating.show(b.textContent, b.getBoundingClientRect(), { from: b })
+    if (e.detail === 0) $('.slot button', bar).focus()
   })
-  document.addEventListener('pointerdown', e => { if (!floating.contains(e.target)) hide() })
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const back = anchor; hide(); back?.focus() } })
+  document.addEventListener('pointerdown', e => { if (!floating.box.contains(e.target)) floating.hide() })
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const back = floating.anchor(); floating.hide(); back?.focus() } })
   document.addEventListener('pointerup', e => setTimeout(() => {
     const s = getSelection(), text = s.toString().trim()
-    if (!text || floating.contains(e.target) || !$('main').contains(s.anchorNode)) return
-    show(text, s.getRangeAt(0).getBoundingClientRect())
+    if (!text || e.target.closest?.('.pop, .glass, [data-brush]') || !$('main').contains(s.anchorNode)) return
+    const line = s.anchorNode.parentElement.closest('[data-line]')
+    floating.show(text, s.getRangeAt(0).getBoundingClientRect(), { line: line?.contains(s.focusNode) ? line : null })
   }))
+}
+
+// MARK: - Selecting, shown by a pointer until the visitor does it
+
+for (const desk of document.querySelectorAll('[data-select]')) {
+  const line = $('[data-line]', desk), node = line.firstChild, cursor = $('.cursor', desk), pop = popup(desk)
+  let run = 0
+  const mark = range => { if (globalThis.Highlight) range ? CSS.highlights.set('demo', new Highlight(range)) : CSS.highlights.delete('demo') }
+  const stop = () => { run++; mark(null); pop.hide(); cursor.classList.remove('on') }
+  const at = (x, y) => { const r = desk.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
+  const move = async (x, y, ms) => {
+    const to = at(x, y)
+    await cursor.animate([{ transform: cursor.style.transform || to }, { transform: to }], { duration: calm ? 0 : ms, easing: 'cubic-bezier(.45, 0, .2, 1)' }).finished
+    cursor.style.transform = to
+  }
+  async function play() {
+    stop()
+    const mine = run, over = () => mine !== run
+    const range = document.createRange()
+    range.setStart(node, 0); range.setEnd(node, 1)
+    const start = range.getBoundingClientRect(), r = desk.getBoundingClientRect()
+    cursor.style.transform = at(r.left + r.width * .62, r.top + r.height * .8)
+    cursor.classList.add('on')
+    await move(start.left, start.top + start.height * .6, 900); if (over()) return
+    await wait(calm ? 0 : 200)
+    const n = node.length
+    for (let i = calm ? n : 1; i <= n; i += zh ? 2 : 1) {
+      if (over()) return
+      range.setEnd(node, Math.min(n, i))
+      const last = [...range.getClientRects()].at(-1)
+      cursor.style.transform = at(last.right, last.top + last.height * .6)
+      mark(range)
+      await wait(calm ? 0 : 26)
+    }
+    range.setEnd(node, n); mark(range)
+    await wait(calm ? 0 : 250); if (over()) return
+    const bar = pop.show(node.data, range.getBoundingClientRect(), { line })
+    const b = $('[data-act=translate]', bar), to = b.getBoundingClientRect()
+    await wait(calm ? 0 : 700); if (over()) return
+    await move(to.left + to.width / 2, to.top + to.height * .6, 700); if (over()) return
+    b.classList.add('hover')
+    await wait(calm ? 0 : 450); if (over()) return
+    b.click()
+    await wait(calm ? 0 : 600); if (over()) return
+    cursor.classList.remove('on')
+  }
+  desk.addEventListener('pointerdown', e => { if (!pop.box.contains(e.target) && !e.target.closest('[data-replay]')) stop(); else if (pop.box.contains(e.target)) { run++; cursor.classList.remove('on') } })
+  $('[data-replay]', desk).addEventListener('click', play)
+  new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); if (!calm) play() } }, { threshold: .5 }).observe(desk)
+}
+
+// MARK: - Screenshot card and redaction
+
+/** Fills a screenshot card with a picture. `boxes` are the private details found in it, in percent `[x, y, width, height]`. */
+function screenshot(card, picture, { boxes = [], close = () => card.remove() } = {}) {
+  const canvas = $('canvas', card), pen = canvas.getContext('2d'), pill = $('.pill', card)
+  const { width, height } = canvas
+  pen.imageSmoothingQuality = 'high'
+  let base = picture, marks = [], tool = 'mask', found = boxes, from = null
+  const fit = Math.min(308 / width, Math.max(110, Math.min(200, 308 * height / width)) / height)
+  canvas.style.width = `${width * fit}px`
+  const unit = width / 100, tall = height / 100
+  const stamp = (kind, [x, y, w, h], editing) => {
+    const box = [x * unit, y * tall, w * unit, h * tall]
+    if (kind === 'mosaic') {
+      const few = el('canvas', { width: Math.max(2, Math.round(box[2] / 18 * (width > 700 ? 1 : 2))), height: Math.max(1, Math.round(box[3] / 18 * (width > 700 ? 1 : 2))) })
+      few.getContext('2d').drawImage(base, ...box, 0, 0, few.width, few.height)
+      pen.imageSmoothingEnabled = false; pen.drawImage(few, ...box); pen.imageSmoothingEnabled = true
+      return
+    }
+    pen.beginPath(); pen.roundRect(...box, 4 / fit)
+    if (kind === 'box') { Object.assign(pen, { strokeStyle: '#ff3b30', lineWidth: 2 / fit }); pen.stroke(); return }
+    pen.fillStyle = 'rgb(20 23 28)'; pen.fill()
+    if (editing) { Object.assign(pen, { strokeStyle: 'rgb(255 255 255 / .35)', lineWidth: 1 / fit }); pen.stroke() }
+  }
+  const draw = editing => { pen.clearRect(0, 0, width, height); pen.drawImage(base, 0, 0, width, height); for (const [kind, box] of marks) stamp(kind, box, editing) }
+  const label = () => { pill.classList.toggle('found', found.length > 0); $('b', pill).textContent = t(`${found.length} Found · Redact`, `检出 ${found.length} 处 · 一键打码`) }
+  const edit = on => { card.classList.toggle('editing', on); $('[data-actions]', card).hidden = on; $('[data-editor]', card).hidden = !on; pill.disabled = on; draw(on) }
+  const note = t('In the app this works on the picture itself.', '在 App 里，它会直接处理这张图片。')
+  wire(card, { text: () => note, close, acts: {
+    copy: b => canvas.toBlob(async blob => {
+      let done = true
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]) } catch { done = false }
+      b.classList.toggle('done', done)
+      setTimeout(() => b.classList.remove('done'), 1100)
+    }),
+    translate: (b, bubble) => bubble(b, t('The app reads the words in the picture and translates them.', 'App 会识别图里的文字并翻译。')),
+    more: (b, bubble) => bubble(b, t('Save the file, share it, or read its text.', '存成文件、分享，或识别其中的文字。')),
+    redact: () => { marks = found.map(box => ['mask', box]); edit(true); $('[data-tool]', card).focus({ preventScroll: true }) },
+    undo: () => { marks.pop(); draw(true) },
+    cancel: () => { marks = []; edit(false); pill.focus({ preventScroll: true }) },
+    apply: () => {
+      if (!marks.length) return edit(false)
+      draw(false)
+      const next = el('canvas', { width, height })
+      next.getContext('2d').drawImage(canvas, 0, 0)
+      // Anything found but left uncovered stays reported, as in the app.
+      found = found.filter(([x, y, w, h]) => !marks.some(([kind, [a, b, c, d]]) => kind !== 'box' && a <= x + 1 && b <= y + 1 && a + c >= x + w - 1 && b + d >= y + h - 1))
+      base = next; marks = []; label(); edit(false); pill.focus({ preventScroll: true })
+    }
+  } })
+  card.addEventListener('click', e => {
+    const b = e.target.closest('[data-tool]')
+    if (!b) return
+    tool = b.dataset.tool
+    card.querySelectorAll('[data-tool]').forEach(x => x.setAttribute('aria-pressed', String(x === b)))
+  })
+  const spot = e => { const r = canvas.getBoundingClientRect(); return [Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100))] }
+  canvas.addEventListener('pointerdown', e => { if (!card.classList.contains('editing')) return; from = spot(e); marks.push([tool, [...from, 0, 0]]); canvas.setPointerCapture(e.pointerId) })
+  canvas.addEventListener('pointermove', e => { if (!from) return; const [x, y] = spot(e); marks[marks.length - 1][1] = [Math.min(x, from[0]), Math.min(y, from[1]), Math.abs(x - from[0]), Math.abs(y - from[1])]; draw(true) })
+  const end = () => { if (!from) return; from = null; const [, , w, h] = marks.at(-1)[1]; if (w < 1 || h < 1) marks.pop(); draw(true) }
+  canvas.addEventListener('pointerup', end)
+  canvas.addEventListener('pointercancel', end)
+  label(); draw(false)
+}
+
+const redact = $('[data-redact]')
+if (redact) {
+  const fresh = $('.glass', redact).cloneNode(true), image = new Image()
+  const open = () => {
+    const card = fresh.cloneNode(true), canvas = $('canvas', card)
+    canvas.width = image.naturalWidth / 2; canvas.height = image.naturalHeight / 2 // still twice what is shown
+    redact.replaceChildren(card)
+    // Closing it would leave an empty desk, so the demo starts over instead.
+    screenshot(card, image, { boxes: JSON.parse(redact.dataset.boxes), close: open })
+  }
+  image.onload = open
+  image.src = $('canvas', redact).dataset.src
 }
 
 // MARK: - Screen Brush
 
+/** Whether a stroke circles something or runs over words: the rules of StrokeClassifier.swift. */
+export function isLoop(points) {
+  const p = points.filter((q, i) => !i || i === points.length - 1 || i % Math.max(1, Math.floor(points.length / 160)) === 0)
+  if (p.length < 6) return false
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1])
+  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), diagonal = Math.hypot(w, h), short = Math.min(w, h)
+  let turn = 0, area = 0, arc = 0, before = null
+  p.forEach(([x, y], i) => {
+    const [a, b] = p[(i + 1) % p.length]
+    area += x * b - a * y
+    if (i === p.length - 1 || Math.hypot(a - x, b - y) < 1.5) return
+    const angle = Math.atan2(b - y, a - x)
+    if (before !== null) turn += Math.atan2(Math.sin(angle - before), Math.cos(angle - before))
+    before = angle; arc += Math.hypot(a - x, b - y)
+  })
+  const gap = Math.hypot(p[0][0] - p.at(-1)[0], p[0][1] - p.at(-1)[1]) / Math.max(1, diagonal), fill = Math.abs(area) / 2 / Math.max(1, w * h)
+  if (Math.abs(turn) >= 3.85 && gap <= .45 && short >= 18 && fill >= .25) return true
+  if (short < 35 && Math.max(w, h) / Math.max(1, short) > 2.6) return false
+  return gap <= .46 && arc >= diagonal * 1.68 && short >= 24 && fill >= .3
+}
+
+/** The words under a stroke, line by line. `lines` are `[word, x, y, width, height]` in thousandths of the picture. */
+export function wordsUnder(points, lines) {
+  return lines.map(line => {
+    const [, , top, , tall] = line[0], near = points.filter(([, y]) => y > top - tall * .25 && y < top + tall * 1.25)
+    if (near.length < 2) return ''
+    const left = Math.min(...near.map(p => p[0])), right = Math.max(...near.map(p => p[0]))
+    return line.filter(([, x, , w]) => Math.min(right, x + w) - Math.max(left, x) > Math.min(w * .35, 20)).map(([word]) => word).join(' ')
+  }).filter(Boolean).join('\n')
+}
+
+const POSTER = zh ? {
+  'RANGER NATURALIST SERVICE': '护林员自然讲解服务', HEADQUARTERS: '总部', 'LOOMIS MEMORIAL': '卢米斯纪念馆', 'AT MANZANITA LAKE': '位于曼萨尼塔湖', LECTURES: '讲座', HIKES: '徒步',
+  'MOTOR CARAVANS': '汽车巡游', 'CAMPFIRE PROGRAMS': '篝火活动', INFORMATION: '信息咨询', SEASON: '开放季节', 'LATE JUNE TO MID SEPTEMBER': '六月下旬至九月中旬'
+} : {
+  'RANGER NATURALIST SERVICE': 'Servicio de guardas naturalistas', HEADQUARTERS: 'Sede', 'LOOMIS MEMORIAL': 'Memorial Loomis', 'AT MANZANITA LAKE': 'En el lago Manzanita', LECTURES: 'Conferencias', HIKES: 'Caminatas',
+  'MOTOR CARAVANS': 'Caravanas en automóvil', 'CAMPFIRE PROGRAMS': 'Veladas junto a la fogata', INFORMATION: 'Información', SEASON: 'Temporada', 'LATE JUNE TO MID SEPTEMBER': 'De fines de junio a mediados de septiembre'
+}
+
 const stage = $('[data-brush]')
 if (stage) {
-  const screen = $('.screen', stage), svg = $('svg', stage), canvas = $('canvas', stage), results = $('[data-results]', stage)
-  const pen = canvas.getContext('2d')
-  let points = [], drawing = false, touched = false, playing = 0
-  const size = () => { const r = canvas.getBoundingClientRect(), d = devicePixelRatio; canvas.width = r.width * d; canvas.height = r.height * d; pen.scale(d, d) }
-  new ResizeObserver(size).observe(canvas)
-  const paint = () => {
-    const { width, height } = canvas.getBoundingClientRect()
-    pen.clearRect(0, 0, width, height)
+  const image = $('img', stage), canvas = $('.ink', stage), landing = $('.landing', stage), hint = $('.hint', stage), pen = canvas.getContext('2d')
+  const lines = JSON.parse(stage.dataset.words)
+  let points = [], drawing = false, touched = false, playing = 0, reading = null, adding = false
+  new ResizeObserver(() => { const r = stage.getBoundingClientRect(), d = devicePixelRatio; canvas.width = r.width * d; canvas.height = r.height * d; pen.setTransform(d, 0, 0, d, 0, 0) }).observe(stage)
+  const area = () => { const a = image.getBoundingClientRect(), b = stage.getBoundingClientRect(); return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height } }
+  const bounds = () => { const xs = points.map(p => p[0]), ys = points.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y } }
+
+  /** The app's ink: yellow over words; blue around an area, with the rest of the screen dimmed. */
+  function paint(alpha = 1, tip = true) {
+    pen.clearRect(0, 0, canvas.width, canvas.height)
     if (points.length < 2) return
+    const loop = isLoop(points)
+    pen.globalAlpha = alpha
+    pen.lineCap = pen.lineJoin = 'round'
+    if (loop) {
+      const { x, y, w, h } = bounds(), frame = [x - 3, y - 3, w + 6, h + 6, 12]
+      pen.beginPath(); pen.rect(0, 0, canvas.width, canvas.height); pen.roundRect(...frame)
+      pen.fillStyle = 'rgb(0 0 0 / .26)'; pen.fill('evenodd')
+      pen.beginPath(); pen.roundRect(...frame)
+      for (const [color, size] of [['rgb(82 191 255 / .34)', 5], ['rgb(255 255 255 / .92)', 1.6]]) { pen.strokeStyle = color; pen.lineWidth = size; pen.stroke() }
+    }
     pen.beginPath()
     points.forEach(([x, y], i) => i ? pen.lineTo(x, y) : pen.moveTo(x, y))
-    Object.assign(pen, { lineWidth: Math.max(14, width * .034), lineCap: 'round', lineJoin: 'round', strokeStyle: 'rgb(255 230 0 / .5)' })
-    pen.stroke()
+    for (const [color, size] of loop ? [['rgb(61 184 255 / .28)', 10], ['rgb(107 158 255 / .85)', 3.2], ['rgb(255 255 255 / .92)', 1.3]] : [['rgb(255 230 0 / .18)', 33], ['rgb(255 230 0 / .42)', 24], ['rgb(255 255 255 / .86)', 2]]) { pen.strokeStyle = color; pen.lineWidth = size; pen.stroke() }
+    if (tip) for (const [color, size] of [['rgb(115 214 255 / .28)', 11], ['rgb(255 255 255 / .96)', 3.8]]) { pen.beginPath(); pen.arc(...points.at(-1), size, 0, 7); pen.fillStyle = color; pen.fill() }
+    pen.globalAlpha = 1
   }
-  const add = card => { $('.hint', results)?.remove(); results.prepend(card); while (results.children.length > 2) results.lastChild.remove() }
-  const hint = text => { results.replaceChildren(el('p', { className: 'hint', textContent: text })) }
+  async function fade() {
+    const old = points
+    for (let a = calm ? 0 : 1; a > 0; a -= .08) { if (points !== old) return; paint(a, false); await new Promise(requestAnimationFrame) }
+    if (points === old) { points = []; pen.clearRect(0, 0, canvas.width, canvas.height) }
+  }
+  const clear = () => { for (const card of [...landing.children]) if ($('[data-act=pin]', card)?.ariaPressed !== 'true') card.remove(); reading?.remove(); reading = null; adding = false }
 
-  /** Characters under the stroke, line by line, widened to whole words in Latin text. */
-  function read() {
-    const origin = canvas.getBoundingClientRect(), lines = []
-    for (const node of svg.querySelectorAll('text')) {
-      const toScreen = node.getScreenCTM(), text = node.textContent
-      const box = i => { const r = node.getExtentOfChar(i), a = new DOMPoint(r.x, r.y).matrixTransform(toScreen), b = new DOMPoint(r.x + r.width, r.y + r.height).matrixTransform(toScreen); return { l: a.x - origin.left, t: a.y - origin.top, r: b.x - origin.left, b: b.y - origin.top } }
-      const first = box(0), near = points.filter(([, y]) => y > first.t && y < first.b + 5)
-      if (near.length < 2) continue
-      const xs = near.map(p => p[0]), left = Math.min(...xs), right = Math.max(...xs)
-      let from = -1, to = -1
-      for (let i = 0; i < text.length; i++) { const c = box(i), mid = (c.l + c.r) / 2; if (mid >= left - 3 && mid <= right + 3) { if (from < 0) from = i; to = i } }
-      if (from < 0 || right - left < 8) continue
-      const latin = c => c && /[\w'’.]/.test(c) && !/\p{Script=Han}/u.test(c)
-      while (latin(text[from]) && latin(text[from - 1])) from--
-      while (latin(text[to]) && latin(text[to + 1])) to++
-      lines.push(text.slice(from, to + 1).trim())
+  function readCard(text) {
+    if (adding && reading) { const p = $('[data-text]', reading); p.innerText += `\n${text}`; return }
+    clear()
+    const card = panel('ocr'), p = $('[data-text]', card), box = bounds()
+    p.innerText = text
+    const close = () => { card.remove(); if (reading === card) { reading = null; adding = false } }
+    const place = node => {
+      stage.append(node)
+      const x = Math.max(8, Math.min(stage.clientWidth - node.offsetWidth - 8, box.x + box.w / 2 - node.offsetWidth / 2)), y = box.y + box.h + 22
+      node.style.left = `${x}px`; node.style.top = `${Math.min(y, stage.clientHeight - node.offsetHeight - 8)}px`
+      reading = node
     }
-    return lines.filter(Boolean).join('\n')
+    wire(card, { text: () => p.innerText, close, swap: next => { card.remove(); adding = false; $('[data-act=close]', next).addEventListener('click', () => { next.remove(); reading = null }); place(next) },
+      translation: () => { const all = p.innerText.split('\n').map(l => POSTER[l]); return all.every(Boolean) ? { from: 'English', to: t('Español', '简体中文'), source: p.innerText, text: all.join('\n') } : null },
+      acts: { join: () => { p.innerText = p.innerText.replace(/\s*\n\s*/g, ' ') }, append: b => { adding = !adding; b.setAttribute('aria-pressed', String(adding)) } } })
+    place(card)
   }
 
-  async function shoot({ l, t: top, w, h }) {
-    const r = canvas.getBoundingClientRect(), k = 640 / r.width, scale = 2
-    const copy = svg.cloneNode(true)
-    copy.setAttribute('width', 640 * scale); copy.setAttribute('height', 400 * scale)
-    const image = new Image()
-    image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`
-    await image.decode()
-    const out = el('canvas', { width: w * k * scale, height: h * k * scale })
-    out.getContext('2d').drawImage(image, -l * k * scale, -top * k * scale)
-    add(el('div', { className: 'shot' }, el('img', { src: out.toDataURL(), alt: t('Your screenshot', '你的截图') })))
+  function shotCard({ x, y, w, h }) {
+    const a = area(), k = image.naturalWidth / a.w
+    const l = Math.max(a.x, x), top = Math.max(a.y, y), width = Math.min(a.x + a.w, x + w) - l, height = Math.min(a.y + a.h, y + h) - top
+    if (width < 12 || height < 12) return say()
+    clear()
+    const cut = el('canvas', { width: Math.round(width * k), height: Math.round(height * k) })
+    cut.getContext('2d').drawImage(image, (l - a.x) * k, (top - a.y) * k, width * k, height * k, 0, 0, cut.width, cut.height)
+    const card = panel('shot'), view = $('canvas', card)
+    view.width = cut.width; view.height = cut.height
+    landing.prepend(card)
+    while (landing.children.length > 2) landing.lastChild.remove()
+    screenshot(card, cut)
+    if (calm) return
+    // The area lifts off the screen and lands in the card.
+    const to = view.getBoundingClientRect(), o = stage.getBoundingClientRect()
+    view.animate([{ transformOrigin: '0 0', transform: `translate(${l + o.left - to.left}px, ${top + o.top - to.top}px) scale(${width / to.width}, ${height / to.height})` }, { transformOrigin: '0 0', transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2, .8, .2, 1)' })
   }
+  const say = () => { hint.textContent = t('Nothing to read there. Run over a line of words, or circle an area.', '这里没有文字。涂过一行字，或圈住一块区域试试。'); hint.classList.add('on') }
 
   async function finish() {
-    const xs = points.map(p => p[0]), ys = points.map(p => p[1])
-    const l = Math.min(...xs), top = Math.min(...ys), w = Math.max(...xs) - l, h = Math.max(...ys) - top
-    const [a, b] = [points[0], points.at(-1)], closed = Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.hypot(w, h) * .4
-    if (closed && w > 36 && h > 36) await shoot({ l, t: top, w, h })
+    if (isLoop(points)) shotCard(bounds())
     else {
-      const text = read()
-      if (text) {
-        const bar = el('div', { className: 'bar' })
-        for (const act of ['copy', 'search', 'speak']) bar.append($(`[data-act=${act}]`, heroBar).cloneNode(true))
-        wire(bar, { text: () => text })
-        const p = el('p'); p.innerText = text
-        add(el('div', { className: 'ocr' }, p, bar))
-      } else hint(t('No text under that stroke. Highlight a line, or circle the diagram.', '这一笔下面没有文字。试试涂抹一行字，或圈住示意图。'))
+      const a = area(), text = wordsUnder(points.map(([x, y]) => [(x - a.x) / a.w * 1000, (y - a.y) / a.h * 1000]), lines)
+      text ? readCard(text) : say()
     }
-    setTimeout(() => { if (!drawing) { points = []; paint() } }, calm ? 0 : 500)
+    await wait(calm ? 0 : 260)
+    if (!drawing) await fade()
   }
 
-  const at = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
-  screen.addEventListener('pointerdown', e => { touched = drawing = true; playing++; screen.setPointerCapture(e.pointerId); points = [at(e)]; paint() })
-  screen.addEventListener('pointermove', e => { if (drawing) { points.push(at(e)); paint() } })
-  screen.addEventListener('pointerup', () => { if (!drawing) return; drawing = false; if (points.length > 3) finish(); else { points = []; paint() } })
-  screen.addEventListener('pointercancel', () => { drawing = false; points = []; paint() })
+  const at = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
+  stage.addEventListener('pointerdown', e => {
+    if (e.button || e.target.closest('.glass, .bubble')) return
+    touched = drawing = true; playing++
+    hint.classList.remove('on')
+    if (!adding) { reading?.remove(); reading = null }
+    stage.setPointerCapture(e.pointerId); points = [at(e)]; paint()
+  })
+  stage.addEventListener('pointermove', e => { if (drawing) { for (const p of e.getCoalescedEvents?.() ?? [e]) points.push(at(p)); paint() } })
+  stage.addEventListener('pointerup', () => { if (!drawing) return; drawing = false; if (points.length > 3) finish(); else { points = []; paint() } })
+  stage.addEventListener('pointercancel', () => { drawing = false; points = []; paint() })
 
   /** Draws a sample stroke the way a hand would. */
   async function play(kind) {
-    const mine = ++playing, r = canvas.getBoundingClientRect()
-    const target = kind === 'text' ? svg.querySelectorAll('text')[2] : $('g[transform]', svg)
-    const b = target.getBoundingClientRect(), l = b.left - r.left, top = b.top - r.top
+    const mine = ++playing, a = area(), put = (x, y) => [a.x + x * a.w, a.y + y * a.h]
+    clear()
+    hint.classList.remove('on')
     const path = kind === 'text'
-      ? Array.from({ length: 40 }, (_, i) => [l + b.width * i / 39, top + b.height * .55 + Math.sin(i / 5) * 1.5])
-      : Array.from({ length: 64 }, (_, i) => { const a = -2.2 + i / 63 * 6.35; return [l + b.width / 2 + Math.cos(a) * b.width * .54, top + b.height / 2 + Math.sin(a) * b.height * .58] })
-    points = []
+      ? Array.from({ length: 46 }, (_, i) => put(.668 + .262 * i / 45, .437 + Math.sin(i / 6) * .003))
+      : Array.from({ length: 92 }, (_, i) => { const angle = -2.3 + i / 91 * 6.5; return put(.305 + Math.cos(angle) * .29, .43 + Math.sin(angle) * .315) })
+    const line = []
+    points = line
     for (const p of path) {
       if (mine !== playing) return
-      points.push(p)
+      line.push(p)
       if (!calm) { paint(); await new Promise(requestAnimationFrame) }
     }
     paint()
-    await finish()
+    await wait(calm ? 0 : 200)
+    if (mine === playing) await finish()
   }
-  stage.addEventListener('click', e => { const kind = e.target.closest('.stage-actions [data-play]')?.dataset.play; if (kind) { touched = true; play(kind) } })
+  document.addEventListener('click', e => { const kind = e.target.closest('[data-play]')?.dataset.play; if (kind) { touched = true; play(kind) } })
+  hint.classList.add('on')
   new IntersectionObserver(async ([entry], observer) => {
     if (!entry.isIntersecting) return
     observer.disconnect()
-    if (touched) return
+    if (touched || calm) return
     await play('text')
-    if (!calm) await new Promise(r => setTimeout(r, 1100))
-    if (!touched) play('shot')
-  }, { threshold: .7 }).observe(screen)
-}
-
-// MARK: - Films
-
-/** They play while on screen. Pausing one by hand keeps it paused; with reduced motion they wait for the button. */
-for (const button of document.querySelectorAll('[data-film]')) {
-  const figure = button.parentElement, video = $('video', figure)
-  let held = calm
-  const show = () => { figure.classList.toggle('playing', !video.paused); button.ariaLabel = video.paused ? button.dataset.play : button.dataset.pause }
-  video.addEventListener('play', show)
-  video.addEventListener('pause', show)
-  button.addEventListener('click', () => { held = !video.paused; held ? video.pause() : video.play().catch(() => {}) })
-  new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) video.pause(); else if (!held) video.play().catch(() => {}) }, { threshold: .35 }).observe(video)
+    await wait(1900)
+    if (touched) return
+    await play('shot')
+    if (!touched) hint.classList.add('on')
+  }, { threshold: .55 }).observe(stage)
 }
 
 // MARK: - Plugin directory

@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Step 4: the pictures of single panels, as small WebP files. Needs Pillow."""
+"""Step 3: the photos as WebP files at full resolution, and demo.json with what the app found in them. Needs Pillow."""
+import json
 from pathlib import Path
 from PIL import Image
 
-out = Path(__file__).parent / "out"
-to = Path(__file__).parent / "../../public/media"
+here = Path(__file__).parent
+out, web = here / "out", here / "../.."
+sizes = {}
 for lang in ("en", "zh"):
-    for shot, name, width in (("translate-12", "translate", 920), ("ai", "ai", 1040), ("history", "history", 1680), ("settings", "settings", 1472), ("review", "review", 1120), ("guide-0", "guide", 1760)):
-        image = Image.open(out / f"{shot}-{lang}.png")
-        image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
-        image.save(to / f"{name}-{lang}.webp", quality=88, method=6)
-        print(name, lang, image.size)
-Image.open(out / "dmg@2x.png").convert("RGB").save(to / "dmg.webp", quality=92, method=6)
+    for shot, name in (("ai", "ai"), ("history", "history"), ("settings", "settings"), ("review", "review"), ("guide-0", "guide"), ("receipt", "receipt")):
+        image = Image.open(out / f"{shot}-{lang}.png").convert("RGB")
+        image.save(web / f"public/media/{name}-{lang}.webp", quality=88, method=6)
+        sizes[f"{name}-{lang}"] = image.size
+Image.open(out / "dmg@2x.png").convert("RGB").save(web / "public/media/dmg.webp", quality=92, method=6)
+
+poster = json.loads((out / "poster.json").read_text())
+for line in poster:  # Vision misses the first letter of the poster's smallest line
+    if line[0][0] == "ATE":
+        line[0] = ["LATE", 634, line[0][2], 60, line[0][4]]
+receipt = {lang: json.loads((out / f"receipt-{lang}.json").read_text()) for lang in ("en", "zh")}
+(web / "demo.json").write_text(json.dumps({"poster": poster, "receipt": receipt, "sizes": sizes}, separators=(",", ":")))
