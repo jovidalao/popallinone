@@ -987,7 +987,10 @@ public struct SelectionAndOCRPopupView: View {
                 } else {
                     Text(L("1–9 Direct · ←→ Navigate · Type letters or / to search all actions", "1–9 直达 · ←→ 选择 · 输入字母、拼音或 / 搜索全部动作"))
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(popForegroundColor(for: settings.appearancePreset).opacity(0.65))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .popNativeSurface(preset: settings.appearancePreset, shape: .capsule)
                 }
             }
         }
