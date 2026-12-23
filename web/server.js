@@ -7,7 +7,7 @@ import { join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openStore, sha256, StoreError } from './store.js'
 import { check, sign } from './paio.js'
-import { home } from './home.js'
+import { home, download } from './home.js'
 import * as views from './views.js'
 
 const env = process.env
@@ -47,7 +47,7 @@ async function refreshRelease() {
     if (!r.ok) return
     const data = await r.json()
     const dmg = data.assets.find(a => a.name.endsWith('.dmg'))
-    release = dmg ? { version: data.tag_name.replace(/^v/, ''), url: dmg.browser_download_url, bytes: dmg.size, date: data.published_at } : null
+    release = dmg ? { version: data.tag_name.replace(/^v/, ''), url: dmg.browser_download_url, bytes: dmg.size, date: data.published_at, sha256: /^sha256:([\da-f]{64})$/.exec(dmg.digest)?.[1] } : null
   } catch { /* keep the last known release */ }
 }
 
@@ -107,7 +107,7 @@ const routes = [
   ['GET', /^\/$/, ctx => ctx.page(home(ctx, store.list()))],
   ['GET', /^\/privacy$/, ctx => ctx.page(views.privacy(ctx))],
   ['GET', /^\/changelog$/, ctx => ctx.page(views.changelog(ctx))],
-  ['GET', /^\/download$/, ctx => ctx.redirect(release?.url ?? `https://github.com/${REPO}/releases`)],
+  ['GET', /^\/download$/, ctx => ctx.page(download(ctx))],
 
   ['GET', /^\/plugins$/, ctx => ctx.page(views.directory(ctx, store.list()))],
   ['GET', /^\/plugins\.json$/, ctx => ctx.json({
@@ -240,10 +240,18 @@ async function handle(req, res) {
   if (url.pathname.startsWith('/assets/')) {
     const found = assets.get(url.pathname.slice(8))
     if (!found) return res.writeHead(404).end()
-    return res.writeHead(200, {
-      'Content-Type': found.type, 'Content-Length': found.body.length, 'X-Content-Type-Options': 'nosniff',
+    const headers = {
+      'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes',
       'Cache-Control': url.searchParams.get('v') === found.hash ? 'public, max-age=31536000, immutable' : 'public, max-age=300'
-    }).end(req.method === 'HEAD' ? undefined : found.body)
+    }
+    // Safari plays a video only from a server that answers range requests. One range is all browsers ask for.
+    const size = found.body.length, range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+    if (range && (range[1] || range[2])) {
+      const from = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2])), to = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      if (from > to) return res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end()
+      return res.writeHead(206, { ...headers, 'Content-Length': to - from + 1, 'Content-Range': `bytes ${from}-${to}/${size}` }).end(req.method === 'HEAD' ? undefined : found.body.subarray(from, to + 1))
+    }
+    return res.writeHead(200, { ...headers, 'Content-Length': size }).end(req.method === 'HEAD' ? undefined : found.body)
   }
 
   const zh = /^\/zh(?=\/|$)/.test(url.pathname)

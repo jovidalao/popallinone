@@ -34,10 +34,20 @@ async function browser(name) {
 const guest = await browser(), admin = await browser('maintainer'), alice = await browser('alice'), bob = await browser('bob')
 
 test('pages render in both languages and unknown ones are 404', async () => {
-  for (const path of ['', '/plugins', '/plugins/guide', '/plugins/submit', '/changelog', '/privacy'])
+  for (const path of ['', '/download', '/plugins', '/plugins/guide', '/plugins/submit', '/changelog', '/privacy'])
     for (const prefix of ['', '/zh']) assert.equal((await guest.go(prefix + path || '/')).status, 200, prefix + path)
   assert.equal((await guest.go('/plugins/nothing-here')).status, 404)
   assert.match((await guest.go('/')).headers.get('content-security-policy'), /script-src 'self'/)
+})
+
+test('videos answer range requests, which Safari needs', async () => {
+  const url = /src="([^"]+\.mp4[^"]*)"/.exec((await guest.go('/')).text)[1]
+  const part = async range => { const r = await fetch(BASE + url, { headers: range ? { range } : {} }); return [r.status, (await r.arrayBuffer()).byteLength, r.headers.get('content-range')] }
+  const [, size] = await part()
+  assert.deepEqual(await part('bytes=0-1'), [206, 2, `bytes 0-1/${size}`])
+  assert.deepEqual(await part('bytes=-5'), [206, 5, `bytes ${size - 5}-${size - 1}/${size}`])
+  assert.deepEqual(await part(`bytes=10-${size + 99}`), [206, size - 10, `bytes 10-${size - 1}/${size}`])
+  assert.equal((await part(`bytes=${size}-`))[0], 416)
 })
 
 test('anyone can check, only signed-in people can submit', async () => {

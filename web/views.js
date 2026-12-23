@@ -53,6 +53,7 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
 <header class="top">
   <a class="brand" href="${path('/')}"><img src="${ctx.asset('icon-180.png')}" alt="" width="28" height="28">${wordmark}</a>
   <nav aria-label="${t('Main', '主导航')}">
+    ${link('/download', t('Install', '安装'))}
     ${link('/plugins', t('Plugins', '插件'))}
     ${link('/changelog', t('Changelog', '更新日志'))}
     <a href="https://github.com/${ctx.repo}">GitHub</a>
@@ -65,6 +66,7 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
   <div class="bottom-main">
     <p>${wordmark}<br>${t('Free and open source under GPL-3.0.', '免费开源，GPL-3.0 许可。')}</p>
     <ul>
+      <li><a href="${path('/download')}">${t('Install', '下载与安装')}</a></li>
       <li><a href="${path('/plugins')}">${t('Plugins', '插件商店')}</a></li>
       <li><a href="${path('/plugins/guide')}">${t('Write a plugin', '编写插件')}</a></li>
       <li><a href="${path('/changelog')}">${t('Changelog', '更新日志')}</a></li>

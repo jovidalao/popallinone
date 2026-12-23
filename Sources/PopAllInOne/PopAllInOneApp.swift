@@ -323,50 +323,10 @@ final class PopAllInOneAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDe
         NSApp.mainMenu = mainMenu
     }
 
-    // Keep the app icon's folded speech bubble and cut the three action dots into its right face.
-    private func makeStatusIcon() -> NSImage {
-        let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            let path = NSBezierPath()
-            let top = NSPoint(x: 9, y: 0.7)
-            let right = NSPoint(x: 17, y: 5.1)
-            let bottomRight = NSPoint(x: 17, y: 12.7)
-            let bottom = NSPoint(x: 9, y: 17.1)
-            let notch = NSPoint(x: 5.15, y: 15)
-            let tail = NSPoint(x: 1, y: 17.3)
-            let left = NSPoint(x: 1, y: 5.1)
-            path.move(to: notch)
-            path.appendArc(from: tail, to: left, radius: 0.7)
-            path.appendArc(from: left, to: top, radius: 1.55)
-            path.appendArc(from: top, to: right, radius: 1.55)
-            path.appendArc(from: right, to: bottomRight, radius: 1.55)
-            path.appendArc(from: bottomRight, to: bottom, radius: 1.55)
-            path.appendArc(from: bottom, to: notch, radius: 1.55)
-            path.close()
-
-            path.windingRule = .evenOdd
-            path.move(to: NSPoint(x: 3.55, y: 5.6))
-            path.line(to: NSPoint(x: 9, y: 2.65))
-            path.line(to: NSPoint(x: 14.45, y: 5.6))
-            path.line(to: NSPoint(x: 9, y: 8.55))
-            path.close()
-            for i in -1...1 {
-                let x = 13 + CGFloat(i) * 2.4
-                let y = 10.95 - CGFloat(i) * 1.3
-                path.appendOval(in: NSRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8))
-            }
-            NSColor.black.setFill()
-            path.fill()
-            return true
-        }
-        icon.isTemplate = true
-        icon.accessibilityDescription = "PopAllInOne"
-        return icon
-    }
-
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = makeStatusIcon()
+            button.image = .popStatusIcon()
             button.action = #selector(toggleStatusPopover(_:))
             button.target = self
         }

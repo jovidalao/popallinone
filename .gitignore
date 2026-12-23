@@ -10,3 +10,4 @@ node_modules/
 *.p12
 *.key
 .env
+web/tools/media/out/

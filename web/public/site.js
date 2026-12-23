@@ -1,4 +1,4 @@
-// Demos on the home page (action bar, content detection, Screen Brush, redaction), and search in the directory.
+// Demos on the home page (action bar, content detection, Screen Brush, films), and search in the directory.
 const zh = document.documentElement.lang === 'zh-Hans'
 const t = (en, cn) => zh ? cn : en
 const $ = (s, root = document) => root.querySelector(s)
@@ -264,7 +264,7 @@ if (stage) {
     paint()
     await finish()
   }
-  stage.addEventListener('click', e => { const kind = e.target.dataset?.play; if (kind) { touched = true; play(kind) } })
+  stage.addEventListener('click', e => { const kind = e.target.closest('.stage-actions [data-play]')?.dataset.play; if (kind) { touched = true; play(kind) } })
   new IntersectionObserver(async ([entry], observer) => {
     if (!entry.isIntersecting) return
     observer.disconnect()
@@ -275,13 +275,18 @@ if (stage) {
   }, { threshold: .7 }).observe(screen)
 }
 
-// MARK: - Redaction
+// MARK: - Films
 
-$('[data-redact-go]')?.addEventListener('click', e => {
-  const b = e.currentTarget, on = $('[data-redact]').classList.toggle('done'), label = $('span', b)
-  b.setAttribute('aria-pressed', on)
-  label.textContent = on ? label.dataset.on : label.dataset.off
-})
+/** They play while on screen. Pausing one by hand keeps it paused; with reduced motion they wait for the button. */
+for (const button of document.querySelectorAll('[data-film]')) {
+  const figure = button.parentElement, video = $('video', figure)
+  let held = calm
+  const show = () => { figure.classList.toggle('playing', !video.paused); button.ariaLabel = video.paused ? button.dataset.play : button.dataset.pause }
+  video.addEventListener('play', show)
+  video.addEventListener('pause', show)
+  button.addEventListener('click', () => { held = !video.paused; held ? video.pause() : video.play().catch(() => {}) })
+  new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) video.pause(); else if (!held) video.play().catch(() => {}) }, { threshold: .35 }).observe(video)
+}
 
 // MARK: - Plugin directory
 
