@@ -72,7 +72,7 @@ public struct ServiceProvidersSettingsTab: View {
             case .ocr: return L("Used for Screen Brush OCR and Extract Text on screenshots", "用于屏幕画笔涂抹取字与截图「提取文字」")
             case .translation: return L("Used for the Translate popover, back-translation, and engine comparison", "用于动作栏「翻译」浮窗、回译与双引擎对比")
             case .search: return L("Used for Search on the Action Bar: web engines and inline Search APIs", "用于动作栏「搜索」，支持网页直达与搜索 API 浮窗")
-            case .ai: return L("Used for Ask AI, quick prompts, and AI plugin generation", "用于「发给 AI」、快捷指令与 AI 插件生成")
+            case .ai: return L("Used for Ask AI and quick prompts", "用于「发给 AI」和快捷指令")
             case .tts: return L("Used for Read Aloud on the Action Bar and pronunciation in Translate", "用于动作栏「朗读」与翻译浮窗发音")
             case .notes: return L("Used for Save to Notes: excerpts, screenshots, and full-page web clips", "用于动作栏「收藏」，支持摘录、截图与整页剪藏")
             }

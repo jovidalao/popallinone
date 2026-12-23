@@ -11,9 +11,9 @@ struct PluginWorkshopTab: View {
     @ObservedObject var pluginStore: PluginStore
 
     @State private var searchQuery: String = ""
-    @State private var newPluginRequirement: String = ""
     @State private var studioSession: PluginStudioSession?
     @State private var isShowingGuide = false
+    @State private var showExamples = false
     @State private var isDropTargeted = false
 
     private var visiblePlugins: [PluginDefinition] {
@@ -29,15 +29,13 @@ struct PluginWorkshopTab: View {
         let palette = PopPalette(colorScheme: scheme)
 
         VStack(alignment: .leading, spacing: 22) {
-            PopPageHeader(title: L("Plugins", "插件"), subtitle: L("Extend the Action Bar: install community plugins or build your own.", "扩展动作栏功能：安装现成插件，或自己动手新建。"))
+            PopPageHeader(title: L("Plugins", "插件"), subtitle: L("Add actions for selected text and screenshots.", "为选中文字和截图添加动作。"))
 
-            startPanel(palette: palette)
-
-            if pluginStore.plugins.isEmpty {
-                examplesSection(palette: palette)
-            } else {
+            installPanel(palette: palette)
+            if !pluginStore.plugins.isEmpty {
                 installedSection(palette: palette)
             }
+            developerSection(palette: palette)
 
             PopSettingsGroup {
                 PopSettingsRow(
@@ -60,137 +58,94 @@ struct PluginWorkshopTab: View {
         .onChange(of: controller.preloadedPluginDraft) { _, _ in consumePreloadedDraftIfNeeded() }
     }
 
-    // MARK: - Start: Install or Create
-
-    private func startPanel(palette: PopPalette) -> some View {
-        PopSettingsGroup {
-            HStack(alignment: .top, spacing: 0) {
-                installPanel(palette: palette)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Rectangle().fill(palette.subtleDivider).frame(width: 0.6)
-                createPanel(palette: palette)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func panelTitle(_ title: String, icon: String, palette: PopPalette) -> some View {
-        HStack(spacing: 7) {
-            PopIconView(icon, size: 16, color: .accentColor)
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.primaryText)
-        }
-    }
+    // MARK: - Installation and local development resources
 
     private func installPanel(palette: PopPalette) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous)
-        return VStack(alignment: .leading, spacing: 12) {
-            panelTitle(L("Install Plugin", "安装插件"), icon: "download", palette: palette)
-
-            VStack(spacing: 9) {
-                Text(isDropTargeted ? L("Drop to Install", "松开即可安装") : L("Drag .paio files here", "拖入 .paio 插件文件"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(isDropTargeted ? Color.accentColor : palette.secondaryText)
-                HStack(spacing: 8) {
-                    Button(L("Choose File…", "选择文件…"), action: pickPluginFiles)
-                        .buttonStyle(PopSecondaryButtonStyle())
-                    Button(L("Browse Directory", "浏览插件商店")) { NSWorkspace.shared.open(PluginDirectory.pageURL) }
-                        .buttonStyle(PopPrimaryButtonStyle())
+        PopSettingsGroup {
+            HStack(spacing: 12) {
+                iconTile("kubai:download", color: .accentColor, palette: palette)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(isDropTargeted ? L("Drop to Review", "松开以审查插件") : L("Install Plugin", "安装插件"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                    Text(L("Drop a .paio file here to review its source and permissions.", "拖入 .paio 文件，安装前可查看源码与权限。"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity)
-            .background(shape.fill(isDropTargeted ? Color.accentColor.opacity(0.10) : .clear))
-            .overlay(shape.strokeBorder(
-                isDropTargeted ? Color.accentColor : palette.mutedText.opacity(0.6),
-                style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-            ))
-
-            Text(L("You can also double-click a .paio file in Finder. Every plugin shows a code review before installing.", "也可在访达中双击 .paio 文件安装；所有插件安装前都会展示完整源码与权限确认。"))
-                .font(.system(size: 11))
-                .foregroundStyle(palette.mutedText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func createPanel(palette: PopPalette) -> some View {
-        let canGenerate = !newPluginRequirement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 12) {
-            panelTitle(L("New Plugin", "新建插件"), icon: "wand", palette: palette)
-
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(L("Describe what you want, e.g., Look up selected word in Bing Dictionary", "描述想要的功能，例如：用必应词典查询选中的单词"), text: $newPluginRequirement, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .lineLimit(2...3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .onSubmit { if canGenerate { startAIStudio() } }
-                Button(L("Generate with AI", "AI 生成"), action: startAIStudio)
-                    .buttonStyle(PopPrimaryButtonStyle())
-                    .controlSize(.small)
-                    .disabled(!canGenerate)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity)
-            .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous)
-                    .strokeBorder(palette.hairlineBorder, lineWidth: 0.8)
-            )
-
-            HStack(spacing: 16) {
-                Menu {
-                    ForEach(PluginPackageIO.starterTemplates) { template in
-                        Button("\(template.title)\(L(": ", "："))\(template.subtitle)") { openStudio(code: template.source) }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(L("From Template", "从模板开始"))
-                        PopIconView("chevron-down", size: 11, color: .accentColor)
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
-                .fixedSize()
-                Button(L("Blank Plugin", "空白插件")) { openStudio(code: PluginStudioSession.blankSource) }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
                 Spacer(minLength: 0)
-                Button(L("Developer Guide", "开发文档")) { isShowingGuide = true }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                Button(L("Choose File…", "选择文件…"), action: pickPluginFiles)
+                    .buttonStyle(PopSecondaryButtonStyle())
+                Button(L("Browse Directory", "浏览插件商店")) { NSWorkspace.shared.open(PluginDirectory.pageURL) }
+                    .buttonStyle(PopPrimaryButtonStyle())
             }
-            .font(.system(size: 12, weight: .medium))
+            .padding(16)
+            .background(isDropTargeted ? Color.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: PopRadius.lg))
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: PopRadius.lg)
+                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                }
+            }
         }
     }
 
-    // MARK: - Examples (nothing installed yet)
-
-    private func examplesSection(palette: PopPalette) -> some View {
-        PopSettingsGroup(L("No plugins installed yet — try a starter example", "暂未安装插件，可以从示例开始")) {
-            ForEach(Array(PluginPackageIO.starterTemplates.enumerated()), id: \.element.id) { idx, template in
-                HStack(spacing: 12) {
-                    iconTile("kubai:\(template.iconKey)", color: palette.primaryText, palette: palette)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(template.title)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                        Text(template.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.secondaryText)
+    private func developerSection(palette: PopPalette) -> some View {
+        PopSettingsGroup(L("Plugin Development", "插件开发")) {
+            resourceRow("book", L("Developer Guide", "开发文档"),
+                        L("File format, triggers, actions, and permissions", "文件格式、触发条件、执行动作与权限"),
+                        palette: palette) { isShowingGuide = true }
+            rowDivider(palette)
+            resourceRow("square.stack", L("Examples", "示例插件"),
+                        L("Open a working example in the editor", "在编辑器中查看和修改示例"),
+                        expanded: showExamples, palette: palette) { showExamples.toggle() }
+            if showExamples {
+                ForEach(PluginPackageIO.starterTemplates) { template in
+                    rowDivider(palette)
+                    Button { openStudio(code: template.source) } label: {
+                        HStack(spacing: 10) {
+                            iconTile("kubai:\(template.iconKey)", color: palette.primaryText, palette: palette)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(template.title).font(.system(size: 13, weight: .medium))
+                                Text(template.subtitle).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
+                            }
+                            Spacer()
+                            PopIconView("chevron-right", size: 12, color: palette.secondaryText)
+                        }
+                        .padding(.leading, 60).padding(.trailing, 16).padding(.vertical, 10)
+                        .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 10)
-                    Button(L("Open", "打开")) { openStudio(code: template.source) }
-                        .buttonStyle(PopSecondaryButtonStyle())
-                        .controlSize(.small)
-                        .accessibilityLabel(L("Open example: \(template.title)", "打开示例：\(template.title)"))
+                    .buttonStyle(PopTactileButtonStyle(pressedScale: 0.99))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                if idx < PluginPackageIO.starterTemplates.count - 1 { rowDivider(palette) }
             }
+            rowDivider(palette)
+            resourceRow("square.and.pencil", L("Blank Plugin", "空白插件"),
+                        L("Start with a form or write .paio source", "使用表单或直接编写 .paio 源码"),
+                        palette: palette) { openStudio(code: PluginStudioSession.blankSource) }
         }
+    }
+
+    private func resourceRow(_ symbol: String, _ title: String, _ detail: String,
+                             expanded: Bool? = nil, palette: PopPalette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16)).foregroundStyle(Color.accentColor)
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.primaryText)
+                    Text(detail).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+                PopIconView(expanded == true ? "chevron-down" : "chevron-right", size: 12, color: palette.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PopTactileButtonStyle(pressedScale: 0.99))
+        .accessibilityValue(expanded.map { $0 ? L("Expanded", "已展开") : L("Collapsed", "已收起") } ?? "")
     }
 
     // MARK: - Installed
@@ -334,21 +289,14 @@ struct PluginWorkshopTab: View {
         code: String,
         editing pluginID: String? = nil,
         mode: PluginStudioMode = .visual,
-        runTest: Bool = false,
-        requirement: String = ""
+        runTest: Bool = false
     ) {
         studioSession = PluginStudioSession(
             editingPluginID: pluginID,
             initialCode: PluginSignature.stripped(code),
             initialMode: mode,
-            autoFocusTest: runTest,
-            aiRequirement: requirement
+            autoFocusTest: runTest
         )
-    }
-
-    private func startAIStudio() {
-        openStudio(code: PluginStudioSession.blankSource, requirement: newPluginRequirement)
-        newPluginRequirement = ""
     }
 
     private func pickPluginFiles() {
@@ -431,6 +379,9 @@ private func exportPluginFile(_ plugin: PluginDefinition) {
 // MARK: - Developer Guide Sheet
 
 struct PluginGuideSheet: View {
+    @State private var destination: Int?
+    private let sections = PluginDeveloperGuide.markdown.components(separatedBy: "\n## ")
+
     @Environment(\.colorScheme) private var scheme
     let onDismiss: () -> Void
 
@@ -442,10 +393,18 @@ struct PluginGuideSheet: View {
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(palette.primaryText)
                 Spacer()
-                Button(L("Copy Prompt for External AI", "复制提示词给外部 AI")) {
+                Menu(L("Contents", "目录")) {
+                    ForEach(sections.indices, id: \.self) { index in
+                        Button(index == 0 ? L("Overview", "概览") : String(sections[index].prefix { !$0.isNewline }).replacingOccurrences(of: "`", with: "")) {
+                            destination = index
+                        }
+                    }
+                }
+                .fixedSize()
+                Button(L("Copy Guide", "复制文档")) {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(PluginDeveloperGuide.buildExternalAIPrompt(), forType: .string)
-                    ToastHUDController.shared.show(message: L("Copied format spec — paste into any AI and describe your plugin", "已复制插件规范提示词，粘贴给任意 AI 并补充需求即可"))
+                    NSPasteboard.general.setString(PluginDeveloperGuide.markdown, forType: .string)
+                    ToastHUDController.shared.show(message: L("Guide copied", "已复制开发文档"))
                 }
                 .buttonStyle(PopSecondaryButtonStyle())
                 .controlSize(.small)
@@ -458,10 +417,23 @@ struct PluginGuideSheet: View {
             .padding(.vertical, 13)
             .background(palette.cardSurface)
             Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-            ScrollView {
-                MarkdownBlockView(text: PluginDeveloperGuide.markdown, foregroundColor: palette.primaryText)
-                    .equatable()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(sections.indices, id: \.self) { index in
+                            MarkdownBlockView(text: index == 0 ? sections[index] : "## " + sections[index],
+                                              foregroundColor: palette.primaryText)
+                                .equatable()
+                                .id(index)
+                        }
+                    }
                     .padding(24)
+                }
+                .onChange(of: destination) { _, index in
+                    guard let index else { return }
+                    proxy.scrollTo(index, anchor: .top)
+                    destination = nil
+                }
             }
             .background(palette.windowCanvas)
         }
@@ -486,7 +458,7 @@ private final class LockedURLCollector: @unchecked Sendable {
     }
 }
 
-// MARK: - Plugin Studio Sheet (Visual Builder + Raw Source + Unified AI Bar + Playground)
+// MARK: - Plugin Studio Sheet (Visual Builder + Raw Source + Playground)
 
 private enum PluginStudioMode: String, CaseIterable {
     case visual
@@ -545,8 +517,6 @@ private struct PluginStudioSession: Identifiable {
     let initialCode: String
     let initialMode: PluginStudioMode
     let autoFocusTest: Bool
-    /// Non-empty: the studio opens and starts generating right away.
-    let aiRequirement: String
 
     static let blankSource = "\(PluginParser.header)\nname: \nicon: kubai:puzzle\nwhen: text\n\n--- open\n"
 }
@@ -583,11 +553,6 @@ private struct PluginStudioSheet: View {
     @State private var showAdvancedTrigger: Bool = false
     @State private var showPackageMeta: Bool = false
 
-    // Unified AI Draft State
-    @State private var aiRequirement: String
-    @State private var isGeneratingAI: Bool = false
-    @State private var aiStatusMessage: String?
-
     // Playground Test State
     @State private var showPlayground: Bool
     @State private var testInputText: String = L("PopAllInOne Plugin Test", "PopAllInOne 插件测试")
@@ -612,7 +577,6 @@ private struct PluginStudioSheet: View {
         _mode = State(initialValue: session.initialMode)
         _editorCode = State(initialValue: session.initialCode)
         _showPlayground = State(initialValue: session.autoFocusTest)
-        _aiRequirement = State(initialValue: session.aiRequirement)
 
         if let parsed = try? PluginParser.parse(session.initialCode) {
             let resolvedID = (session.editingPluginID != nil || !parsed.id.hasPrefix("ext_")) ? parsed.id : ""
@@ -683,11 +647,6 @@ private struct PluginStudioSheet: View {
 
             Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
 
-            // Unified AI Assistant Strip
-            aiAssistantBar(palette: palette)
-
-            Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-
             // Main Editor Canvas
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -720,16 +679,13 @@ private struct PluginStudioSheet: View {
             if session.autoFocusTest {
                 runPlaygroundTest()
             }
-            if !session.aiRequirement.isEmpty {
-                generateDraftWithBuiltinAI()
-            }
         }
         .sheet(isPresented: $isShowingGuide) {
             PluginGuideSheet(onDismiss: { isShowingGuide = false })
         }
     }
 
-    // MARK: - Header & Unified AI Bar
+    // MARK: - Header
 
     private func sheetHeader(palette: PopPalette) -> some View {
         let previewName = parsedPlugin?.name ?? (name.isEmpty ? L("Untitled Plugin", "未命名插件") : name)
@@ -785,54 +741,6 @@ private struct PluginStudioSheet: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 13)
         .background(palette.cardSurface)
-    }
-
-    private func aiAssistantBar(palette: PopPalette) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                PopIconView("sparkles", size: 14, color: .accentColor)
-
-                TextField(L("Describe what you want in one sentence to draft with AI", "用一句话描述需求，让 AI 生成插件草稿"), text: $aiRequirement)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .onSubmit {
-                        generateDraftWithBuiltinAI()
-                    }
-
-                Button {
-                    generateDraftWithBuiltinAI()
-                } label: {
-                    if isGeneratingAI {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(L("Generate", "AI 生成"), kubai: "wand", size: 12)
-                    }
-                }
-                .buttonStyle(PopSecondaryButtonStyle())
-                .controlSize(.small)
-                .disabled(aiRequirement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isGeneratingAI)
-
-                Button(L("Copy for External AI", "复制给外部 AI")) {
-                    let prompt = PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: aiRequirement)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(prompt, forType: .string)
-                    ToastHUDController.shared.show(message: L("Copied requirement and plugin spec — paste into any AI", "已复制需求与插件规范，粘贴给任意 AI 即可"))
-                }
-                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
-                .font(.system(size: 12, weight: .medium))
-                .help(L("Copy requirement and format spec to paste into ChatGPT, Claude, etc.", "复制需求与格式说明，可粘贴给 ChatGPT、Claude 等外部 AI"))
-            }
-
-            if let aiStatusMessage {
-                Text(aiStatusMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.secondaryText)
-                    .padding(.leading, 24)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(palette.elevatedSurface.opacity(0.55))
     }
 
     // MARK: - Mode 1: Visual Builder Form
@@ -1249,9 +1157,6 @@ private struct PluginStudioSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    Button(L("Format Reference", "格式说明")) { isShowingGuide = true }
-                        .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
-                        .font(.system(size: 11, weight: .medium))
                     Spacer()
                     Button(L("Paste from Clipboard", "从剪贴板粘贴")) {
                         if let raw = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1417,6 +1322,9 @@ private struct PluginStudioSheet: View {
 
     private func sheetFooter(palette: PopPalette) -> some View {
         HStack(spacing: 10) {
+            Button(L("Developer Guide", "开发文档")) { isShowingGuide = true }
+                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+
             Button(L("Export…", "导出…")) {
                 if let plugin = parsedPlugin { exportPluginFile(plugin) }
             }
@@ -1601,32 +1509,6 @@ private struct PluginStudioSheet: View {
         )
     }
 
-    private func generateDraftWithBuiltinAI() {
-        let req = aiRequirement.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !req.isEmpty, !isGeneratingAI else { return }
-        isGeneratingAI = true
-        aiStatusMessage = L("Drafting plugin with default AI…", "正在使用默认 AI 生成草稿…")
-        Task { @MainActor in
-            do {
-                let code = try await AppCoordinator.shared.generatePluginDraftViaAI(requirement: req)
-                editorCode = code
-                if let parsed = try? PluginParser.parse(code) {
-                    applyParsedToFields(parsed)
-                    if parsed.isScriptPlugin {
-                        mode = .source
-                    }
-                    aiStatusMessage = L("Draft ready — test it below and save when ready.", "草稿已生成，建议先在下方测试效果后再保存。")
-                } else {
-                    mode = .source
-                    aiStatusMessage = L("The AI response had a format issue — edit in Code or rephrase your prompt.", "AI 生成的格式有误，请在代码中调整或换一种描述再试。")
-                }
-            } catch {
-                aiStatusMessage = L("Generation failed: \(error.localizedDescription)", "生成失败：\(error.localizedDescription)")
-            }
-            isGeneratingAI = false
-        }
-    }
-
     private func pickTestImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg]
@@ -1680,7 +1562,7 @@ private struct PluginStudioSheet: View {
                 let rendered = tpl.contains(PluginParser.placeholder)
                     ? tpl.replacingOccurrences(of: PluginParser.placeholder, with: testInputText)
                     : "\(tpl)\n\n\(testInputText)"
-                testOutputMessage = L("Will send to default AI:\n\(rendered)", "将发送给默认 AI：\n\(rendered)")
+                testOutputMessage = L("Prompt preview (not sent):\n\(rendered)", "提示词预览（未发送）：\n\(rendered)")
             case .shell, .python, .appleScript, .javaScript:
                 isRunningTest = true
                 let imgURL = plugin.supportedKinds.contains(.image) ? makeSampleTestImageURL() : nil

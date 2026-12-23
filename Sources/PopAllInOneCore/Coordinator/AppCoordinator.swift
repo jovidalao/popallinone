@@ -3122,61 +3122,6 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    public func generatePluginDraftViaAI(requirement: String) async throws -> String {
-        let metaPrompt = PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: requirement)
-        let dummyPayload = CapturePayload(
-            source: .mouseSelection,
-            text: requirement,
-            anchorRectOnScreen: .zero,
-            screenFrame: NSScreen.main?.frame ?? .zero
-        )
-        guard let route = pickDefaultAIRoute(for: dummyPayload) else {
-            throw NSError(
-                domain: "PopAllInOne.Studio",
-                code: 404,
-                userInfo: [NSLocalizedDescriptionKey: aiRouteUnavailableNote ?? L("No CLI or Direct API channel available. Enable a CLI or save an API key in Settings › AI & Services › AI Connections.", "未找到可用的 CLI 或直连 API 通道，请先在「设置 › AI 与服务 › AI 连接」启用 CLI 或配置 API Key")]
-            )
-        }
-
-        var collected = ""
-        if route.id.hasPrefix("route.cli.") {
-            let cliID = String(route.id.dropFirst("route.cli.".count))
-            guard let cli = settings.cliConfigs.first(where: { $0.id == cliID && $0.isEnabled }) else {
-                throw NSError(domain: "PopAllInOne.Studio", code: 403, userInfo: [NSLocalizedDescriptionKey: L("CLI tool is not enabled or configured.", "CLI 工具未启用或未配置")])
-            }
-            let box = LockedStringBuffer()
-            try await CLIAIRunner.streamHeadless(cli: cli, prompt: metaPrompt, imageURL: nil) { chunk in
-                box.append(chunk)
-            }
-            collected = box.value
-        } else if route.id.hasPrefix("route.api.") {
-            let apiID = String(route.id.dropFirst("route.api.".count))
-            guard let provider = settings.apiProviders.first(where: { $0.id == apiID }) else {
-                throw NSError(domain: "PopAllInOne.Studio", code: 404, userInfo: [NSLocalizedDescriptionKey: L("API provider is not configured.", "API 未配置")])
-            }
-            let box = LockedStringBuffer()
-            try await DirectAPIAIRunner.stream(provider: provider, messages: [("user", metaPrompt)], imageURL: nil) { chunk in
-                box.append(chunk)
-            }
-            collected = box.value
-        } else {
-            throw NSError(
-                domain: "PopAllInOne.Studio",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: L("One-click generation requires an enabled local CLI or Direct API. You can also click \"Copy Prompt for AI\" and paste it into any AI assistant.", "内置一步生成需要启用本地 CLI 或直连 API；也可以点「复制给外部 AI」，粘贴到你常用的 AI 里")]
-            )
-        }
-
-        if let markerRange = collected.range(of: #"(?m)^paio \d+[ \t]*$"#, options: .regularExpression) {
-            var sub = String(collected[markerRange.lowerBound...])
-            if let closingFence = sub.range(of: "```") {
-                sub = String(sub[..<closingFence.lowerBound])
-            }
-            return sub.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return collected.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     // MARK: - Streaming Panel Presentation Helpers
 
     private func presentStreamingPanel(vm: StreamingSessionViewModel, near payload: CapturePayload) {
@@ -3394,17 +3339,6 @@ private final class AtomicEpochBox: @unchecked Sendable {
             value &+= 1
             return value
         }
-    }
-}
-
-private final class LockedStringBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage = ""
-    func append(_ s: String) {
-        lock.withLock { storage += s }
-    }
-    var value: String {
-        lock.withLock { storage }
     }
 }
 
