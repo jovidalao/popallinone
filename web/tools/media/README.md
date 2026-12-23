@@ -16,6 +16,6 @@ node web/tools/media/og.mjs             # 4. the share and README pictures; need
 Two pictures come from others, both free to use. The welcome guide has smaller copies in `Sources/PopAllInOneCore/UI/Onboarding/Pictures`.
 
 - `poster.webp`: [Lassen Volcanic National Park, Ranger Naturalist Service](http://lccn.loc.gov/2007676132), WPA, 1938, Library of Congress. Public domain. The top part of the poster.
-- `desk.webp`: [Beautiful mountain reflection](https://commons.wikimedia.org/wiki/File:Beautiful_mountain_reflection_(Unsplash).jpg), Johannes Plenio, 2016. CC0.
+- `desk.webp` and the guide's `guide-desk.webp`: [Blue ridge, section vista](https://backgrounds.venust.ai/assets/blue-ridge-03-section-vista), VenustAI Backgrounds, made with AI. CC0.
 
 The icon positions in the DMG window are in `Resources/dmg/DS_Store`. It was written once with [dmgbuild](https://dmgbuild.readthedocs.io): volume `PopAllInOne`, window 660 × 448, icons 112 pt, `PopAllInOne.app` at (168, 214), `Applications` at (492, 214). It needs making again only when one of those changes.

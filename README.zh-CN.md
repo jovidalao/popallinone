@@ -2,8 +2,8 @@
 
 <a href="https://popallin.one/zh/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.zh-CN.png">
-    <img src="Resources/readme/hero.zh-CN.png" alt="PopAllInOne。选中任意文字，下一步就弹出来。">
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.zh-CN.webp">
+    <img src="Resources/readme/hero.zh-CN.webp" alt="PopAllInOne。选中任意文字，下一步就弹出来。">
   </picture>
 </a>
 
