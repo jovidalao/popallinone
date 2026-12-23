@@ -43,7 +43,7 @@ PopAllInOne/
 ├── Scripts/
 │   ├── bundle_app.sh              # Release build, KubaiIcons bundle copy, AppIcon/PluginIcon.icns, en/zh-Hans lproj, Apple Development codesign
 │   ├── generate_app_icon.swift    # Native CoreGraphics + iconutil multi-resolution macOS squircle icon generator
-│   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download
+│   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download (window layout in Resources/dmg)
 │   ├── setup_release_secrets.sh   # Maintainer, once: checks and stores the Developer ID certificate and notarization key on GitHub
 │   └── generate_plugin_icon.swift # Native CoreGraphics + iconutil .paio document icon generator
 ├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox
@@ -123,7 +123,8 @@ PopAllInOne/
 │           ├── Panels/StreamingResultPanel.swift    # Multi-turn streaming Markdown panel (generation-ID isolation, code copy, safe replace)
 │           ├── Panels/AgentCapturePrompt.swift      # Top/bottom banner prompting the user to approve or decline an AI agent screen capture
 │           ├── MenuBar/MenuBarPopoverView.swift     # Status bar popover (master toggle, Screen Brush, pause, mute current app, latest capture)
-│           ├── Onboarding/OnboardingWindow.swift    # 3-step onboarding walkthrough + mandatory sequential plugin source review window
+│           ├── Onboarding/OnboardingFlow.swift      # Welcome guide: access, select, brush, finish. Its practice text and picture are real targets
+│           ├── Onboarding/OnboardingWindow.swift    # Mandatory sequential plugin source review window
 │           └── Settings/
 │               ├── SettingsWindow.swift             # Custom frameless 9-tab Settings window (with ⌘F bilingual settings search & language picker)
 │               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings
