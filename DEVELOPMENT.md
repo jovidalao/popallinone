@@ -132,7 +132,7 @@ PopAllInOne/
 │           └── Settings/
 │               ├── SettingsWindow.swift             # Custom frameless 9-tab Settings window (with ⌘F bilingual settings search & language picker)
 │               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings
-│               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, AI draft builder, Form/Code studio, Test dock, guide sheet
+│               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, starter templates, Form/Code studio, Test dock, guide sheet
 │               ├── ShortcutsAndHistorySettingsTabs.swift # Shortcuts recorder tab & History retention/encryption tab
 │               ├── AgentAccessSettingsTab.swift     # AI Agents tab: master switch, capabilities, skill installer, AGENTS.md writer, request log
 │               ├── ActionInlineEditors.swift        # Expandable inline editors for Ask AI and Save to Notes inside the Action Bar tab

@@ -23,7 +23,7 @@ https://github.com/search?q={text}
 
 Double-click the file, click **Install**, and select any word in macOS to try it out.
 
-You can also open **Settings > Plugins > New Plugin** to build plugins with a visual form, draft one from a one-sentence AI prompt, and test it live with the **Test** dock at the bottom of the editor.
+In **Settings > Plugins > Plugin Development**, open Examples or Blank Plugin. Edit the form or source code, then use **Test** at the bottom of the editor. Review the source and permissions before saving.
 
 ## File Structure
 
