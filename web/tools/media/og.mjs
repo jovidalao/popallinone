@@ -1,10 +1,13 @@
-// The picture shown when a page is shared: the top of the home page, once its demo has the bar open.
+// The share picture and the ones on top of the README: the start of the home page, once its demo has the bar open.
 // Needs `node web/tools/dev.js` running.
 import { writeFileSync } from 'node:fs'
 import { open } from './cdp.mjs'
-const page = await open({ width: 1200, height: 630, scale: 1 })
-await page.goto('http://localhost:8080/')
-await page.run(`document.querySelectorAll('.top nav, .hero-foot, .replay').forEach(e => { e.hidden = true }); document.querySelector('.opening').style.marginTop = '36px'; document.querySelector('.hero h1').style.fontSize = '72px'; scrollTo({ top: 8, behavior: 'instant' }); document.querySelector('[data-replay]').click()`)
-await page.run(`new Promise(done => { const look = setInterval(() => { if (document.querySelector('.desk .pop .bar .hover')) { clearInterval(look); done() } }, 30) })`)
-writeFileSync(new URL('../../public/og.png', import.meta.url), await page.shot())
-page.close()
+await Promise.all([['/', false, 1, 'web/public/og.png'], ['/', false, 2, 'Resources/readme/hero.png'], ['/', true, 2, 'Resources/readme/hero-dark.png'],
+  ['/zh', false, 2, 'Resources/readme/hero.zh-CN.png'], ['/zh', true, 2, 'Resources/readme/hero-dark.zh-CN.png']].map(async ([path, dark, scale, file]) => {
+  const page = await open({ width: 1200, height: 630, scale, dark })
+  await page.goto(`http://localhost:8080${path}`)
+  await page.run(`document.querySelectorAll('.top nav, .hero-foot, .replay').forEach(e => { e.hidden = true }); document.querySelector('.opening').style.marginTop = '36px'; document.querySelector('.hero h1').style.fontSize = '${path === '/' ? 72 : 66}px'; scrollTo({ top: 8, behavior: 'instant' }); document.querySelector('[data-replay]').click()`)
+  await page.run(`new Promise(done => { const look = setInterval(() => { if (document.querySelector('.desk .pop .bar .hover')) { clearInterval(look); done() } }, 30) })`)
+  writeFileSync(new URL(`../../../${file}`, import.meta.url), await page.shot())
+  page.close()
+}))
