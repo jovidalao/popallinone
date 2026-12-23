@@ -78,6 +78,10 @@ public final class GlobalInputMonitor {
     private var lastClickCount: Int = 1
     private var mouseDownHadShift: Bool = false
     private var suppressTriggeredDuringGesture: Bool = false
+    /// Every drag-and-drop writes the drag pasteboard when it starts, so a new count at mouse-up means the user moved a
+    /// file, picture or piece of text and selected nothing.
+    var dragPasteboardCount: () -> Int = { NSPasteboard(name: .drag).changeCount }
+    private var dragCountAtDown = 0
     private var originPIDAtDown: pid_t = 0
     private var originBundleIDAtDown: String?
     private var originAppNameAtDown: String?
@@ -304,6 +308,7 @@ public final class GlobalInputMonitor {
             mouseDownPoint = screenPoint
             lastDraggedPoint = screenPoint
             mouseDownTimestamp = now
+            dragCountAtDown = dragPasteboardCount()
             maxDragDistance = 0
             cumulativeDragArcLength = 0
             lastClickCount = max(1, clickCount)
@@ -365,6 +370,11 @@ public final class GlobalInputMonitor {
 
             if wasSuppressed {
                 Self.logger.debug("Selection popup suppressed by modifier key")
+                return
+            }
+
+            guard dragPasteboardCount() == dragCountAtDown else {
+                Self.logger.debug("Ignored drag-and-drop")
                 return
             }
 

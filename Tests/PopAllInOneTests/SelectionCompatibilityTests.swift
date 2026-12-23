@@ -113,6 +113,36 @@ final class SelectionCompatibilityTests: XCTestCase {
     }
 
     @MainActor
+    func testDraggingAFileIsNotASelection() {
+        let monitor = GlobalInputMonitor()
+        var gestures = 0, dragCount = 7
+        monitor.onPotentialSelectionGesture = { _ in gestures += 1 }
+        monitor.dragPasteboardCount = { dragCount }
+        for (startsDrag, expected) in [(false, 1), (true, 1), (false, 2)] {
+            monitor.processSyntheticGestureStep(type: .leftMouseDown, screenPoint: .zero)
+            monitor.processSyntheticGestureStep(type: .leftMouseDragged, screenPoint: CGPoint(x: 20, y: 0))
+            if startsDrag { dragCount += 1 }
+            monitor.processSyntheticGestureStep(type: .leftMouseUp, screenPoint: CGPoint(x: 200, y: 0))
+            XCTAssertEqual(gestures, expected)
+        }
+    }
+
+    @MainActor
+    func testCopiedFileNamesAreNotSelectedText() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        pb.setString("words", forType: .string)
+        XCTAssertEqual(AXService.copiedText(on: pb, ignoringFiles: true), "words")
+        pb.clearContents()
+        let item = NSPasteboardItem()
+        item.setString("file:///Applications/PopAllInOne.app/", forType: .fileURL)
+        item.setString("PopAllInOne", forType: .string)
+        pb.writeObjects([item])
+        XCTAssertNil(AXService.copiedText(on: pb, ignoringFiles: true))
+        XCTAssertEqual(AXService.copiedText(on: pb, ignoringFiles: false), "PopAllInOne")
+    }
+
+    @MainActor
     func testUniversalClipboardIsNotBorrowedOrOverwrittenByLateCopy() async throws {
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }

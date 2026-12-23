@@ -591,6 +591,7 @@ public final class AXService: @unchecked Sendable {
         guard let copiedText = performConservativeSimulatedCopy(
             expectedPID: pid,
             appElementForCopyMenu: appElement,
+            ignoresCopiedFiles: true,
             isStillCurrent: isStillCurrent
         ),
               !copiedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -1254,9 +1255,17 @@ public final class AXService: @unchecked Sendable {
         !hasTypes || (isHerdr && previousCount != currentCount)
     }
 
+    /// Finder answers ⌘C with the selected files plus their names as text. After a mouse gesture (a marquee over icons, a
+    /// double-click on a file) those names are no text selection. The keyboard summon still accepts them.
+    static func copiedText(on pasteboard: NSPasteboard, ignoringFiles: Bool) -> String? {
+        if ignoringFiles, pasteboard.types?.contains(.fileURL) == true { return nil }
+        return pasteboard.string(forType: .string)
+    }
+
     private func performConservativeSimulatedCopy(
         expectedPID: pid_t,
         appElementForCopyMenu: AXUIElement? = nil,
+        ignoresCopiedFiles: Bool = false,
         isStillCurrent: () -> Bool
     ) -> String? {
         guard let bundleID = NSRunningApplication(processIdentifier: expectedPID)?.bundleIdentifier else { return nil }
@@ -1331,7 +1340,7 @@ public final class AXService: @unchecked Sendable {
                         return
                     }
                     if !(pb.types?.contains(PasteboardMarkers.concealed) ?? false) {
-                        copiedText = pb.string(forType: .string)
+                        copiedText = Self.copiedText(on: pb, ignoringFiles: ignoresCopiedFiles)
                     }
                     guard pb.changeCount == count else {
                         copiedText = nil
