@@ -69,16 +69,16 @@ export function home(ctx, plugins) {
   const services = [
     [t('Translate', '翻译'), t('Google Translate, DeepL, your AI provider, any HTTP service', 'Google 翻译、DeepL、你的 AI 服务、任意 HTTP 接口')],
     [t('Ask AI', '问 AI'), t('ChatGPT and Claude apps, Claude Code, Codex, OpenAI-compatible APIs, Anthropic, Gemini, Ollama on your Mac', 'ChatGPT 与 Claude 客户端、Claude Code、Codex、OpenAI 兼容接口、Anthropic、Gemini、本机 Ollama')],
-    [t('Search', '搜索'), t('Any search page, plus Brave, Tavily, Exa, Serper, Firecrawl or SearXNG shown in place', '任意搜索网页，也可用 Brave、Tavily、Exa、Serper、Firecrawl 或 SearXNG 直接显示结果')],
+    [t('Search', '搜索'), t('Any search page, plus in-place results from Brave, Tavily, Exa, Serper, Firecrawl or SearXNG', '任意搜索网页，也可用 Brave、Tavily、Exa、Serper、Firecrawl 或 SearXNG 直接显示结果')],
     [t('Read text', '提取文字'), t('Apple Vision offline, vision models, Baidu OCR, Tesseract, PaddleOCR', 'Apple Vision 离线识别、视觉大模型、百度 OCR、Tesseract、PaddleOCR')],
     [t('Speak', '朗读'), t('macOS voices, OpenAI-compatible speech', 'macOS 系统语音、OpenAI 兼容语音')],
     [t('Save a note', '记笔记'), t('Apple Notes, Obsidian, Notion, Logseq, Bear, Markdown files', 'Apple 备忘录、Obsidian、Notion、Logseq、Bear、Markdown 文件')]
   ]
   const faq = [
-    [t('Is it really free?', '真的免费吗？'), t('Yes. There is no paid version, and the source is public under GPL-3.0. Online services you connect, such as DeepL or an AI provider, bill you directly.', '是的。没有付费版，源代码以 GPL-3.0 公开。你自己接入的在线服务（如 DeepL 或 AI 服务）由服务商直接向你收费。')],
+    [t('Is it really free?', '真的免费吗？'), t('Yes. There is no paid version, and the source is public under GPL-3.0. Online services you connect, such as DeepL or an AI provider, bill you directly.', '是的。没有付费版，源代码以 GPL-3.0 许可公开。你自己接入的在线服务（如 DeepL 或 AI 服务）由服务商直接收费。')],
     [t('Why does it need Accessibility and Screen Recording access?', '为什么需要「辅助功能」和「屏幕录制」权限？'), t('Accessibility lets it read the text you select and put a replacement back. Screen Recording is used only by Screen Brush and screenshots. You can use the app with just the first one.', '「辅助功能」用来读取选中的文字，并把替换结果写回去。「屏幕录制」只用于屏幕画笔和截图。只开启前者也能使用。')],
     [t('Can I use it without AI?', '不用 AI 可以吗？'), t('Yes. Copying, text transforms, content recognition, text extraction and screenshots all work offline.', '可以。复制、文本变换、内容识别、提取文字和截图都能离线使用。')],
-    [t('How do I keep it from popping up in one app?', '怎么让它在某个 App 里不弹出？'), t('Open the ••• menu on the bar and turn it off for that app. You can also show the bar only when you press ⌥⌘P.', '在动作栏的 ••• 菜单里对该 App 关闭即可。也可以改成只在按下 ⌥⌘P 时显示。')],
+    [t('How do I keep it from popping up in one app?', '怎么让它在某个 App 里不弹出？'), t('Open the ••• menu on the action bar and turn it off for that app. You can also set it to appear only when you press ⌥⌘P.', '打开动作栏的 ••• 菜单，为该 App 关闭即可。也可以设为只在按下 ⌥⌘P 时显示。')],
     [t('How do I update it?', '怎么更新？'), t('Download the new version and replace the app. Your settings, history and permissions stay.', '下载新版本并替换原来的 App 即可，设置、历史记录和权限都会保留。')]
   ]
   return layout(ctx, {
@@ -88,7 +88,7 @@ export function home(ctx, plugins) {
 <section class="hero">
   <h1><span class="picked">${t('Select text anywhere.', '选中任意文字，')}</span> <span class="then">${t('The next step pops up.', '下一步就弹出来。')}</span></h1>
   <div class="hero-foot">
-    <p class="lead">${t('PopAllInOne puts copy, translate, search, AI, notes and your own plugins beside the pointer in every Mac app. Select anything on this page to try it.', '在任何 Mac App 里选中文字，复制、翻译、搜索、AI、笔记和你自己的插件就出现在指针旁。在这个页面上随便选一段文字试试。')}</p>
+    <p class="lead">${t('PopAllInOne puts copy, translate, search, AI, notes and your own plugins beside the pointer in any Mac app. Select any text on this page to try it.', '在任意 Mac App 里选中文字，复制、翻译、搜索、AI、笔记和你自己的插件就会出现在指针旁。在本页随便选段文字试试。')}</p>
     ${get(ctx)}
   </div>
 </section>
@@ -98,8 +98,8 @@ ${selecting(ctx)}
 <section class="split note-demo">
   <div>
     <h2>${t('It knows what you selected', raw('它看得懂<wbr>你选的是什么'))}</h2>
-    <p>${t('Click a marked item. The answer is already on the bar, worked out on your Mac without a network.', '点一下带标记的内容，答案直接写在动作栏上，全部在本机算出，不需要联网。')}</p>
-    <p class="note">${t('Links, email, phone numbers, file paths, colors, math, timestamps, JSON, JWT, Base64, URL encoding, cron schedules and code.', '链接、邮箱、电话、文件路径、颜色、算式、时间戳、JSON、JWT、Base64、URL 编码、Cron 表达式和代码。')}</p>
+    <p>${t('Click a marked item. The answer is already on the action bar, worked out offline on your Mac.', '点一下带标记的内容，答案就在动作栏上，全部在本机离线算出。')}</p>
+    <p class="note">${t('Links, emails, phone numbers, file paths, colors, math, timestamps, JSON, JWT, Base64, URL encoding, cron schedules and code.', '链接、邮箱、电话、文件路径、颜色、算式、时间戳、JSON、JWT、Base64、URL 编码、Cron 表达式和代码。')}</p>
   </div>
   <div class="paper" data-note>
     <p>${t('Launch dinner is', '庆功宴一共')} <button type="button">3 * 248 + 56</button>${t(', split four ways.', '，四个人平摊。')}</p>
@@ -126,16 +126,16 @@ ${selecting(ctx)}
 
 <section class="split redact">
   <div>
-    <h2>${t('Cover it before you share it', raw('分享之前，<wbr>先盖住隐私'))}</h2>
-    <p>${t('The app finds phone numbers, emails, card numbers and the like by itself, offline. Press “3 Found · Redact”, check the boxes, draw your own if needed, then apply. If covering fails for any reason, the image cannot be exported.', 'App 会离线找出电话、邮箱、卡号等内容并框好。点「检出 3 处 · 一键打码」，确认一遍，需要时再画几处，然后应用。只要遮盖出错，图片就无法导出。')}</p>
+    <h2>${t('Cover it before you share it', raw('分享之前，<wbr>先给隐私打码'))}</h2>
+    <p>${t('The app finds phone numbers, emails, card numbers and the like on its own, offline. Press “3 Found · Redact”, check the boxes, draw your own if needed, then apply. If redaction fails for any reason, the image cannot be exported.', 'App 会离线自动找出电话、邮箱、卡号等内容。点「检出 3 处 · 一键打码」，核对框选位置，需要时再补画几处，然后应用。只要打码出错，图片就无法导出。')}</p>
   </div>
   <div class="desk" data-redact data-boxes="${JSON.stringify(demo.receipt[ctx.lang])}">${shotCard(ctx, ctx.asset(`media/receipt-${ctx.lang}.webp`))}</div>
 </section>
 
 <section class="gallery">
-  <h2>${t('Everything has its place', '用过的都找得到')}</h2>
+  <h2>${t('Everything has its place', '一切各归其位')}</h2>
   <div class="wall">
-    <figure>${picture(ctx, 'history', t('History window with screenshots and copied text', '历史记录窗口：截图与取出的文字'))}<figcaption><b>${t('Find it again', '随时找回')}</b> ${t('Search every capture, even the words inside screenshots. You choose how long it is kept.', '搜索每次取到的内容，截图里的字也能搜到。保留多久由你决定。')}</figcaption></figure>
+    <figure>${picture(ctx, 'history', t('History window with screenshots and copied text', '历史记录窗口：截图与复制的文字'))}<figcaption><b>${t('Find it again', '随时找回')}</b> ${t('Search everything you capture, even the words inside screenshots. You choose how long history is kept.', '搜索每条历史记录，截图里的字也能搜到。保留多久由你决定。')}</figcaption></figure>
     <figure>${picture(ctx, 'settings', t('Action bar settings with a list of actions to reorder', '动作栏设置：可拖动排序的动作列表'))}<figcaption><b>${t('Only the buttons you use', '只留你用的按钮')}</b> ${t('Drag to reorder, switch off the rest.', '拖动排序，不用的关掉。')}</figcaption></figure>
   </div>
 </section>
@@ -162,7 +162,7 @@ ${selecting(ctx)}
 <section class="split agent-demo">
   <div>
     <h2>${t('Show your coding agent what you see', raw('让编程智能体<wbr>看到你眼前的内容'))}</h2>
-    <p>${t('Claude Code, Codex, Cursor and other local agents can ask for the text you just selected or an area of your screen. It is off until you turn it on, you circle and send each capture yourself, and secrets are redacted first.', 'Claude Code、Codex、Cursor 等本机智能体可以请求你刚选中的文字或屏幕上的一块区域。默认关闭；每次截图都由你亲手圈选并点击发送，密钥等敏感内容会先脱敏。')}</p>
+    <p>${t('Claude Code, Codex, Cursor and other local agents can ask for the text you just selected or an area of your screen. This is off until you turn it on, you circle and send each capture yourself, and secrets are redacted first.', 'Claude Code、Codex、Cursor 等本机智能体可以请求你刚选中的文字或屏幕上的一块区域。这项功能默认关闭，每次截图都由你自己圈选并发送，密钥等敏感内容会先脱敏。')}</p>
   </div>
   <pre class="terminal"><code><b>${t('you', '你')}</b>    ${t('why is this dialog blank? look at my screen', '这个弹窗为什么是空的？看下我的屏幕')}
 <b>agent</b>  popagent request_capture
@@ -181,7 +181,7 @@ ${templates(ctx)}
 <section class="final">
   <h2>${t('No account. No tracking. No price.', '不用注册，没有追踪，也不收费。')}</h2>
   ${get(ctx)}
-  <p class="note">${t('Panels on this page are rebuilt from the app; windows are photos of it. Names and numbers are made up.', '本页的面板按 App 原样重建，窗口是真实截图，姓名和号码均为虚构。')} <a href="${path('/privacy')}">${t('What it does with your data', '它如何处理你的数据')}</a></p>
+  <p class="note">${t('Panels on this page are rebuilt from the app; windows are real screenshots. Names and numbers are made up.', '本页的面板按 App 原样重建，窗口是真实截图，姓名和号码均为虚构。')} <a href="${path('/privacy')}">${t('What it does with your data', '它如何处理你的数据')}</a></p>
 </section>`
   })
 }
@@ -201,8 +201,8 @@ export function download(ctx) {
 <ol class="steps">
   <li>
     <div><h2>${t('Drag it into Applications', '拖进「应用程序」')}</h2>
-    <p>${t('Open the downloaded file and drag the icon onto the folder. Then open PopAllInOne from Applications.', '打开下载的文件，把图标拖到文件夹上，然后从「应用程序」里打开 PopAllInOne。')}</p>
-    <p class="note">${t('Every release is signed and notarized, so macOS asks you to confirm only once.', '每个正式版本都经过签名和 Apple 公证，首次打开时 macOS 只需确认一次。')}</p></div>
+    <p>${t('Open the downloaded file and drag the icon onto the folder. Then open PopAllInOne from Applications.', '打开下载的文件，把图标拖进文件夹，然后从「应用程序」里打开 PopAllInOne。')}</p>
+    <p class="note">${t('Every release is signed and notarized, so macOS asks you to confirm only once.', '每个正式版本都经过签名和 Apple 公证，首次打开时 macOS 只会让你确认一次。')}</p></div>
     <div class="desk"><div class="dmg" role="img" aria-label="${t('The install window: the PopAllInOne icon, an arrow and the Applications folder', '安装窗口：PopAllInOne 图标、箭头和「应用程序」文件夹')}">
       <p><i></i><i></i><i></i><img src="${ctx.asset('icon-32.png')}" width="16" height="16" alt="">PopAllInOne</p>
       <img src="${ctx.asset('media/dmg.webp')}" width="1320" height="840" alt="">
@@ -212,13 +212,13 @@ export function download(ctx) {
   </li>
   <li>
     <div><h2>${t('Turn on Accessibility', '开启「辅助功能」')}</h2>
-    <p>${t('macOS asks before any app may read selected text. The welcome guide opens the right page in System Settings and moves on by itself once the switch is on.', 'macOS 要求你先同意，App 才能读取选中的文字。欢迎引导会打开「系统设置」里对应的页面，开关一打开就自动进入下一步。')}</p>
-    <p class="note">${t('Screen Recording is asked for later, only if you use Screen Brush.', '「屏幕录制」稍后才会询问，只有使用屏幕画笔时才需要。')}</p></div>
+    <p>${t('macOS asks before any app can read selected text. The welcome guide opens the right page in System Settings and moves on by itself once the switch is on.', 'macOS 要求先经你同意，App 才能读取选中的文字。欢迎引导会打开「系统设置」里的对应页面，打开开关后会自动进入下一步。')}</p>
+    <p class="note">${t('Screen Recording is requested later, only if you use Screen Brush.', '「屏幕录制」权限稍后才会申请，只在使用屏幕画笔时需要。')}</p></div>
     <div>${picture(ctx, 'guide', t('The welcome guide, showing PopAllInOne switched on in the Accessibility list', '欢迎引导，图中「辅助功能」列表里的 PopAllInOne 已打开'))}</div>
   </li>
   <li>
-    <div><h2>${t('Select something', '选中一段文字')}</h2>
-    <p>${t('Drag across a sentence in any app and let go. The bar appears at your pointer. The app itself stays in the menu bar.', '在任何 App 里划过一句话，松手，动作栏就出现在指针旁。App 本身待在菜单栏里。')}</p>
+    <div><h2>${t('Select some text', '选中一段文字')}</h2>
+    <p>${t('Drag across a sentence in any app and let go. The action bar appears at your pointer. The app itself stays in the menu bar.', '在任意 App 里划选一句话，松手，动作栏就出现在指针旁。App 本身待在菜单栏里。')}</p>
     <p class="note">${t('For things you cannot select, press', '遇到选不中的内容，按')} ${keys('⌥', 'S')} ${t('and draw.', '画一笔。')}</p></div>
     ${selecting(ctx)}
   </li>

@@ -33,6 +33,6 @@ export const sign = source => new Promise((resolve, reject) => {
       res.statusCode === 200 ? resolve(body) : reject(new StoreError(`Signing failed: ${body}`, `签名失败：${body}`))
     })
   })
-  req.on('error', () => reject(new StoreError('The signer is not reachable. Nothing was published.', '连不上签名服务，没有发布任何内容')))
+  req.on('error', () => reject(new StoreError('Could not reach the signing service. Nothing was published.', '连不上签名服务，没有发布任何内容')))
   req.end(source)
 })

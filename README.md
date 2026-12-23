@@ -16,20 +16,20 @@
 
 **[Website](https://popallin.one)** · **[Download](https://github.com/jovidalao/popallinone/releases/latest)** · **[Plugins](https://popallin.one/plugins)** · **[Changelog](CHANGELOG.md)**
 
-PopAllInOne is a native Mac app. Select text in any app, or mark something on the screen with one stroke, and the useful actions appear beside the pointer: copy, translate, search, ask AI, read aloud, save a note, or run a plugin.
+PopAllInOne is a native Mac app. Select text in any app, or mark something on screen with one stroke, and the action bar pops up beside the pointer: copy, translate, search, ask AI, read aloud, save a note, or run a plugin.
 
-- **It stays out of the way.** The bar appears when you select and leaves when you do not need it. Hold ⌥ to keep it away, or press ⌥⌘P to call it from the keyboard.
-- **It recognizes what you selected**, offline: links, dates, colors, math, JSON, JWT, file paths, timestamps and more.
-- **It reads what you cannot select.** Press ⌥S and highlight text in a video or an image, or circle an area to get a screenshot with private details covered.
+- **It stays out of the way.** The action bar appears when you select and disappears when you do not need it. Hold ⌥ to keep it hidden, or press ⌥⌘P to open it from the keyboard.
+- **It recognizes what you selected.** Links, dates, colors, math, JSON, JWT, file paths, timestamps and more, all offline.
+- **It reads what you cannot select.** Press ⌥S to highlight text in a video or image, or circle an area to take a screenshot with private details covered.
 - **It uses your services.** Bring your own translation, search, OCR, speech, notes and AI providers. Keys stay in the macOS Keychain.
 - **You can extend it.** A plugin is one readable text file that runs in a sandbox.
 - **It is yours.** Free, open source, no account, no analytics.
 
 ## Install
 
-Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest), open it and drag the app to Applications. It needs macOS 14 or later, on Apple silicon or Intel.
+Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest), open it and drag the app to Applications. Requires macOS 14 or later on Apple silicon or Intel.
 
-On first launch it asks for **Accessibility** access, to read the text you select. **Screen Recording** is asked for only when you first use Screen Brush.
+On first launch it asks for **Accessibility** access to read the text you select. It asks for **Screen Recording** only when you first use Screen Brush.
 
 ## Plugins
 

@@ -111,7 +111,7 @@ function wire(root, { text, translation, swap, close, acts: more = {} }) {
       $('[data-source]', card).textContent = known.source.replace(/\n/g, ' ')
       const answer = $('p[data-text]', card)
       wire(card, { text: () => known.text, close, acts: {
-        back: (b, bubble) => bubble(b, t('The app translates the result back, so you can check that the meaning held.', 'App 会把译文翻回原语言，方便确认没有曲解原意。')),
+        back: (b, bubble) => bubble(b, t('The app translates the result back, so you can check that the meaning held.', 'App 会把译文翻回原语言，方便确认意思没变。')),
         explain: (b, bubble) => bubble(b, t('Select a word in the original, and the app asks AI what it means in this sentence.', '在原文里选中一个词，App 会让 AI 解释它在这句话里的意思。')),
         compare: (b, bubble) => bubble(b, t('The app adds a second translation from another engine below this one.', 'App 会在下方再给出另一个引擎的译文。'))
       } })
@@ -450,7 +450,7 @@ if (stage) {
     const to = view.getBoundingClientRect(), o = stage.getBoundingClientRect()
     view.animate([{ transformOrigin: '0 0', transform: `translate(${l + o.left - to.left}px, ${top + o.top - to.top}px) scale(${width / to.width}, ${height / to.height})` }, { transformOrigin: '0 0', transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2, .8, .2, 1)' })
   }
-  const say = () => { hint.textContent = t('Nothing to read there. Run over a line of words, or circle an area.', '这里没有文字。涂过一行字，或圈住一块区域试试。'); hint.classList.add('on') }
+  const say = () => { hint.textContent = t('Nothing to read there. Highlight a line of words, or circle an area.', '这里没有文字。涂抹一行字，或圈住一块区域。'); hint.classList.add('on') }
 
   async function finish() {
     if (isLoop(points)) shotCard(bounds())
