@@ -498,6 +498,50 @@ final class UnifiedCloudSyncTests: XCTestCase {
         XCTAssertNil(macB.plugins.plugin(id: "github-code-search"), "Plugin deletion tombstone must propagate to Mac B")
     }
 
+    /// A pass works on a copy of the sync state. What was deleted here while it ran used to be forgotten with that copy, so the
+    /// plugin stayed on the other Mac and the API key even came back on this one.
+    @MainActor
+    func testDeletionsDuringASyncPassAreKept() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PopSyncRace_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloudDir = root.appendingPathComponent("iCloudDrive", isDirectory: true)
+        let macA = makeMac(name: "MacA", root: root, cloudDir: cloudDir), macB = makeMac(name: "MacB", root: root, cloudDir: cloudDir)
+        let plugin = try PluginParser.parse("""
+        # popallinone-plugin
+        id: github-code-search
+        name: GitHub
+        icon: kubai:search
+        inputs: text
+        url: https://github.com/search?q=***
+        """)
+        try macA.plugins.saveApprovedPlugin(plugin)
+        macA.apiKeys.set("sk-test", for: "api.openai", destination: "https://api.openai.com/v1")
+        for mac in [macA, macB] {
+            mac.settings.iCloudSyncEncryptionEnabled = true
+            mac.settings.iCloudSyncAPIKeys = true
+            mac.settings.iCloudSyncEnabled = true
+            _ = await mac.sync.syncNowAndWait()
+        }
+        if case .failure(let error) = await macB.sync.unlockVault(secret: try XCTUnwrap(macA.sync.recoveryKey)) { XCTFail("\(error)") }
+        try macB.plugins.saveApprovedPlugin(plugin)
+        _ = await macB.sync.syncNowAndWait()
+        XCTAssertNotNil(macB.apiKeys.get("api.openai"))
+
+        macA.sync.start() // begins a pass of its own
+        while macA.sync.syncState != .syncing { await Task.yield() }
+        // The pass is away from the main actor now and cannot end before this lets go of it.
+        macA.plugins.deletePlugin(id: plugin.id)
+        macA.apiKeys.remove("api.openai")
+        macA.sync.handleLocalAPIKeyMutated(providerID: "api.openai", isDeleted: true)
+
+        _ = await macA.sync.syncNowAndWait()
+        XCTAssertTrue(macA.sync.pendingPlugins.isEmpty, "a deleted plugin must not be offered again")
+        XCTAssertNil(macA.apiKeys.get("api.openai"), "a deleted key must not come back")
+        _ = await macB.sync.syncNowAndWait()
+        XCTAssertNil(macB.plugins.plugin(id: plugin.id))
+        XCTAssertNil(macB.apiKeys.get("api.openai"))
+    }
+
     // MARK: - 5. E2EE-Only Host-Bound API Keys Sync & Fail-Closed Deletion When E2EE Turned Off
 
     @MainActor
