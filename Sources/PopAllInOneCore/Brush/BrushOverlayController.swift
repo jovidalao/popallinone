@@ -755,14 +755,19 @@ public final class BrushOverlayController {
         return CGRect(x: x, y: y, width: edge(rect.maxX, goal.maxX) - x, height: edge(rect.maxY, goal.maxY) - y)
     }
 
-    /// Marked lines on their way to `goal`, top line first (y up): a line grows and shrinks at its ends, and a new one
-    /// starts at the side from which reading gets to it. The first ones are just there; they fade in.
+    /// Marks on their way to `goal`, in reading order (y up): a mark grows and shrinks at its ends, and a new one starts at
+    /// the side from which reading gets to it. The first ones are just there; they fade in.
     nonisolated static func glide(_ shown: [CGRect], to goal: [CGRect], by part: CGFloat) -> [CGRect] {
         guard !shown.isEmpty else { return goal }
-        return goal.map { line in
-            if let now = shown.first(where: { abs($0.midY - line.midY) < min($0.height, line.height) / 2 }) { return glide(now, to: line, by: part) }
-            let isBelow = shown.contains { $0.midY > line.midY }
-            return glide(CGRect(x: isBelow ? line.minX : line.maxX, y: line.minY, width: 0, height: line.height), to: line, by: part)
+        func sameLine(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < min(a.height, b.height) / 2 }
+        return goal.enumerated().map { i, mark in
+            // A line can have several marks (columns, labels), and each must follow its own, or it never arrives. After one
+            // step there are as many as there should be, in the same order.
+            let now = shown.count == goal.count && sameLine(shown[i], mark)
+                ? shown[i] : shown.first { sameLine($0, mark) && $0.minX <= mark.maxX && $0.maxX >= mark.minX }
+            if let now { return glide(now, to: mark, by: part) }
+            let comesAfter = shown.contains { sameLine($0, mark) ? $0.minX < mark.minX : $0.midY > mark.midY }
+            return glide(CGRect(x: comesAfter ? mark.minX : mark.maxX, y: mark.minY, width: 0, height: mark.height), to: mark, by: part)
         }
     }
 

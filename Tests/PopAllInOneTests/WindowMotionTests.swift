@@ -60,5 +60,15 @@ final class WindowMotionTests: XCTestCase {
         var shown = [line]
         for _ in 0..<20 { shown = glide(shown, [longer, next]) }
         XCTAssertEqual(shown, [longer, next], "and it arrives")
+
+        // Labels with gaps between them are several marks on one line. The later ones used to start over from the first
+        // with every frame, so they stopped a fifth of the way, away from the handle that could be dragged.
+        let label = CGRect(x: 240, y: 501, width: 50, height: 18), last = CGRect(x: 330, y: 500, width: 90, height: 20)
+        XCTAssertEqual(glide([line], [line, label])[1], CGRect(x: 240, y: 501, width: 25, height: 18), "from its start, not from the first label")
+        XCTAssertEqual(glide([label], [line, label]), [CGRect(x: 140, y: 500, width: 40, height: 20), label], "drawn right to left")
+        for goal in [[line, label, last, next], [label, last], [longer], [before, line, last]] {
+            for _ in 0..<20 { shown = glide(shown, goal) }
+            XCTAssertEqual(shown, goal)
+        }
     }
 }
