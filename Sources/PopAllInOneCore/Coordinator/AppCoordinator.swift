@@ -87,10 +87,6 @@ public final class AppCoordinator: ObservableObject {
     private var pageBefore: Task<PopupControls?, Never>?
     private var barWatch: Task<Void, Never>?
     private let barSlide = WindowSlide()
-    private struct OCRAccumulation { var text: String; var count: Int }
-    /// Frame to restore while the top image card is collapsed into an edge tab.
-    /// Non-nil while 「累加」 is on: brush OCR excerpts collected into one card.
-    private var ocrAccumulation: OCRAccumulation?
     private var capsuleKeyboardMonitor: Any?
 
     // Multi-screenshot persistent stack for Top Image Card (closes strictly on explicit ✕)
@@ -827,12 +823,6 @@ public final class AppCoordinator: ObservableObject {
         if !isReplay {
             recentCaptures.record(payload)
         }
-        var payload = payload
-        // 「累加」 mode: each new brush OCR excerpt is appended to the same card (TextSniper Additive Clipboard).
-        if payload.source == .brushOCR, !isReplay, let acc = ocrAccumulation, let new = payload.text, !new.isEmpty {
-            ocrAccumulation = OCRAccumulation(text: acc.text + "\n\n" + new, count: acc.count + 1)
-            payload.text = ocrAccumulation?.text
-        }
 
         if payload.primaryKind == .image, let imgURL = payload.imageURL, let nsImage = image ?? recentCaptures.loadNSImage(at: imgURL) {
             lastDiagnostic = SelectionDiagnosticRecord(
@@ -870,10 +860,6 @@ public final class AppCoordinator: ObservableObject {
     /// The user trimmed or redrew the highlighter stroke on the overlay: the new text replaces the old excerpt.
     private func replaceBrushOCRCapture(_ old: CapturePayload, with new: CapturePayload) {
         recentCaptures.deleteItem(id: old.id)
-        // 「累加」 already appended the old excerpt; take it back off so the new one is appended in its place.
-        if let acc = ocrAccumulation, let oldText = old.text, acc.text.hasSuffix("\n\n" + oldText) {
-            ocrAccumulation = OCRAccumulation(text: String(acc.text.dropLast(oldText.count + 2)), count: acc.count - 1)
-        }
         presentCapturedPayload(new)
     }
 
@@ -1006,16 +992,10 @@ public final class AppCoordinator: ObservableObject {
             showKeyboardHints: enableKeyboardNavigation,
             keyboardNavState: capsuleKeyNavState,
             settings: settings,
-            accumulatedCount: payload.source == .brushOCR ? ocrAccumulation?.count : nil,
             onUpdateOCRText: { [weak self] edited in
                 self?.currentTransientPayload?.text = edited
                 self?.currentPrecomputedStatistics = nil
-                if self?.ocrAccumulation != nil {
-                    // The card shows A+B+…; history keeps each excerpt as its own record, so don't overwrite the last one.
-                    self?.ocrAccumulation?.text = edited
-                } else {
-                    self?.recentCaptures.updateText(for: payload.id, newText: edited)
-                }
+                self?.recentCaptures.updateText(for: payload.id, newText: edited)
             },
             onSwitchOCRToImageMode: { [weak self] in
                 guard let self,
@@ -1104,9 +1084,6 @@ public final class AppCoordinator: ObservableObject {
                         ToastHUDController.shared.show(message: report, symbol: "number.circle.fill", duration: 3.0)
                     }
                 }
-            },
-            onToggleAccumulate: { [weak self] currentText in
-                self?.toggleOCRAccumulation(currentText: currentText)
             },
             onDisableForSourceApp: { [weak self, weak panel] option in
                 guard let self else { return }
@@ -1413,17 +1390,6 @@ public final class AppCoordinator: ObservableObject {
             }
         }
         return true
-    }
-
-    private func toggleOCRAccumulation(currentText: String) -> Int? {
-        ocrAccumulation = ocrAccumulation == nil ? OCRAccumulation(text: currentText, count: 1) : nil
-        ToastHUDController.shared.show(
-            message: ocrAccumulation == nil
-                ? L("Stopped appending", "已停止累加")
-                : L("Append mode on: highlight more text with Screen Brush to append here", "累加已开启：继续用画笔涂抹，结果会追加到这张卡"),
-            symbol: "plus.square.on.square"
-        )
-        return ocrAccumulation?.count
     }
 
     // MARK: - Navigable Persistent Top Image Stack (Closes strictly on ✕)
@@ -2692,16 +2658,7 @@ public final class AppCoordinator: ObservableObject {
 
         case "builtin.copy":
             if let text = payload.text {
-                let pb = NSPasteboard.general
-                // PopClip power-user shortcut: Shift+Click Copy appends to existing clipboard, NEVER leaking concealed password-manager entries!
-                let isShiftAppend = NSEvent.modifierFlags.contains(.shift)
-                let isConcealedClipboard = pb.types?.contains(PasteboardMarkers.concealed) == true
-                if isShiftAppend, !isConcealedClipboard, let existing = pb.string(forType: .string), !existing.isEmpty {
-                    let combined = existing + "\n" + text
-                    pb.clearContents()
-                    pb.setString(combined, forType: .string)
-                    ToastHUDController.shared.show(message: L("Appended to clipboard (⇧-click)", "已追加复制到剪贴板（⇧ 点击）"))
-                } else if !NSEvent.modifierFlags.contains(.option), let token = formattedCopySource(of: payload) {
+                if !NSEvent.modifierFlags.contains(.option), let token = formattedCopySource(of: payload) {
                     Task { @MainActor in
                         let isFormatted = await AXService.shared.copyKeepingFormat(text, from: token)
                         ToastHUDController.shared.show(message: isFormatted == true ? L("Copied with formatting", "已复制（保留格式）") : L("Copied text", "已复制文本"))
