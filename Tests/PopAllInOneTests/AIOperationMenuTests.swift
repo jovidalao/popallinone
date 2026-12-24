@@ -9,7 +9,6 @@ final class AIOperationMenuTests: XCTestCase {
 
     func testEditableProseRecommendsPolishAndKeepsItOutOfCommon() {
         let m = menu("我觉得这个方案还可以再改改，你看看怎么样呢", editable: true, app: .chatOrMail)
-        // Translate may lead when the system locale isn't Chinese; polish and proofread must still make the cut.
         XCTAssertTrue(m.recommended.map(\.id).contains("prompt.polish"))
         XCTAssertTrue(m.recommended.map(\.id).contains("ai.proofread"))
         XCTAssertLessThanOrEqual(m.recommended.count, 3)
@@ -31,6 +30,7 @@ final class AIOperationMenuTests: XCTestCase {
         XCTAssertEqual(menu("TypeError: Cannot read properties of undefined (reading 'map')\n    at App.render (app.js:42:13)").suggested?.id, "ai.explain")
         XCTAssertNotEqual(menu("我觉得这个方案还可以再改改，你看看怎么样呢", editable: true).suggested?.id, "prompt.polish",
                           "length/editability guesses never relabel the button")
+        XCTAssertNil(menu("明日は雨の予報なので、集合場所を駅の北口に変更します。").suggested, "foreign text gets the Translate button, not a second one from AI")
         XCTAssertNil(menu(nil, kind: .image).suggested, "images keep the plain 发给 AI")
     }
 
