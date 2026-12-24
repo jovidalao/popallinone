@@ -55,7 +55,7 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
 - **Text Selection & Keyboard Summoning**:
   - Works with drag selection, double-click word, triple-click paragraph, `Shift`-extend, double-press `⌘C`, and global keyboard summon (`⌥ ⌘ P`) with `1-9`, arrow keys, `/` type-to-filter, `↩`, and `Esc`.
   - **Ask your own question** about the selection in an AI app on your Mac or the AI you connected; **proofread, polish or shorten in place** where the text can be edited; offline spelling fixes; copy with formatting or as plain text; a speech strip with pause and speed; quiet rules per app and per website.
-  - Built-in **Text Transformations** (case styles, `camelCase` / `snake_case` / `kebab-case`, CJK-Latin spacing, Simplified/Traditional Chinese conversion, blank-line cleanup, line sort/deduplicate, quotes and Markdown wrapping), `⇧`-click append copy, word/character count badge, and macOS Share sheet.
+  - Built-in **Text Transformations** (case styles, `camelCase` / `snake_case` / `kebab-case`, CJK-Latin spacing, Simplified/Traditional Chinese conversion, blank-line cleanup, line sort/deduplicate, quotes and Markdown wrapping), word/character count badge, and macOS Share sheet.
 - **Interface Localization (i18n)**:
   - Full **English** (primary/fallback) and **Simplified Chinese (`zh-Hans`)** interface and plugin documentation, following macOS preferred language by default with an instant override in **Settings > General > Language**.
 - **12+ Offline Smart Content Detectors**:

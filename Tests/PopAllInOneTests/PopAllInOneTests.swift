@@ -1008,6 +1008,27 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertFalse(SensitiveImageDetector.isValidChineseID("12345"))
     }
 
+    /// The card takes its bar's width, so the smart action's label is never cut to "Join…".
+    @MainActor
+    func testOCRCardIsAsWideAsItsBar() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("PopCard_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let settings = AppSettings(customDirectory: tempDir)
+        func width(smartTitle: String) -> CGFloat {
+            let payload = CapturePayload(source: .brushOCR, text: "short", fallbackImageURL: URL(fileURLWithPath: "/dev/null"), anchorRectOnScreen: .zero, screenFrame: .zero)
+            let smart = ActionDescriptor(id: "special.join_lines_copy", title: smartTitle, icon: .sfSymbol("text.justify.leading"), category: .builtin, supportedKinds: [.text], isContextualSpecial: true)
+            return NSHostingView(rootView: SelectionAndOCRPopupView(
+                payload: payload, actions: [smart], aiRoutes: [], wordCountBadge: nil, showKeyboardHints: false, keyboardNavState: CapsuleKeyboardNavState(), settings: settings,
+                onUpdateOCRText: { _ in }, onSwitchOCRToImageMode: {}, onRequestPanelKeyFocus: {}, onRequestPanelResize: {}, onTriggerAction: { _ in },
+                onTriggerAIRoute: { _ in }, onTriggerSearchEngine: { _ in }, onTriggerTextTransform: { _ in }, onCopyWordCountStats: {}
+            )).fittingSize.width
+        }
+        let title = String(repeating: "Join lines ", count: 8)
+        let label = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        XCTAssertEqual(width(smartTitle: "Join"), 330 + 2 * BarPlacement.margin, accuracy: 1)
+        XCTAssertGreaterThan(width(smartTitle: title), label + 2 * BarPlacement.margin)
+    }
+
     // MARK: - 12. On-Demand 2x Retina Visual Snapshot Harness (Activated only via POP_RENDER_SNAPSHOTS)
 
     @MainActor
@@ -1266,7 +1287,7 @@ final class PopAllInOneTests: XCTestCase {
             .background(darkBackdrop)
         snapshot(transStage, size: CGSize(width: 490, height: 340), appearance: .darkAqua, filename: "translation_card_dark.png")
 
-        // 3b. Unified OCR card (accumulating) + keyboard filter list
+        // 3b. Unified OCR card + keyboard filter list
         let ocrPayload = CapturePayload(
             source: .brushOCR,
             text: "Quarterly revenue grew 18% while churn fell\nto 2.1%, driven by the new onboarding flow.\n\n第二段：识别结果可以直接点进来改错字。",
@@ -1282,7 +1303,6 @@ final class PopAllInOneTests: XCTestCase {
             showKeyboardHints: false,
             keyboardNavState: CapsuleKeyboardNavState(),
             settings: settings,
-            accumulatedCount: 2,
             onUpdateOCRText: { _ in },
             onSwitchOCRToImageMode: {},
             onRequestPanelKeyFocus: {},
