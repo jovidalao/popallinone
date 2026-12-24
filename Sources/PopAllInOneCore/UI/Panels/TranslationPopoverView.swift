@@ -800,7 +800,7 @@ struct RewriteStrip: View {
 
     var body: some View {
         ReplaceStrip(
-            status: vm.channelTitle, error: vm.errorMessage, count: vm.latestAssistantResponse.count,
+            status: vm.channelTitle, error: vm.errorMessage, count: vm.latestAssistantResponse.count, since: vm.askedAt,
             openHelp: L("Open the Reply Window", "打开回复窗"),
             settings: settings, onOpen: onOpen, onCancel: onCancel
         )
@@ -812,6 +812,7 @@ private struct ReplaceStrip: View {
     let status: String
     let error: String?
     let count: Int
+    var since: Date?
     let openHelp: String
     @ObservedObject var settings: AppSettings
     let onOpen: () -> Void
@@ -849,6 +850,10 @@ private struct ReplaceStrip: View {
                             .monospacedDigit()
                             .foregroundStyle(fg.opacity(0.55))
                             .accessibilityLabel(L("\(count) characters", "\(count) 个字符"))
+                    } else if let since {
+                        WaitedSeconds(since: since)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(fg.opacity(0.55))
                     }
                 }
                 .padding(.horizontal, 6)
