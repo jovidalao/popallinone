@@ -830,7 +830,7 @@ public struct CaptureHistoryBrowserView: View {
                     .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(PopInlineButtonStyle(tint: .orange))
-            .help(L("Open Settings › General › iCloud Sync to enter your sync key or passphrase", "前往「设置 › 通用 › iCloud 同步」输入同步密钥或口令"))
+            .help(L("This Mac does not have the sync key yet. See Settings › General › iCloud Sync", "本机尚未收到同步密钥，详见「设置 › 通用 › iCloud 同步」"))
         case .encryptionModeMismatch:
             Button {
                 onClose()

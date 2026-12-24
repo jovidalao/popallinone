@@ -8,7 +8,10 @@ struct CloudSyncSettingsSection: View {
     @ObservedObject var cloudSync: CloudSyncManager
     /// Folded by default. Anything that needs the user (locked, paused, plugins to review) shows either way.
     @Binding var showsDetails: Bool
+    /// With iCloud Keychain the key travels by itself, and everything about it is tucked away.
+    var usesICloudKeychain = HistorySyncKeychain.usesICloudKeychain
 
+    @State private var showKeyDetails = false
     @State private var isResetCloudArmed = false
     @State private var isRestoreBackupArmed = false
     @State private var showPassphraseEditor = false
@@ -132,7 +135,12 @@ struct CloudSyncSettingsSection: View {
                         }
                     }
                 } else if case .needsUnlock(let fp, let hasPassphrase) = cloudSync.syncState {
-                    unlockVaultSection(fingerprint: fp, hasPassphrase: hasPassphrase)
+                    if usesICloudKeychain {
+                        waitingForKeyRow
+                    }
+                    if !usesICloudKeychain || showKeyDetails {
+                        unlockVaultSection(fingerprint: fp, hasPassphrase: hasPassphrase)
+                    }
                 } else {
                     if case .error(let errMsg) = cloudSync.syncState {
                         PopSettingsRow(
@@ -216,7 +224,12 @@ struct CloudSyncSettingsSection: View {
                         }
 
                         if settings.iCloudSyncEncryptionEnabled {
-                            e2eeKeyManagementRows
+                            if usesICloudKeychain {
+                                automaticKeyRow
+                            }
+                            if !usesICloudKeychain || showKeyDetails {
+                                e2eeKeyManagementRows
+                            }
                         }
 
                         if let backupAt = cloudSync.latestPreSyncBackupAt, cloudSync.preSyncBackupCount > 0 {
@@ -281,6 +294,7 @@ struct CloudSyncSettingsSection: View {
         }
         .onDisappear {
             showsDetails = false
+            showKeyDetails = false
             isResetCloudArmed = false
             isRestoreBackupArmed = false
             showPassphraseEditor = false
@@ -521,13 +535,53 @@ struct CloudSyncSettingsSection: View {
         case .synced:
             PopStatusPill(cloudSync.syncState.shortLabel, tone: .success, showDot: true)
         case .needsUnlock:
-            PopStatusPill(L("Locked", "等待解锁"), tone: .warning, showDot: true)
+            PopStatusPill(usesICloudKeychain ? L("Waiting for Key", "等待密钥") : L("Locked", "等待解锁"), tone: .warning, showDot: true)
         case .unavailable, .error, .encryptionModeMismatch, .incompatibleVersion:
             PopStatusPill(cloudSync.syncState.shortLabel, tone: .warning, showDot: true)
         }
     }
 
     // MARK: - E2EE Key Management & Vault Unlock
+
+    private var automaticKeyRow: some View {
+        PopSettingsRow(
+            L("Sync Key", "同步密钥"),
+            subtitle: L("iCloud Keychain takes it to your other Macs. Nothing to write down or type in.", "由 iCloud 钥匙串自动带到你的其他 Mac，无需记录或输入"),
+            icon: "key"
+        ) {
+            Button(showKeyDetails ? L("Hide", "收起") : L("Advanced", "高级")) {
+                showKeyDetails.toggle()
+                showPassphraseEditor = false
+            }
+            .buttonStyle(PopSecondaryButtonStyle())
+            .controlSize(.small)
+        }
+    }
+
+    private var waitingForKeyRow: some View {
+        PopSettingsRow(
+            L("Waiting for iCloud Keychain", "正在等待 iCloud 钥匙串"),
+            subtitle: L(
+                "Sync starts by itself once the key arrives, usually within minutes. If it does not, open the latest PopAllInOne on your other Mac once, and check on both Macs that iCloud › Passwords is on.",
+                "密钥送达后会自动开始同步，通常只需几分钟。若一直没有，请在另一台 Mac 上打开一次最新版 PopAllInOne，并确认两台 Mac 的「iCloud › 密码」均已开启。"
+            ),
+            icon: "key",
+            showDivider: showKeyDetails
+        ) {
+            HStack(spacing: 6) {
+                Button(showKeyDetails ? L("Hide", "收起") : L("Unlock Manually", "手动解锁")) {
+                    showKeyDetails.toggle()
+                }
+                .buttonStyle(PopSecondaryButtonStyle())
+                .controlSize(.small)
+                Button(L("Check Now", "立即检查")) {
+                    cloudSync.syncNow()
+                }
+                .buttonStyle(PopPrimaryButtonStyle())
+                .controlSize(.small)
+            }
+        }
+    }
 
     @ViewBuilder
     private var e2eeKeyManagementRows: some View {
@@ -541,7 +595,9 @@ struct CloudSyncSettingsSection: View {
                 if let fp { parts.append(L("Fingerprint \(fp)", "密钥指纹 \(fp)")) }
                 parts.append(hasPass
                              ? L("Sync passphrase set; unlock on a new Mac with your passphrase or sync key", "已设置同步口令，在新 Mac 上可用口令或同步密钥解锁")
-                             : L("Paste your sync key when enabling sync on a new Mac, or set a custom passphrase", "在新 Mac 上启用同步时粘贴同步密钥即可解锁，也可设置自定义同步口令"))
+                             : usesICloudKeychain
+                                ? L("Only needed on a Mac without iCloud Keychain", "仅在未开启 iCloud 钥匙串的 Mac 上需要")
+                                : L("Paste your sync key when enabling sync on a new Mac, or set a custom passphrase", "在新 Mac 上启用同步时粘贴同步密钥即可解锁，也可设置自定义同步口令"))
                 return parts.joined(separator: " · ")
             }(),
             icon: "key",

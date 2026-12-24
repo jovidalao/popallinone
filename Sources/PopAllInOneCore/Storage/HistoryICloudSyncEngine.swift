@@ -20,7 +20,7 @@ public enum HistoryICloudSyncState: Equatable, Sendable {
         case .disabled: return L("Off", "未开启")
         case .unavailable: return L("iCloud Unavailable", "iCloud 不可用")
         case .downloading: return L("Downloading from iCloud…", "等待 iCloud 下载…")
-        case .needsUnlock: return L("Sync Key Required", "需要同步密钥")
+        case .needsUnlock: return L("Waiting for Sync Key", "等待同步密钥")
         case .encryptionModeMismatch: return L("Encryption Mismatch", "加密模式不一致")
         case .incompatibleVersion(let v): return L("Update Required (v\(v))", "需升级版本 (v\(v))")
         case .syncing: return L("Syncing…", "正在同步…")
@@ -482,6 +482,7 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
     private let customSyncDirectory: URL?
     private let syncKeyLoader: @Sendable () -> SymmetricKey?
     private let syncKeySaver: @Sendable (SymmetricKey) -> Bool
+    private let iCloudKeyLoader: @Sendable (_ fingerprint: String) -> SymmetricKey?
     private let syncKeyDeleter: @Sendable () -> Void
 
     private let syncQueue = DispatchQueue(label: "com.popallinone.history.icloud.sync", qos: .utility)
@@ -523,12 +524,14 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         customSyncDirectory: URL? = nil,
         syncKeyLoader: @escaping @Sendable () -> SymmetricKey? = { HistorySyncKeychain.load() },
         syncKeySaver: @escaping @Sendable (SymmetricKey) -> Bool = { HistorySyncKeychain.save($0) },
-        syncKeyDeleter: @escaping @Sendable () -> Void = { HistorySyncKeychain.delete() }
+        syncKeyDeleter: @escaping @Sendable () -> Void = { HistorySyncKeychain.delete() },
+        iCloudKeyLoader: @escaping @Sendable (_ fingerprint: String) -> SymmetricKey? = { HistorySyncKeychain.loadFromICloud(fingerprint: $0) }
     ) {
         self.customSyncDirectory = customSyncDirectory
         self.syncKeyLoader = syncKeyLoader
         self.syncKeySaver = syncKeySaver
         self.syncKeyDeleter = syncKeyDeleter
+        self.iCloudKeyLoader = iCloudKeyLoader
     }
 
     deinit {
@@ -595,6 +598,19 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
             if cachedDEK == nil { cachedDEK = syncKeyLoader() }
             return cachedDEK
         }
+    }
+
+    /// The key that opens a vault: this Mac's own, or else the one iCloud Keychain brought from another Mac. This Mac's
+    /// key can be an old one, when another Mac has reset the vault since.
+    private func dek(opening manifest: HistoryCloudVaultManifest) -> SymmetricKey? {
+        let own = currentActiveDEK()
+        guard let fingerprint = manifest.keyFingerprint else { return own }
+        if let own, HistorySyncCrypto.keyFingerprint(for: own) == fingerprint { return own }
+        guard let brought = iCloudKeyLoader(fingerprint),
+              HistorySyncCrypto.keyFingerprint(for: brought) == fingerprint,
+              syncKeySaver(brought) else { return nil }
+        lock.withLock { cachedDEK = brought }
+        return brought
     }
 
     public func currentRecoveryKeyString() -> String? {
@@ -983,10 +999,8 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
             }
 
             if existing.encryptionEnabled {
-                let loadedDEK = currentActiveDEK()
-                if let loadedDEK,
-                   existing.keyFingerprint == nil || HistorySyncCrypto.keyFingerprint(for: loadedDEK) == existing.keyFingerprint {
-                    syncDEK = loadedDEK
+                if let key = dek(opening: existing) {
+                    syncDEK = key
                 } else {
                     lock.withLock { cachedManifest = existing }
                     return .needsUnlock(
