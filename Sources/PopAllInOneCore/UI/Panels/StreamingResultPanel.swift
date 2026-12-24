@@ -31,6 +31,9 @@ public final class StreamingSessionViewModel: ObservableObject {
     @Published var showsRewriteDiff = false
     /// The question the user typed, shown above the first reply. (The prompt with the whole selection in it stays hidden.)
     var question: String?
+    /// Who is being waited for, and since when.
+    var answerer = ""
+    private(set) var askedAt = Date()
     /// Other AIs that can take the conversation over.
     var otherRoutes: [AIRouteMenuItem] = []
     var onSwitchRoute: ((AIRouteMenuItem) -> Void)?
@@ -117,6 +120,7 @@ public final class StreamingSessionViewModel: ObservableObject {
 
         let generationID = UUID()
         activeGenerationID = generationID
+        askedAt = Date()
         isStreaming = true
         errorMessage = nil
         latestReplyIncomplete = false
@@ -202,6 +206,20 @@ private final class OrderedStreamChunkBuffer: @unchecked Sendable {
             let combined = chunks.joined()
             chunks.removeAll(keepingCapacity: true)
             return combined
+        }
+    }
+}
+
+/// How long an answer has been awaited, once that is long enough to wonder about.
+struct WaitedSeconds: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            let seconds = Int(context.date.timeIntervalSince(since) + 0.5)
+            if seconds >= 3 {
+                Text(L("\(seconds) s", "\(seconds) 秒")).monospacedDigit()
+            }
         }
     }
 }
@@ -332,10 +350,13 @@ public struct StreamingResultPopoverView: View {
                                 if turn.role == "user" {
                                     userBubble(turn.text, fg)
                                 } else if turn.text.isEmpty && vm.isStreaming {
-                                    Text(L("Generating reply…", "正在生成回复…"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(fg.opacity(0.55))
-                                        .padding(.vertical, 6)
+                                    HStack(spacing: 6) {
+                                        Text(vm.answerer.isEmpty ? L("Waiting for the reply…", "正在等待回复…") : L("Waiting for \(vm.answerer)…", "正在等 \(vm.answerer) 回答…"))
+                                        WaitedSeconds(since: vm.askedAt)
+                                    }
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(fg.opacity(0.55))
+                                    .padding(.vertical, 6)
                                 } else {
                                     MarkdownBlockView(text: turn.text, foregroundColor: fg)
                                         .equatable()

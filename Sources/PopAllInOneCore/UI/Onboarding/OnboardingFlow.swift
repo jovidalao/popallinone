@@ -6,6 +6,7 @@ import AppKit
 @MainActor
 public final class OnboardingWindowController {
     public static let shared = OnboardingWindowController()
+    static let windowID = NSUserInterfaceItemIdentifier("guide")
     private var window: NSWindow?
     private var closeObserver: NSObjectProtocol?
 
@@ -18,6 +19,7 @@ public final class OnboardingWindowController {
             backing: .buffered,
             defer: false
         )
+        win.identifier = windowID
         win.title = L("Welcome to PopAllInOne", "欢迎使用 PopAllInOne")
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -69,7 +71,7 @@ public final class OnboardingWindowController {
 }
 
 enum OnboardingStep: Int, CaseIterable {
-    case access, select, brush, finish
+    case access, select, brush, ai, finish
 
     static func resume(accessibility: Bool, screenRecording: Bool) -> Self {
         guard accessibility else { return .access }
@@ -95,7 +97,10 @@ struct OnboardingFlowView: View {
         "Select this sentence, then let go.",
         "选中这句话，然后松手。"
     )
-    @State private var foundAI: [String] = []
+    @State private var question = L("Why is the sky blue at noon and red at sunset?", "为什么中午的天是蓝的，傍晚却是红的？")
+    /// The AIs that can answer: what is on this Mac, or websites when there is nothing.
+    @State private var aiRoutes: [AIRouteMenuItem] = []
+    @State private var didAsk = false
 
     var body: some View {
         let _ = settings.appLanguage
@@ -138,8 +143,11 @@ struct OnboardingFlowView: View {
             if step == .brush, items.first?.source == .brushLasso { didBrush = true }
         }
         .task {
-            foundAI = [("claude", "Claude Code"), ("codex", "Codex")].filter { LoginShellPathResolver.shared.resolveExecutable($0.0) != nil }.map(\.1)
-                + DesktopAppAIRunner.discoverTargets().filter(\.isInstalledLocally).map(\.name)
+            _ = await LoginShellPathResolver.shared.ensureResolved()
+            let all = AppCoordinator.shared.buildAIRouteMenuItems(for: askPayload)
+            let chosen = settings.defaultAIRoute(in: all)?.id
+            let here = all.filter { $0.isInstalledApp || $0.id.hasPrefix("route.cli.") || ($0.id == chosen && $0.answersHere) }
+            aiRoutes = here.isEmpty ? all : here
         }
     }
 
@@ -194,6 +202,23 @@ struct OnboardingFlowView: View {
                     text(L("Used only while you draw. If macOS asks to reopen the app, this guide continues here.",
                            "只在你画的时候使用。如果 macOS 要求重新打开 App，引导会从这里继续。"), palette, small: true)
                 }
+            case .ai:
+                title(L("Ask the AI", "问 AI，"), L("you already have", "用你已有的"))
+                if aiRoutes.isEmpty {
+                    text(L("No AI found on this Mac. Connect one later in Settings › AI & Services.", "没有在这台 Mac 上找到 AI。以后可以在「设置 › AI 与服务」里连接。"), palette)
+                } else {
+                    text(L("Nothing to sign up for. Polish, summarize and explain go to the one you pick.", "不用另外注册。润色、总结、解释都交给你选的这一个。"), palette)
+                    ScrollView {
+                        VStack(spacing: 2) { ForEach(aiRoutes) { aiRow($0, palette) } }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: min(CGFloat(aiRoutes.count) * 36, 198))
+                    if didAsk {
+                        done(L("Asked. It works the same on anything you select.", "问出去了。选中任何内容都能这样问。"))
+                    } else {
+                        Button(L("Ask the Question on the Right", "试着问右边这句")) { ask() }.buttonStyle(PopSecondaryButtonStyle()).controlSize(.large)
+                    }
+                }
             case .finish:
                 title(L("You’re ready", "准备好了"))
                 text(L("PopAllInOne has no window of its own. It waits in the menu bar.", "PopAllInOne 没有主窗口，平时待在菜单栏里。"), palette)
@@ -206,12 +231,49 @@ struct OnboardingFlowView: View {
                 Toggle(L("Open at login", "登录时自动打开"), isOn: Binding(get: { settings.launchAtLoginEnabled }, set: { settings.launchAtLoginEnabled = $0 }))
                     .toggleStyle(PopSwitchToggleStyle(showsLabel: true))
                     .font(.system(size: 14))
-                if !foundAI.isEmpty {
-                    text(L("Found on this Mac, ready for Ask AI: \(foundAI.joined(separator: ", ")).", "已在本机找到，可直接用于「问 AI」：\(foundAI.joined(separator: "、"))。"), palette, small: true)
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var askPayload: CapturePayload {
+        // Where the paper on the right is, so that an answer opens beside it.
+        let window = NSApp.windows.first { $0.identifier == OnboardingWindowController.windowID }?.frame ?? .zero
+        return CapturePayload(
+            source: .keyboardSelection, text: question,
+            anchorRectOnScreen: CGRect(x: window.maxX - 468, y: window.midY - 83, width: 406, height: 166), screenFrame: window
+        )
+    }
+
+    private func ask() {
+        guard let route = settings.defaultAIRoute(in: aiRoutes) else { return }
+        AppCoordinator.shared.executeAIRoute(
+            route, on: askPayload, customPromptTemplate: L("Answer in one or two short sentences:\n\n{{text}}", "用一两句话回答：\n\n{{text}}"), question: question
+        )
+        withAnimation(reduceMotion ? nil : PopMotion.surfaceReveal) { didAsk = true }
+    }
+
+    private func aiRow(_ route: AIRouteMenuItem, _ palette: PopPalette) -> some View {
+        let chosen = settings.defaultAIRoute(in: aiRoutes)?.id == route.id
+        return Button {
+            settings.setDefaultAIRoute(route.id)
+            didAsk = false
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(chosen ? Color.accentColor : palette.secondaryText)
+                Text(route.title).foregroundStyle(palette.primaryText)
+                Spacer(minLength: 8)
+                Text(route.answersHere ? L("Answers right here", "就地显示回答") : route.isInstalledApp ? L("Opens the app", "打开 App 回答") : L("Opens the website", "打开网页回答"))
+                    .font(.system(size: 12)).foregroundStyle(palette.secondaryText)
+            }
+            .font(.system(size: 14)).lineLimit(1)
+            .padding(.horizontal, 8).frame(height: 34)
+            .background(chosen ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PopTactileButtonStyle(pressedScale: 1))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     /// The words that matter carry the mark of the gesture: a selection, or a stroke of Screen Brush.
@@ -268,7 +330,7 @@ struct OnboardingFlowView: View {
                 Button(L("Back", "上一步")) { go(back) }.buttonStyle(PopSecondaryButtonStyle())
             }
             if let next = OnboardingStep(rawValue: step.rawValue + 1) {
-                let ready = switch step { case .access: permissions.isAccessibilityGranted; case .select: didSelect; default: didBrush }
+                let ready = switch step { case .access: permissions.isAccessibilityGranted; case .select: didSelect; case .ai: true; default: didBrush }
                 if ready { Button(L("Continue", "继续")) { go(next) }.buttonStyle(PopPrimaryButtonStyle()).keyboardShortcut(.defaultAction) }
                 else { Button(L("Skip", "跳过")) { go(next) }.buttonStyle(PopSecondaryButtonStyle()) }
             } else {
@@ -290,8 +352,9 @@ struct OnboardingFlowView: View {
             Image(nsImage: Self.desk).resizable().aspectRatio(contentMode: .fill).accessibilityHidden(true)
             switch step {
             case .access: accessPicture
-            case .select: selectPaper
+            case .select: paper($practice)
             case .brush: brushPicture
+            case .ai: paper($question)
             case .finish: finishPicture
             }
         }
@@ -359,8 +422,8 @@ struct OnboardingFlowView: View {
         .background(blank ? .clear : Color.accentColor.opacity(0.12))
     }
 
-    private var selectPaper: some View {
-        TextEditor(text: $practice)
+    private func paper(_ sentence: Binding<String>) -> some View {
+        TextEditor(text: sentence)
             .font(.system(size: 26, weight: .semibold))
             .lineSpacing(8)
             .scrollContentBackground(.hidden)

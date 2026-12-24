@@ -135,7 +135,9 @@ public enum DesktopAppAIRunner {
             ToastHUDController.shared.show(message: error.localizedDescription, symbol: "photo.badge.exclamationmark", tint: .orange, duration: 3.0)
             return
         }
-        writePasteboard(text: text, png: png)
+        // Pasting goes through the clipboard, so what the user had there comes back once the content has arrived.
+        let saved = AXService.shared.snapshotPasteboard(.general)
+        let firstWrite = writePasteboard(text: text, png: png)
 
         guard let appURL = target.appURL else {
             if let webURL = target.webFallbackURL {
@@ -151,7 +153,10 @@ public enum DesktopAppAIRunner {
 
         let isNewChat = newChatEntry(bundleID: target.bundleID) != .none
         Task { @MainActor in
-            switch await deliver(text: text, png: png, autoSubmit: autoSubmit, appURL: appURL, target: target) {
+            var written = firstWrite
+            let outcome = await deliver(text: text, png: png, autoSubmit: autoSubmit, appURL: appURL, target: target, written: &written)
+            if outcome != .copiedOnly, let saved { restoreClipboard(saved, to: .general, ifStill: written) }
+            switch outcome {
             case .submitted:
                 ToastHUDController.shared.show(
                     message: isNewChat ? L("Sent to a new chat in \(target.name)", "已在 \(target.name) 新建对话并发送") : L("Sent to \(target.name)", "已发送到 \(target.name)"),
@@ -184,7 +189,9 @@ public enum DesktopAppAIRunner {
     private static let imageUploadDelay: Duration = .milliseconds(1500)
 
     @MainActor
-    private static func deliver(text: String, png: Data?, autoSubmit: Bool, appURL: URL, target: DesktopAIAppTarget) async -> DeliveryOutcome {
+    private static func deliver(
+        text: String, png: Data?, autoSubmit: Bool, appURL: URL, target: DesktopAIAppTarget, written: inout Int
+    ) async -> DeliveryOutcome {
         let entry = newChatEntry(bundleID: target.bundleID)
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
@@ -225,11 +232,11 @@ public enum DesktopAppAIRunner {
 
         // 图文分两次粘贴：同一剪贴板条目里图+文时，客户端常只取其一
         if let png {
-            writePasteboard(text: nil, png: png)
+            written = writePasteboard(text: nil, png: png)
             guard await pasteIfReady(pid: pid, bundleID: target.bundleID, editor: editor) else { return .copiedOnly }
         }
         if !text.isEmpty {
-            writePasteboard(text: text, png: nil)
+            written = writePasteboard(text: text, png: nil)
             guard await pasteIfReady(pid: pid, bundleID: target.bundleID, editor: editor) else { return png == nil ? .copiedOnly : .filled }
         }
 
@@ -265,8 +272,17 @@ public enum DesktopAppAIRunner {
         up.post(tap: .cghidEventTap)
     }
 
+    /// Something copied in the meantime is the user's own and stays.
     @MainActor
-    private static func writePasteboard(text: String?, png: Data?) {
+    static func restoreClipboard(_ saved: [AXService.PasteboardSnapshotItem], to pb: NSPasteboard, ifStill written: Int) {
+        guard pb.changeCount == written else { return }
+        AXService.shared.restorePasteboardSnapshot(saved, to: pb)
+    }
+
+    /// The change count of the clipboard afterwards.
+    @MainActor
+    private static func writePasteboard(text: String?, png: Data?) -> Int {
+        let pb = NSPasteboard.general
         let item = NSPasteboardItem()
         if let png {
             item.setData(png, forType: .png)
@@ -277,10 +293,10 @@ public enum DesktopAppAIRunner {
         if let text, !text.isEmpty {
             item.setString(text, forType: .string)
         }
-        guard !item.types.isEmpty else { return }
-        let pb = NSPasteboard.general
+        guard !item.types.isEmpty else { return pb.changeCount }
         pb.clearContents()
         pb.writeObjects([item])
+        return pb.changeCount
     }
 }
 

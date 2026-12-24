@@ -2478,7 +2478,7 @@ public final class AppCoordinator: ObservableObject {
         return fallback
     }
 
-    private static func isLoopbackAddress(_ raw: String) -> Bool {
+    fileprivate static func isLoopbackAddress(_ raw: String) -> Bool {
         guard let host = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() else { return false }
         return host == "localhost" || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
     }
@@ -3622,6 +3622,7 @@ public final class AppCoordinator: ObservableObject {
             let expectedTemplate = cli.customCommandTemplate
             let expectedMode = cli.displayMode
             vm.channelTitle = customTitle.map { "\($0) · \(cli.name)" } ?? cli.name
+            vm.answerer = cli.name
             vm.trustBadge = cli.trustBadge
             vm.runnerClosure = { [weak self] messages, onChunk in
                 // Re-validate LIVE CLI configuration before EVERY turn (including follow-ups!) so disabling or editing revokes execution immediately!
@@ -3652,6 +3653,7 @@ public final class AppCoordinator: ObservableObject {
             let apiID = String(route.id.dropFirst("route.api.".count))
             guard let provider = settings.apiProviders.first(where: { $0.id == apiID }) else { return false }
             vm.channelTitle = customTitle.map { "\($0) · \(provider.displayName)" } ?? "\(provider.displayName) (\(provider.model))"
+            vm.answerer = provider.displayName
             vm.trustBadge = .isolatedPureQA
             vm.runnerClosure = { messages, onChunk in
                 try await DirectAPIAIRunner.stream(
@@ -4144,7 +4146,7 @@ extension AppSettings {
         switch preferredAIRoute {
         case .autoCLI:
             let firstCLI = cliConfigs.lazy.compactMap { cli in routes.first { $0.id == "route.cli.\(cli.id)" } }.first
-            return firstCLI ?? activeAPI
+            return firstCLI ?? activeAPI ?? desktopAIRoute(in: routes) // "first", not "only": an AI app alone is no fault to warn about
         case .directAPI:
             return activeAPI
         case .desktopApp:
@@ -4167,7 +4169,13 @@ extension AppSettings {
     /// A chosen API that cannot be used is not swapped for another one: it may be the local model that keeps the text on this Mac.
     func inPlaceRoute(in routes: [AIRouteMenuItem]) -> AIRouteMenuItem? {
         if let preferred = defaultAIRoute(in: routes), preferred.answersHere { return preferred }
-        return preferredAIRoute == .directAPI ? nil : routes.first(where: \.answersHere)
+        return preferredAIRoute == .directAPI ? nil : routes.first { $0.answersHere && !isUnchosenLocalModel($0) }
+    }
+
+    /// A local model needs no key, so it is on the list even when nothing runs there. Only the user can choose one.
+    private func isUnchosenLocalModel(_ route: AIRouteMenuItem) -> Bool {
+        guard let api = apiProviders.first(where: { "route.api.\($0.id)" == route.id }) else { return false }
+        return AppCoordinator.isLoopbackAddress(api.baseURL) && (preferredAIRoute != .directAPI || activeAPIProviderID != api.id)
     }
 
     /// The AI app to hand content to: the one the user chose, else one that is on this Mac, else a website.
