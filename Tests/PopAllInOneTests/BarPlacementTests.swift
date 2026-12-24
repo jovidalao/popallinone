@@ -207,4 +207,78 @@ final class BarPlacementTests: XCTestCase {
         pump(0.4)
         XCTAssertGreaterThan(try XCTUnwrap(bar).frame.minY, anchor.maxY)
     }
+
+    /// Real mouse events through the bar's own window: `•••` is a handle when the pointer moves and a button when it does not.
+    func testTheMenuButtonDragsTheBarAndTheNextBarComesUpThere() throws {
+        _ = NSApplication.shared
+        let coordinator = AppCoordinator.shared, real = coordinator.popupTraces, kept = coordinator.settings.barPlacements
+        var pointer = CGPoint.zero, titles: [String] = []
+        WindowHandle.pointer = { pointer }
+        let menus = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu else { return }
+                titles = menu.items.map(\.title)
+                RunLoop.main.perform(inModes: [.eventTracking, .common]) { MainActor.assumeIsolated { menu.cancelTrackingWithoutAnimation() } }
+            }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(menus)
+            WindowHandle.pointer = { NSEvent.mouseLocation }
+            coordinator.dismissSelectionPanel()
+            coordinator.popupTraces = real
+            coordinator.settings.barPlacements = kept
+        }
+        coordinator.settings.barPlacements = [:]
+        coordinator.popupTraces = { _, _, _ in ([], []) }
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let anchor = CGRect(x: screen.midX - 60, y: screen.midY, width: 120, height: 20)
+        let app = "test.\(UUID().uuidString)"
+
+        /// Presses `•••`, moves by each step in turn and lets go.
+        func press(_ steps: [CGSize]) throws {
+            let window = try XCTUnwrap(bar)
+            func handle(in view: NSView) -> NSView? { view is WindowHandle.HandleView ? view : view.subviews.lazy.compactMap(handle).first }
+            let content = try XCTUnwrap(window.contentView), view = try XCTUnwrap(handle(in: content))
+            let spot = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            XCTAssertTrue(content.hitTest(spot) === view, "nothing lies over the handle")
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            let start = window.convertPoint(toScreen: spot)
+            var places = [start] + steps.map { CGPoint(x: start.x + $0.width, y: start.y + $0.height) } + [CGPoint(x: start.x + (steps.last?.width ?? 0), y: start.y + (steps.last?.height ?? 0))]
+            pointer = start
+            WindowHandle.pointer = { pointer = places.isEmpty ? pointer : places.removeFirst(); return pointer }
+            for _ in steps { NSApp.postEvent(try event(.leftMouseDragged), atStart: false) }
+            NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+            window.sendEvent(try event(.leftMouseDown))
+        }
+
+        present(app: app, at: anchor)
+        pump(0.3)
+        let usual = try XCTUnwrap(bar).frame
+        try press([CGSize(width: 2, height: 1)])
+        XCTAssertEqual(bar?.frame, usual, "a hand that is not quite still")
+        XCTAssertTrue(coordinator.settings.barPlacements.isEmpty)
+        XCTAssertFalse(titles.isEmpty, "a click opens the menu")
+        XCTAssertFalse(titles.contains(L("Reset Bar Position", "动作栏恢复默认位置")))
+
+        titles = []
+        try press([CGSize(width: 10, height: -40), CGSize(width: 40, height: -160)])
+        XCTAssertTrue(titles.isEmpty, "a drag is not a click")
+        pump(0.4)
+        let mine = try XCTUnwrap(bar).frame
+        XCTAssertEqual(mine.minX, usual.minX + 40, accuracy: 0.5)
+        XCTAssertEqual(mine.minY, usual.minY - 160, accuracy: 0.5)
+        XCTAssertEqual(coordinator.settings.barPlacements[app]?.isBelow, true)
+        XCTAssertEqual(coordinator.settings.barPlacements[app]?.shift, 40)
+
+        coordinator.dismissSelectionPanel()
+        present(app: app, at: anchor)
+        XCTAssertEqual(try XCTUnwrap(bar).frame, mine)
+        pump(0.3)
+        try press([])
+        XCTAssertTrue(titles.contains(L("Reset Bar Position", "动作栏恢复默认位置")))
+        XCTAssertTrue(titles.contains(L("Use This Position in All Apps", "所有 App 都用这个位置")))
+    }
 }
