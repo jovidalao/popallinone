@@ -100,7 +100,8 @@ struct SearchResultsPanel: View {
                 icon("pin", session.isPinned ? L("Unpin", "取消固定") : L("Pin", "固定"), active: session.isPinned) {
                     session.isPinned.toggle()
                 }
-                icon("x", L("Close Panel (⌘W)", "关闭浮窗（⌘W）"), action: close)
+                PopCloseButton(label: L("Close Panel (⌘W)", "关闭浮窗（⌘W）"), action: close)
+                    .help(L("Close Panel (⌘W)", "关闭浮窗（⌘W）"))
             }
             .lineLimit(1)
             Divider()
@@ -227,7 +228,7 @@ private struct SearchExcerpt: View {
                     }
                 if expanded || fullHeight > visibleHeight + 0.5 {
                     Button(expanded ? L("Show Less", "收起") : L("Show More", "展开")) { expanded.toggle() }
-                        .buttonStyle(PopInlineButtonStyle(tint: .accentColor, hInset: 0, vInset: 0))
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent, hInset: 0, vInset: 0))
                         .font(.system(size: 12))
                 }
             }
@@ -240,7 +241,7 @@ private struct SearchExcerpt: View {
 @MainActor private func icon(_ name: String, _ label: String, active: Bool = false,
                              action: @escaping () -> Void) -> some View {
     Button(action: action) {
-        PopIconView(name, size: 16, color: active ? .accentColor : .secondary)
+        PopIconView(name, size: 16, color: active ? .popAccent : .secondary)
             .frame(width: 28, height: 28)
             .background(active ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: PopRadius.xs))
     }

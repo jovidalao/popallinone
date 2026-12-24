@@ -138,7 +138,7 @@ struct ShortcutsSettingsTab: View {
                     Button(showsLocalShortcuts ? L("Hide", "收起") : L("Show", "展开")) {
                         showsLocalShortcuts.toggle()
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 }
 
@@ -203,18 +203,18 @@ struct HotKeyRecorderButton: View {
                 } label: {
                     Text(isRecording ? L("Press keys…", "按下组合键…") : (current?.displayString ?? L("None", "未设置")))
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(isRecording ? Color.accentColor : (current == nil ? palette.mutedText : palette.primaryText))
+                        .foregroundStyle(isRecording ? Color.popAccent : (current == nil ? palette.mutedText : palette.primaryText))
                         .frame(minWidth: 72)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: PopRadius.xs + 1, style: .continuous)
-                                .fill(isRecording ? Color.accentColor.opacity(0.16) : palette.elevatedSurface)
+                                .fill(isRecording ? Color.popAccent.opacity(0.16) : palette.elevatedSurface)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: PopRadius.xs + 1, style: .continuous)
                                 .strokeBorder(
-                                    isRecording ? Color.accentColor : (warning != nil ? Color.orange.opacity(0.7) : palette.hairlineBorder),
+                                    isRecording ? Color.popAccent : (warning != nil ? Color.orange.opacity(0.7) : palette.hairlineBorder),
                                     lineWidth: isRecording ? 1.2 : 0.8
                                 )
                         )

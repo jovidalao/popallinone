@@ -460,18 +460,18 @@ private struct SidebarTabButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                PopIconView(iconKey, size: 14, color: isSelected ? .white : palette.secondaryText)
+                PopIconView(iconKey, size: 14, color: isSelected ? .popAccent : palette.secondaryText)
                     .frame(width: 20)
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.white : palette.primaryText)
+                    .foregroundStyle(palette.primaryText)
                 Spacer()
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 7.5)
             .background(
                 RoundedRectangle(cornerRadius: PopRadius.sm + 1, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
             )
             .contentShape(RoundedRectangle(cornerRadius: PopRadius.sm + 1))
         }
@@ -710,7 +710,7 @@ private struct GeneralSettingsTab: View {
                     Button(showsDiagnostics ? L("Hide", "收起") : L("Inspect", "查看")) {
                         showsDiagnostics.toggle()
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 }
 
@@ -726,13 +726,13 @@ private struct GeneralSettingsTab: View {
                             }
                             HStack(spacing: 8) {
                                 Text(L("Detected:", "识别类型：")).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
-                                Text(diag.detectedTagSummary).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor)
+                                Text(diag.detectedTagSummary).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.popAccent)
                             }
                             HStack(spacing: 12) {
                                 Button(showsDiagnosticPreview ? L("Hide Text Snippet", "隐藏内容片段") : L("Show Text Snippet", "显示内容片段")) {
                                     showsDiagnosticPreview.toggle()
                                 }
-                                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                 .font(.system(size: 12))
 
                                 Button(L("Copy Diagnostics (No Content)", "复制诊断信息（不含内容）")) {
@@ -741,7 +741,7 @@ private struct GeneralSettingsTab: View {
                                     pb.setString(coordinator.contentFreeDiagnosticsReport(), forType: .string)
                                     ToastHUDController.shared.show(message: L("Copied diagnostics without selected text, OCR output, or screenshots", "已复制诊断信息（不含选中文字、OCR 结果或截图）"), symbol: "stethoscope")
                                 }
-                                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                 .font(.system(size: 12))
                             }
                             if showsDiagnosticPreview {
@@ -931,6 +931,8 @@ private struct SelectionSettingsTab: View {
                 subtitle: L("Configure mouse selection triggers, per-app rules, and text extraction behavior. Configure hotkeys in Shortcuts.", "配置鼠标划选触发方式、按应用启用规则以及取词与写回方式。快捷键可在「快捷键」页调整。")
             )
 
+            GestureStage(gesture: .selection, settings: settings)
+
             PopSettingsGroup(L("Triggers", "触发方式")) {
                 PopSettingsRow(L("Show Action Bar on Text Selection", "划选文字自动弹出动作栏"), subtitle: L("Works with drag-select, double-click word, triple-click paragraph, and Shift-extend", "支持鼠标拖拽、双击选词、三击选段与 Shift 扩选")) {
                     Toggle(L("Show Action Bar on Text Selection", "划选文字自动弹出动作栏"), isOn: $settings.isSelectionEnabled)
@@ -1024,11 +1026,11 @@ private struct SelectionSettingsTab: View {
                     Button {
                         pickApplicationForRule()
                     } label: {
-                        Label(L("Add Application…", "添加应用程序…"), kubai: "plus", color: .accentColor)
+                        Label(L("Add Application…", "添加应用程序…"), kubai: "plus", color: .popAccent)
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(PopInlineButtonStyle())
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.popAccent)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -1094,8 +1096,8 @@ private struct AppRuleIconView: View {
     let bundleID: String
 
     var body: some View {
-        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+        if let icon = PopSourceAppIcon.image(for: bundleID) {
+            Image(nsImage: icon)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 24, height: 24)
@@ -1121,6 +1123,8 @@ private struct BrushSettingsTab: View {
                 title: L("Screen Brush", "屏幕画笔"),
                 subtitle: L("Highlight or underline text on screen for instant OCR, or circle any region to capture a screenshot. Configure hotkeys in Shortcuts.", "单笔涂抹或下划线即时取字，单笔画圈框选截图。快捷键可在「快捷键」页调整。")
             )
+
+            GestureStage(gesture: .brush, settings: settings)
 
             if !permissions.isScreenRecordingGranted {
                 PopSettingsGroup {
@@ -1167,7 +1171,7 @@ private struct BrushSettingsTab: View {
                             controller.requestedProviderSubTab = .ocr
                             controller.selectedTab = SettingsWindowController.providersTab
                         }
-                        .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                         .font(.system(size: 12, weight: .medium))
                     }
                 }
@@ -1219,7 +1223,7 @@ private struct ActionStudioPreview: View {
             CapsuleActionBarView(
                 actions: actions,
                 maxPrimaryCount: settings.maxPrimaryActions,
-                appearance: settings.appearancePreset,
+                appearance: settings.appearancePreset.solid(in: scheme),
                 tooltipPlacement: .bottom,
                 aiRoutes: [],
                 searchEngines: settings.searchEngines,
@@ -1296,11 +1300,11 @@ private struct SmartAndActionsSettingsTab: View {
                     Button {
                         settings.actionFolders.append(ActionFolder(title: L("New Folder", "新建文件夹")))
                     } label: {
-                        Label(L("New Folder", "新建文件夹"), kubai: "folder-plus", color: .accentColor)
+                        Label(L("New Folder", "新建文件夹"), kubai: "folder-plus", color: .popAccent)
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(PopInlineButtonStyle())
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.popAccent)
                     Text(L("A folder takes a single slot on the Action Bar and opens a menu of its actions", "文件夹在动作栏只占一个位置，点开展开内部动作"))
                         .font(.system(size: 11))
                         .foregroundStyle(palette.mutedText)
@@ -1497,17 +1501,17 @@ private struct SmartAndActionsSettingsTab: View {
             Rectangle().fill(Color.accentColor.opacity(0.6)).frame(height: 1.2)
             Text(L("Above: \(fixedCount) pinned + 1 Smart slot\(aiPinned ? " + AI" : "") · Below: tucked into •••", "以上 \(fixedCount) 个固定 + 1 个智能推荐位\(aiPinned ? " + AI" : "") · 以下收进 •••"))
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.popAccent)
                 .fixedSize()
-            Button { settings.maxPrimaryActions = max(3, settings.maxPrimaryActions - 1) } label: { PopIconView("circle-minus", size: 14, color: .accentColor) }
+            Button { settings.maxPrimaryActions = max(3, settings.maxPrimaryActions - 1) } label: { PopIconView("circle-minus", size: 14, color: .popAccent) }
                 .buttonStyle(PopInlineButtonStyle(hInset: 3, vInset: 3))
                 .accessibilityLabel(L("Show one fewer action", "少显示一个按钮"))
-            Button { settings.maxPrimaryActions = min(12, settings.maxPrimaryActions + 1) } label: { PopIconView("circle-plus", size: 14, color: .accentColor) }
+            Button { settings.maxPrimaryActions = min(12, settings.maxPrimaryActions + 1) } label: { PopIconView("circle-plus", size: 14, color: .popAccent) }
                 .buttonStyle(PopInlineButtonStyle(hInset: 3, vInset: 3))
                 .accessibilityLabel(L("Show one more action", "多显示一个按钮"))
             Rectangle().fill(Color.accentColor.opacity(0.6)).frame(height: 1.2)
         }
-        .foregroundStyle(Color.accentColor)
+        .foregroundStyle(Color.popAccent)
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -1580,7 +1584,7 @@ private struct SmartAndActionsSettingsTab: View {
                 HStack(spacing: 10) {
                     if d.isEnabled {
                         Button(showSmartDetails ? L("Hide", "收起") : L("Customize", "逐项调整")) { showSmartDetails.toggle() }
-                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                             .font(.system(size: 12, weight: .medium))
                     }
                     Toggle(L("Enable Smart Content Detection", "启用智能内容识别"), isOn: $settings.smartDetection.isEnabled)

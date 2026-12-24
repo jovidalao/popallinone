@@ -359,4 +359,17 @@ final class HistoryEngineAndSyncTests: XCTestCase {
         )
         XCTAssertTrue(visible.contains(clamped), "Centered history popup must clamp within visible screen frame")
     }
+
+    func testScreenshotIsNamedByItsFirstWords() {
+        let shot = CapturePayload(source: .brushLasso, imageURL: URL(fileURLWithPath: "/tmp/x.png"), imageSize: CGSize(width: 640, height: 480),
+                                  sourceAppName: "Preview", anchorRectOnScreen: .zero, screenFrame: .zero)
+        let named = HistoryItemIndex(item: shot, imageText: "—\n  RANGER SERVICE \nHEADQUARTERS")
+        XCTAssertEqual(named.listTitle, "RANGER SERVICE")
+        XCTAssertTrue(named.metaLine.hasSuffix("Preview · 640×480"))
+        XCTAssertNotEqual(named.metaLine, "Preview · 640×480", "the kind moves to the second line")
+        let bare = HistoryItemIndex(item: shot, imageText: nil)
+        XCTAssertEqual(bare.listTitle, shot.summaryTitle)
+        XCTAssertEqual(bare.metaLine, "Preview · 640×480", "the kind is the title already")
+    }
+
 }

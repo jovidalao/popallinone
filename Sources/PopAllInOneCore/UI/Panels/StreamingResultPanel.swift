@@ -262,7 +262,7 @@ public struct StreamingResultPopoverView: View {
 
     private func iconButton(_ symbol: String, help: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            PopIconView(symbol, size: 16, color: active ? Color.accentColor : Color.secondary)
+            PopIconView(symbol, size: 16, color: active ? .popAccent : Color.secondary)
                 .frame(width: 28, height: 28)
                 .background(active ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
         }
@@ -280,7 +280,7 @@ public struct StreamingResultPopoverView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.popAccent)
                 if vm.supportsFollowUp, !vm.otherRoutes.isEmpty, let onSwitch = vm.onSwitchRoute {
                     Button {
                         NativeFloatingMenuHelper.shared.presentEntries(
@@ -306,6 +306,20 @@ public struct StreamingResultPopoverView: View {
                 if vm.isStreaming {
                     ProgressView().controlSize(.small)
                 }
+                Button { vm.isPinned.toggle() } label: {
+                    PopIconView("pin", size: 13, color: vm.isPinned ? .popAccent : fg.opacity(0.55))
+                        .frame(width: 24, height: 24)
+                        .background(vm.isPinned ? Color.accentColor.opacity(0.14) : Color.clear, in: Circle())
+                }
+                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
+                .help(vm.isPinned ? L("Unpin", "取消固定") : L("Pin Panel: stays open when clicking elsewhere", "固定回复窗：点击别处不收起"))
+                .accessibilityLabel(vm.isPinned ? L("Unpin", "取消固定") : L("Pin Panel", "固定回复窗"))
+                // Always shown: click-away and Esc are invisible, and a pinned card has no other way out.
+                PopCloseButton(label: L("Close Panel (⌘W)", "关闭回复窗（⌘W）")) {
+                    vm.stopStreaming()
+                    onClose()
+                }
+                .help(L("Close Panel (⌘W)", "关闭回复窗（⌘W）"))
             }
 
             // Markdown Conversation Scroll Area
@@ -353,7 +367,8 @@ public struct StreamingResultPopoverView: View {
                         }
                         .padding(.trailing, 4)
                     }
-                    .frame(minHeight: 100, maxHeight: 340)
+                    .frame(maxHeight: 340)
+                    .fixedSize(horizontal: false, vertical: true) // as tall as the answer, then scrolls
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 4).onChanged { _ in
                             followAutoScroll = false
@@ -392,7 +407,7 @@ public struct StreamingResultPopoverView: View {
                     Text(banner)
                 }
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.popAccent)
             }
 
             // Follow-up Input (Only rendered when session supports interactive runner!)
@@ -421,7 +436,7 @@ public struct StreamingResultPopoverView: View {
                         followAutoScroll = true
                         vm.sendFollowUp()
                     } label: {
-                        PopIconView("circle-arrow-up", size: 22, color: .accentColor)
+                        PopIconView("circle-arrow-up", size: 22, color: .popAccent)
                     }
                     .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
                     .disabled(!canSendFollowUp)
@@ -432,13 +447,6 @@ public struct StreamingResultPopoverView: View {
 
             // The single action row.
             HStack(spacing: 6) {
-                iconButton(
-                    "pin",
-                    help: vm.isPinned ? L("Unpin", "取消固定") : L("Pin Panel: stays open when clicking elsewhere", "固定回复窗：点击别处不收起"),
-                    active: vm.isPinned
-                ) {
-                    vm.isPinned.toggle()
-                }
                 if reviewableOriginal != nil {
                     iconButton(
                         "diff",
@@ -452,12 +460,6 @@ public struct StreamingResultPopoverView: View {
                 if vm.supportsFollowUp, !vm.isStreaming, vm.errorMessage == nil {
                     iconButton("arrow.clockwise", help: L("Answer Again", "重新回答")) { vm.regenerate() }
                 }
-                // Always shown: click-away and Esc are invisible, and a pinned card has no other way out.
-                iconButton("x", help: L("Close Panel (⌘W)", "关闭回复窗（⌘W）")) {
-                    vm.stopStreaming()
-                    onClose()
-                }
-
                 Spacer(minLength: 8)
 
                 if vm.isStreaming {

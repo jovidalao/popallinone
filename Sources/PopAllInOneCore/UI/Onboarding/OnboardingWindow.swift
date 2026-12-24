@@ -252,7 +252,7 @@ private struct PluginReviewDialogView: View {
                             .lineLimit(1)
                         if let homepageURL = plugin.homepageURL {
                             Button(L("Homepage", "项目主页")) { NSWorkspace.shared.open(homepageURL) }
-                                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                 .font(.system(size: 12, weight: .medium))
                                 .help(homepageURL.absoluteString)
                         }
@@ -354,10 +354,10 @@ private struct PluginReviewDialogView: View {
                     Button {
                         onOpenInWorkshop()
                     } label: {
-                        Label(L("Test or Edit First", "先测试或修改"), kubai: "sliders", size: 12, color: .accentColor)
+                        Label(L("Test or Edit First", "先测试或修改"), kubai: "sliders", size: 12, color: .popAccent)
                             .font(.system(size: 12, weight: .medium))
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                 }
                 Spacer()
                 Button(L("Cancel", "取消"), action: onCancel)

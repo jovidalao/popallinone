@@ -8,7 +8,7 @@ Needs macOS, Node, Pillow and the headless Chromium of Playwright (or set `CHROM
 node web/tools/media/sources.mjs        # 1. the order that gets recognized
 node web/tools/media/dmg.mjs            #    and the picture in the DMG window
 curl -so web/tools/media/out/clean-link.paio https://popallin.one/plugins/clean-link.paio
-SITE_MEDIA=$PWD/web/tools/media/out swift test --filter SiteMediaTests   # 2. the windows; they show on screen for a moment
+SITE_MEDIA=$PWD/web/tools/media/out swift test --filter SiteMediaTests   # 2. the windows; two of them flash on screen
 python3 web/tools/media/stills.py       # 3. WebP files and demo.json
 node web/tools/media/og.mjs             # 4. the share and README pictures; needs `node web/tools/dev.js`
 ```

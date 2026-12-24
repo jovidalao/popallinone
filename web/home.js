@@ -113,7 +113,7 @@ ${selecting(ctx)}
 
 <section class="brush">
   <div class="section-head">
-    <h2>${t(raw('Can’t select it?<br>Draw on it.'), raw('选不中？<wbr>那就画一笔。'))}</h2>
+    <h2>${t(raw('Can’t select it?<br><span class="brushed">Draw on it.</span>'), raw('选不中？<wbr>那就<span class="brushed">画一笔</span>。'))}</h2>
     <p>${t('Highlight words to lift them out of a video, an image or a locked PDF. Circle an area to keep it as a screenshot. One brush does both.', '涂抹文字，就能从视频、图片或加密 PDF 里取出来；圈一块区域，就能留下截图。同一支画笔搞定。')} ${keys('⌥', 'S')}</p>
   </div>
   <div class="desk" data-brush data-words="${JSON.stringify(demo.poster)}">
@@ -127,7 +127,7 @@ ${selecting(ctx)}
 
 <section class="split redact">
   <div>
-    <h2>${t('Cover it before you share it', raw('分享之前，<wbr>先给隐私打码'))}</h2>
+    <h2>${t(raw('<span class="covered">Cover it</span> before you share it'), raw('分享之前，<wbr>先给<span class="covered">隐私</span>打码'))}</h2>
     <p>${t('The app finds phone numbers, emails, card numbers and the like on its own, offline. Press “3 Found · Redact”, check the boxes, draw your own if needed, then apply. If redaction fails for any reason, the image cannot be exported.', 'App 会离线自动找出电话、邮箱、卡号等内容。点「检出 3 处 · 一键打码」，核对框选位置，需要时再补画几处，然后应用。只要打码出错，图片就无法导出。')}</p>
   </div>
   <div class="desk" data-redact data-boxes="${JSON.stringify(demo.receipt[ctx.lang])}">${shotCard(ctx, ctx.asset(`media/receipt-${ctx.lang}.webp`))}</div>

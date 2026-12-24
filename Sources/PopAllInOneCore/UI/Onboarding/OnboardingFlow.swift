@@ -154,7 +154,7 @@ struct OnboardingFlowView: View {
         VStack(alignment: .leading, spacing: 12) {
             switch step {
             case .access:
-                title(L("Let it read what you select", "允许读取选中的文字"))
+                title(L("Let it read what", "允许读取"), L("you select", "选中的文字"))
                 text(L("PopAllInOne needs \(PermissionManager.accessibilityName()) to read selected text and to put a replacement back. It reads only when you select something.",
                        "PopAllInOne 需要「\(PermissionManager.accessibilityName())」权限，才能读取选中的文字、写回替换结果。只在你选中内容时读取。"), palette)
                 if permissions.isAccessibilityGranted {
@@ -172,13 +172,13 @@ struct OnboardingFlowView: View {
                     }
                 }
             case .select:
-                title(L("Now select some text", "现在选一段文字"))
+                title(L("Now select", "现在选"), L("some text", "一段文字"))
                 text(L("Drag across the sentence on the right. The action bar appears where you let go, and works the same in every app.",
                        "划选右边的句子，动作栏会在松手的地方弹出，在任何 App 里都一样。"), palette)
                 if didSelect { done(L("It works. Try a button on the bar.", "成功了，点一下动作栏上的按钮试试。")) }
                 else if !permissions.isAccessibilityGranted { text(L("This needs access to selected text. Go back to turn it on.", "需要先开启权限，请返回上一步。"), palette, small: true) }
             case .brush:
-                title(L("Can’t select it? Draw on it", "选不中的，画一笔"))
+                title(L("Can’t select it?", "选不中的，"), L("Draw on it", "画一笔"), mark: .brush)
                 HStack(spacing: 6) {
                     ForEach(Array(settings.shortcutDisplay(for: .smartBrush).enumerated()), id: \.offset) { keycap(String($0.element), palette) }
                 }
@@ -214,8 +214,17 @@ struct OnboardingFlowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func title(_ s: String) -> some View {
-        Text(s).font(.system(size: 26, weight: .bold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+    /// The words that matter carry the mark of the gesture: a selection, or a stroke of Screen Brush.
+    private func title(_ s: String, _ marked: String? = nil, mark: PopMarkedText.Mark = .selection) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(s)
+            if let marked { PopMarkedText(marked, mark: mark).id(marked) }
+        }
+        .font(.system(size: 32, weight: .bold))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func text(_ s: String, _ palette: PopPalette, small: Bool = false) -> some View {
@@ -273,7 +282,8 @@ struct OnboardingFlowView: View {
     private static func picture(_ name: String) -> NSImage {
         Bundle.module.url(forResource: name, withExtension: "webp").flatMap(NSImage.init(contentsOf:)) ?? NSImage()
     }
-    private static let desk = picture("guide-desk"), poster = picture("guide-poster")
+    private static let desk = picture("guide-desk")
+    static let poster = picture("guide-poster")
 
     private var stage: some View {
         ZStack {

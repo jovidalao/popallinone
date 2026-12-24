@@ -187,7 +187,7 @@ private struct PinnedImageContentView: View {
                         isTranslucent.toggle()
                         onToggleTranslucent(isTranslucent)
                     } label: {
-                        PopIconView("contrast", size: 13, color: isTranslucent ? .accentColor : .white)
+                        PopIconView("contrast", size: 13, color: isTranslucent ? .popAccent : .white)
                             .frame(width: 22, height: 22)
                     }
                     .accessibilityLabel(isTranslucent ? L("Make Opaque", "恢复不透明") : L("Translucent", "半透明"))
