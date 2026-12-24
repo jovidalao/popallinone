@@ -767,7 +767,10 @@ private struct OverflowCapsuleButton: View {
 }
 
 /// Moves its window with the pointer; a press that goes nowhere is a click. The button below stays for VoiceOver.
-private struct WindowHandle: NSViewRepresentable {
+struct WindowHandle: NSViewRepresentable {
+    /// Tests move this one instead of the user's pointer.
+    @MainActor static var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+
     let onClick: () -> Void
     let onMoved: (CGRect) -> Void
 
@@ -779,10 +782,10 @@ private struct WindowHandle: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
-            let start = window.frame, grip = NSEvent.mouseLocation
+            let start = window.frame, grip = WindowHandle.pointer()
             var isDrag = false
             while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-                let point = NSEvent.mouseLocation, dx = point.x - grip.x, dy = point.y - grip.y
+                let point = WindowHandle.pointer(), dx = point.x - grip.x, dy = point.y - grip.y
                 // A hand that is not quite still while clicking must not move the bar for good.
                 isDrag = isDrag || hypot(dx, dy) > 5
                 if isDrag { window.setFrame(start.offsetBy(dx: dx, dy: dy), display: true) }
