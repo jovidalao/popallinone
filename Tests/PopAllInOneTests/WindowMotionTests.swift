@@ -44,7 +44,11 @@ final class WindowMotionTests: XCTestCase {
         panel.orderFrontRegardless()
         panel.orderOutReleasingContent()
         XCTAssertFalse(panel.isLeaving || panel.isVisible)
-        wait(0.02)
+        // The view goes with the next turn of the main queue. Waits for that turn, not for a time: on a busy machine other
+        // work can use up any short wait before it.
+        let nextTurn = expectation(description: "next turn of the main queue")
+        DispatchQueue.main.async { nextTurn.fulfill() }
+        wait(for: [nextTurn], timeout: 10)
         XCTAssertNil(panel.contentView)
     }
 
