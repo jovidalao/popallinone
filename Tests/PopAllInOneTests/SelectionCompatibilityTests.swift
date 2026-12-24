@@ -162,4 +162,52 @@ final class SelectionCompatibilityTests: XCTestCase {
         XCTAssertTrue(pb.types?.contains(PasteboardMarkers.remote) == true)
         XCTAssertNil(svc.snapshotPasteboard(pb))
     }
+
+    // MARK: Our own windows are never asked through AX
+
+    /// AX answers for the calling process on the calling thread, so a hit on one of our panels ran SwiftUI off the main
+    /// thread and could hang the app.
+    @MainActor
+    func testHitTestNeverEntersOurOwnWindow() async throws {
+        final class Probe: NSView {
+            nonisolated(unsafe) var wasAsked = false
+            override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+                wasAsked = true
+                return nil
+            }
+        }
+        let finder = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first).processIdentifier
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let probe = Probe()
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 60, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .screenSaver
+        panel.contentView = probe
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        let point = AXService.cgPointFromAppKitScreenPoint(CGPoint(x: panel.frame.midX, y: panel.frame.midY))
+        func onScreen() -> [[String: Any]] { CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] }
+        for _ in 0..<50 where !AXService.isOwnWindow(in: onScreen(), over: finder, at: point) { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(AXService.isOwnWindow(in: onScreen(), over: finder, at: point))
+
+        let own = getpid()
+        await Task.detached {
+            var hit: AXUIElement?
+            // The test runner answers "not implemented" for itself, before it gets to the view.
+            XCTAssertNotEqual(AXService.shared.copyElement(at: point, pid: finder, &hit), .notImplemented)
+            XCTAssertNotEqual(AXService.shared.copyElement(at: point, pid: own, &hit), .success)
+        }.value
+        XCTAssertFalse(probe.wasAsked)
+    }
+
+    func testOwnWindowCountsOnlyInFrontOfTheTarget() {
+        func window(_ pid: pid_t, _ rect: CGRect) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let bar = window(9, CGRect(x: 100, y: 100, width: 200, height: 40)), page = window(7, CGRect(x: 0, y: 0, width: 800, height: 600))
+        let onBar = CGPoint(x: 150, y: 120), beside = CGPoint(x: 400, y: 400)
+        XCTAssertTrue(AXService.isOwnWindow(in: [bar, page], over: 7, at: onBar, ownPID: 9))
+        XCTAssertFalse(AXService.isOwnWindow(in: [bar, page], over: 7, at: beside, ownPID: 9))
+        XCTAssertFalse(AXService.isOwnWindow(in: [page, bar], over: 7, at: onBar, ownPID: 9))
+    }
 }
