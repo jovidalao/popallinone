@@ -35,6 +35,8 @@ public enum PopMotion {
     @MainActor public static var surfaceReveal: Animation? {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.18)
     }
+    /// A whole page sliding past, in the welcome guide. No bounce: it carries text.
+    static let pageTurn = Animation.smooth(duration: 0.55)
     /// Subtle exit for transient HUDs.
     public static let subtleExit = Animation.easeIn(duration: 0.13)
 }
@@ -683,12 +685,15 @@ struct PopMarkedText: View {
     @Environment(\.colorScheme) private var scheme
     let text: String
     let mark: Mark
+    /// For text that is there before its page is: drawn when this turns true.
+    let isDrawn: Bool
     @State private var progress: CGFloat = 0
 
     /// Screen Brush's highlighter.
     static let highlighter = Color(red: 1, green: 0.902, blue: 0)
 
-    init(_ text: String, mark: Mark) {
+    init(_ text: String, mark: Mark, isDrawn: Bool = true) {
+        self.isDrawn = isDrawn
         self.text = text
         self.mark = mark
     }
@@ -698,9 +703,15 @@ struct PopMarkedText: View {
             .padding(.horizontal, 5)
             .background { ground }
             .padding(.horizontal, -5)
-            .onAppear {
-                withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.55).delay(0.12)) { progress = 1 }
+            .onAppear { if isDrawn { draw(after: 0.12) } }
+            .onChange(of: isDrawn) {
+                if isDrawn { draw(after: 0.3) }
+                else { withAnimation(.linear(duration: 0.01).delay(0.4)) { progress = 0 } } // once it is out of sight
             }
+    }
+
+    private func draw(after delay: Double) {
+        withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.55).delay(delay)) { progress = 1 }
     }
 
     @ViewBuilder private var ground: some View {
