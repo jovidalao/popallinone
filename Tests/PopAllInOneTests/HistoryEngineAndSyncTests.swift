@@ -160,6 +160,37 @@ final class HistoryEngineAndSyncTests: XCTestCase {
         }
     }
 
+    /// `settings.json` is a plain file: "off" written there by another program must not decrypt history at launch.
+    @MainActor
+    func testEncryptionSwitchedOffInTheSettingsFileLeavesHistoryEncrypted() async throws {
+        let key = SymmetricKey(size: .bits256)
+        // Whichever file is left to load from: the snapshot, its backup or the log.
+        for removed in [[], ["capture_history.json"], ["capture_history.json", "capture_history.bak"]] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopDowngrade_\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = RecentCapturesStore(baseDirectory: dir, indexKeyProvider: { key })
+            store.restore(retention: .forever, maxItems: 50, encryptionEnabled: true)
+            let wal = dir.appendingPathComponent("capture_history.wal")
+            for number in 1...3 {
+                store.record(CapturePayload(source: .brushOCR, text: "TOP-SECRET-\(number)", anchorRectOnScreen: .zero, screenFrame: .zero))
+                if number < 3 { store.persistNow() } // the third stays in the log
+            }
+            for _ in 0..<200 where ((try? Data(contentsOf: wal))?.isEmpty ?? true) {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertFalse(try Data(contentsOf: wal).isEmpty)
+            for name in removed { try? FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
+
+            let relaunched = RecentCapturesStore(baseDirectory: dir, indexKeyProvider: { key })
+            relaunched.restore(retention: .forever, maxItems: 50, encryptionEnabled: false)
+            XCTAssertTrue(relaunched.encryptionEnabled, "removed: \(removed)")
+            XCTAssertFalse(relaunched.items.isEmpty)
+            for file in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) where !file.hasDirectoryPath {
+                XCTAssertNil(try Data(contentsOf: file).range(of: Data("TOP-SECRET".utf8)), "Plain text in \(file.lastPathComponent)")
+            }
+        }
+    }
+
     // MARK: - 4. E2EE iCloud Sync: Multi-Mac Unlock, Conflict Merge, Blobs, Tombstones & Redaction Dominance
 
     @MainActor

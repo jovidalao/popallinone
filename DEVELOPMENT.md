@@ -249,6 +249,7 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 - **App-side enforcement only**: `AgentAccessService.run` checks `agentAccessEnabled` and `AgentCapability` on every request over `~/Library/Application Support/PopAllInOne/agent.sock` (`0600`, same-UID peer check, closed whenever disabled, zero network ports). Caller-supplied client names are display-only.
 - **Strict two-domain scope**: Screen content (`history_search`, `history_get`, `request_capture`) and plugin management (`plugin_list`, `plugin_guide`, `plugin_save`, `plugin_delete`). Never expose API keys, settings mutation, cross-app text replacement, history deletion, plugin execution, or unconfirmed plugin edits.
 - **Unconditional privacy masking**: Text passes through `AgentPrivacy.mask` (using `ocr: true` on OCR text so dotted spellcheck underlines do not split leaked tokens) and screenshots pass through `AgentPrivacy.export` (fail-closed). `history_search` matches against post-redaction text so secrets cannot be probed via search hits. `plugin_save` rejects sources containing redaction placeholders (`[REDACTED]` / `[已遮盖]`).
+- **History needs a yes, once an hour**: `settings.json` is a plain file that any program of the same user can edit, so `agentCapabilities` alone never opens history. `history_search` and `history_get` wait for `requireHistoryConsent`: one `NSAlert` for all callers (Return means no, closes itself as a no after 50 seconds, not shown again for a minute after a no). The permission lasts an hour, is kept in memory only, and ends when access is switched off or the user clicks **Stop Now**.
 - **Interactive user consent**: `request_capture` opens Screen Brush and returns data only after the user clicks **Send**. `plugin_save` opens `PluginReviewWindowController`, and `plugin_delete` presents an `NSAlert` via `RunLoop.main.perform` where Return defaults to **Cancel** (`keyEquivalent = "\r"` on button 1).
 - **Device-local settings**: `agentAccessEnabled` and `agentCapabilities` are excluded from JSON backup import and iCloud sync.
 
@@ -266,13 +267,16 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
   - `PluginDeveloperGuide.markdown` automatically serves `PluginGuide.md` (English) or `PluginGuide.zh-Hans.md` (Simplified Chinese) based on `PopLocalization.current`. Both files are bundled via `Package.swift` and verified by `PluginPackageTests` + `LocalizationTests`.
   - `Scripts/bundle_app.sh` sets `CFBundleDevelopmentRegion` to `en`, registers `en` and `zh-Hans` in `CFBundleLocalizations`, and generates localized `InfoPlist.strings` (`NSAccessibilityUsageDescription` and `NSScreenCaptureUsageDescription`) under `Contents/Resources/{en,zh-Hans}.lproj/`.
 
-### 3.9 iCloud History Sync Cost
+### 3.9 iCloud Sync Key and Cost
 
+- **The sync key travels by iCloud Keychain** (`HistorySyncKeychain`), one item per key, named after its fingerprint: a Mac that starts a new vault must not overwrite the key other Macs still use. `HistoryICloudSyncEngine.dek(opening:)` picks the key that matches `vault.json`, because this Mac's own can be an old one. Until it arrives the state is `needsUnlock`, and the 25 s poll tries again.
+- The app cannot ask whether the user has iCloud Keychain on, so copying the key and the passphrase stay available under Advanced.
 - **A pass that finds nothing new must write nothing**: the sync folder is watched, so any write starts the next pass. Each device's tombstone file is rewritten only when its content changes (`HeavyUseTests.testSyncWritesNothingWhenNothingChanged`).
 - **Records are read once**: `HistoryICloudSyncEngine.recordCache` (memory only) keeps decoded records by file name, valid while inode, size, mtime, and ctime are unchanged and the folder and key are the same. A coordinated read costs ~600us per file. Conflict versions are still checked for every file on every pass.
 - **`didChangeLocal` means the visible history changes**: records beyond this Mac's item limit, or screenshots whose image is not here, do not count, otherwise every pass would reload the whole history.
 - **A merge plan replaces the whole history**: if anything was captured, edited, or deleted while the pass ran (`revision` moved), `runSyncPass` discards the plan and merges again. Applying it would delete the new capture and its image.
 - **Evicted image blobs still in use are not downloaded** during cleanup, so "Optimize Mac Storage" keeps working.
+- **`settings.json` cannot switch encryption off**: any program of the same user can edit it. At launch `RecentCapturesStore.restore` keeps encryption on while encrypted history files are still there (turning it off in Settings rewrites them at once), and an existing encrypted cloud vault stays encrypted whatever the file says.
 
 ### 3.10 Plugin Directory: One Set of Rules, Three Machines
 
@@ -285,7 +289,8 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 ### 3.11 Releases
 
 - The version is the newest entry in `CHANGELOG.md` and the build number is the commit count; nothing else to edit. `release.yml` refuses a tag that is not on `main` or has no changelog entry.
-- Local builds use the hardened runtime and `Resources/PopAllInOne.entitlements` as well, so anything it blocks shows up before a release. `apple-events` is the only entitlement (Apple Notes and AppleScript actions).
+- Local builds use the hardened runtime and `Resources/PopAllInOne.entitlements` as well, so anything it blocks shows up before a release. `apple-events` is the only entitlement in that file (Apple Notes and AppleScript actions).
+- **iCloud Keychain needs a provisioning profile.** `bundle_app.sh` adds `keychain-access-groups` and the two identifiers it depends on only together with a profile that fits the app, the certificate and the Mac. Never add them to `PopAllInOne.entitlements`: macOS does not start an app that claims them without a profile. Local builds take any fitting profile Xcode has installed (a wildcard one will do); releases take `Resources/DeveloperID.provisionprofile`. Without a profile the app works, and the sync key is copied by hand.
 - A Developer ID build has a different designated requirement from an Apple Development build. Switching between them on one Mac asks for Accessibility and Screen Recording again. This is expected.
 
 ---

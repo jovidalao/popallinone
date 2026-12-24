@@ -287,6 +287,9 @@ public final class RecentCapturesStore: ObservableObject {
         cloudEncryptionEnabled: Bool? = nil,
         iCloudSyncImages: Bool = true
     ) {
+        // Turning encryption off in Settings rewrites the files at once. "Off" with encrypted files still here means that
+        // settings.json was changed from outside, and following it would decrypt everything on disk.
+        let encryptionEnabled = encryptionEnabled || (retention.persistsAcrossLaunch && storage.hasEncryptedData())
         self.retention = retention
         self.maxItems = maxItems
         self.encryptionEnabled = encryptionEnabled

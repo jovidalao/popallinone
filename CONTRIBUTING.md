@@ -42,8 +42,9 @@ By contributing you agree that your work is licensed under [GPL-3.0](LICENSE).
 
 1. Once only: run `Scripts/setup_release_secrets.sh` to store the Developer ID certificate and the notarization key in the `release` environment.
 2. Once only: run `Scripts/setup_update_key.sh`, then commit `Resources/sparkle-public-key.txt`. Without it a release is built with automatic updates left out. Back up the private key from your Keychain: if it is lost, installed copies can no longer update themselves.
-3. Add a `## x.y.z` section to both changelogs and merge it to `main`.
-4. Push the tag:
+3. Once only: at [developer.apple.com](https://developer.apple.com/account/resources/profiles/list) register the App ID `com.popallinone.app`, create a **Developer ID** profile for it with the same certificate, and commit the download as `Resources/DeveloperID.provisionprofile` (it holds nothing secret, and every copy of the app carries it). A profile belongs to one certificate: when you renew the certificate, make a new one. Without it people have to copy the iCloud sync key between Macs by hand.
+4. Add a `## x.y.z` section to both changelogs and merge it to `main`.
+5. Push the tag:
 
    ```bash
    git tag v1.3.0 && git push origin v1.3.0

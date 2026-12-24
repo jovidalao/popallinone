@@ -133,6 +133,14 @@ public final class AppCoordinator: ObservableObject {
             cloudEncryptionEnabled: settings.iCloudSyncEncryptionEnabled,
             iCloudSyncImages: settings.historyICloudSyncImages
         )
+        if recentCaptures.encryptionEnabled, !settings.historyEncryptionEnabled {
+            settings.historyEncryptionEnabled = true
+            ToastHUDController.shared.show(
+                message: L("History stays encrypted. To turn encryption off, use Settings.", "历史记录仍保持加密。如需关闭加密，请在设置中操作。"),
+                symbol: "lock.shield",
+                duration: 5
+            )
+        }
         if recentCaptures.didRecoverFromBackup {
             ToastHUDController.shared.show(
                 message: L("Restored history from automatic backup without data loss", "已从自动备份恢复历史记录，未丢失数据"),

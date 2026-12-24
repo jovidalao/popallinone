@@ -41,6 +41,46 @@ if [[ -z "$SIGN_HASH" ]]; then
     exit 1
 fi
 
+# iCloud Keychain (it carries the sync key between Macs) needs entitlements that only a provisioning profile may grant:
+# macOS refuses to start an app that claims them without one. So they are added only with a profile that fits this
+# app, certificate and Mac. Without one everything else works and the sync key is copied by hand.
+RELEASE_PROFILE="Resources/DeveloperID.provisionprofile"
+PROFILE=""
+TEAM_ID=""
+use_profile_if_it_fits() {
+    local plist app_id cert i=0
+    plist="$(security cms -D -i "$1" 2>/dev/null)" || return 1
+    field() { plutil -extract "$1" raw -o - - 2>/dev/null <<< "$plist"; }
+    app_id="$(field 'Entitlements.com\.apple\.application-identifier')" || return 1
+    [[ "${app_id#*.}" == "com.popallinone.app" || "${app_id#*.}" == "*" ]] || return 1
+    [[ "$(field ExpirationDate)" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]] || return 1
+    if [[ "$(field ProvisionsAllDevices)" != "true" ]]; then
+        [[ -n "$THIS_MAC" ]] || return 1
+        plutil -extract ProvisionedDevices json -o - - <<< "$plist" | grep -qF "\"$THIS_MAC\"" || return 1
+    fi
+    while cert="$(field "DeveloperCertificates.$i")"; do
+        if [[ "$(base64 --decode <<< "$cert" | shasum | cut -c1-40 | tr a-f A-F)" == "$SIGN_HASH" ]]; then
+            PROFILE="$1"
+            TEAM_ID="${app_id%%.*}"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    return 1
+}
+if [[ -n "${DISTRIBUTION:-}" ]]; then
+    if [[ -f "$RELEASE_PROFILE" ]]; then
+        use_profile_if_it_fits "$RELEASE_PROFILE" || { echo "==> Error: $RELEASE_PROFILE has expired or does not fit this app and certificate." >&2; exit 1; }
+    fi
+else
+    THIS_MAC="$(system_profiler SPHardwareDataType | awk '/Provisioning UDID/ {print $3}')"
+    for candidate in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.provisionprofile(N) \
+                     "$HOME/Library/MobileDevice/Provisioning Profiles"/*.provisionprofile(N); do
+        use_profile_if_it_fits "$candidate" && break
+    done
+fi
+[[ -n "$PROFILE" ]] || echo "==> Note: no provisioning profile fits, so this build cannot use iCloud Keychain for the sync key."
+
 echo "==> Building PopAllInOne $VERSION ($BUILD_NUMBER, $BUILD_CONFIG)..."
 swift build "${BUILD_FLAGS[@]}"
 
@@ -250,7 +290,20 @@ echo "==> Signing PopAllInOne.app with the $CERTIFICATE certificate ($SIGN_HASH)
 SIGN=(codesign --force --options runtime "${TIMESTAMP[@]}" --sign "$SIGN_HASH")
 "${SIGN[@]}" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"
 "${SIGN[@]}" "$MACOS_DIR/PopAllInOneVisionHelper" "$MACOS_DIR/popagent"
-"${SIGN[@]}" --entitlements "$ROOT_DIR/Resources/PopAllInOne.entitlements" "$APP_DIR"
+ENTITLEMENTS="$(mktemp)"
+trap 'rm -f "$ENTITLEMENTS"' EXIT
+cp "$ROOT_DIR/Resources/PopAllInOne.entitlements" "$ENTITLEMENTS"
+if [[ -n "$PROFILE" ]]; then
+    cp "$PROFILE" "$CONTENTS_DIR/embedded.provisionprofile"
+    chmod 644 "$CONTENTS_DIR/embedded.provisionprofile"
+    xattr -c "$CONTENTS_DIR/embedded.provisionprofile"
+    /usr/libexec/PlistBuddy \
+        -c "Add :com.apple.application-identifier string $TEAM_ID.com.popallinone.app" \
+        -c "Add :com.apple.developer.team-identifier string $TEAM_ID" \
+        -c "Add :keychain-access-groups array" \
+        -c "Add :keychain-access-groups:0 string $TEAM_ID.com.popallinone.app" "$ENTITLEMENTS"
+fi
+"${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$APP_DIR"
 
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 echo "==> Done! Packaged app at: $APP_DIR"

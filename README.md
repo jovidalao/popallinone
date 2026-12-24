@@ -75,7 +75,7 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
   - One readable UTF-8 `.paio` file per plugin. Install via Finder double-click or drag-and-drop after reviewing full source and permissions.
   - Script plugins run inside a macOS `sandbox-exec` profile with explicit `permissions` (`network`, `files`, `full`) and optional Ed25519 official review signatures. See the [Plugin Developer Guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md).
 - **Encrypted History & End-to-End Encrypted iCloud Sync**:
-  - Frame-level WAL history storage with AES-256-GCM local encryption by default, plus optional multi-Mac iCloud sync protected by PBKDF2 / recovery-key envelope encryption.
+  - Frame-level WAL history storage with AES-256-GCM local encryption by default, plus optional end-to-end encrypted iCloud sync between Macs. iCloud Keychain carries the key, so there is nothing to write down.
 
 ## Connecting Local AI Coding Agents (`popagent`)
 
@@ -91,7 +91,7 @@ You can also invoke the bundled helper directly:
 Security boundaries:
 
 - Exposes only two scopes: user screen content (history excerpts, screenshots, or interactive Screen Brush capture) and plugin management.
-- History and screenshots are off by default. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID and passport numbers, and bank cards and accounts (fail-closed on error).
+- History and screenshots are off by default. Once on, PopAllInOne still asks you before agents read them, and one yes lasts an hour. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID and passport numbers, and bank cards and accounts (fail-closed on error).
 - Live screen capture (`request_capture`) always prompts the user to circle a region and click **Send**; silent screenshots are never supported.
 - Creating, updating, or deleting plugins always requires interactive user confirmation.
 
