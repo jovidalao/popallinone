@@ -77,11 +77,16 @@ public final class AppCoordinator: ObservableObject {
     private var currentPrecomputedStatistics: TextStatistics?
     private var currentPrimaryActions: [ActionDescriptor] = []
     private var capsuleKeyNavState = CapsuleKeyboardNavState()
-    private var freeSides = FreeSides()
+    private var freeSides: [String: Bool] = [:]
+    /// The last bar's window, a good guess for the next one's.
+    private var barSize = CGSize(width: 320, height: 58)
     /// What the app in front shows near the bar; tests put their own answer here.
-    var popupTraces: (pid_t, CGPoint, [CGRect]) async -> (windows: [CGRect], controls: [CGRect]?) = { await AXService.shared.popupTraces(pid: $0, at: $1, areas: $2) }
+    var popupWindows: (pid_t, CGPoint) async -> [CGRect] = { await AXService.shared.popupWindows(over: $0, at: $1) }
+    var popupControls: (pid_t, CGPoint, [CGRect], @escaping @Sendable () -> Bool) async -> PopupControls? = { await AXService.shared.popupControls(pid: $0, at: $1, in: $2, isStillCurrent: $3) }
+    /// The buttons of the page when the mouse was let go, for the bar that comes up next.
+    private var pageBefore: Task<PopupControls?, Never>?
     private var barWatch: Task<Void, Never>?
-    private var barSlide: Task<Void, Never>?
+    private let barSlide = WindowSlide()
     private struct OCRAccumulation { var text: String; var count: Int }
     /// Frame to restore while the top image card is collapsed into an edge tab.
     /// Non-nil while 「累加」 is on: brush OCR excerpts collected into one card.
@@ -740,6 +745,10 @@ public final class AppCoordinator: ObservableObject {
         activeExtractionTask?.cancel()
         let myEpoch = extractionEpochBox.next()
         let startTime = ProcessInfo.processInfo.systemUptime
+        // In the pause below, before the page has drawn a popup of its own. This also wakes a page that is asleep.
+        pageBefore = settings.isAutoPopupSuppressed(for: gesture.originBundleID) || !settings.isSelectionEnabled ? nil : Task { [popupControls, box = extractionEpochBox] in
+            await popupControls(gesture.originPID, gesture.upPoint, []) { box.current == myEpoch }
+        }
 
         activeExtractionTask = Task { @MainActor [weak self] in
             // Fast 25ms settle delay so native apps pop in <35ms
@@ -881,8 +890,18 @@ public final class AppCoordinator: ObservableObject {
         let textSnapshot = payload.text
         let wantsStats = settings.showsWordCountBadge
         let category = SourceAppCategory.classify(bundleID: payload.sourceBundleID)
-        let websiteMatters = category == .browserOrReader && (Array(settings.barPlacements.keys) + freeSides.isBelow.keys).contains { $0.hasPrefix(AppRule.websitePrefix) }
+        let websiteMatters = category == .browserOrReader && (Array(settings.barPlacements.keys) + freeSides.keys).contains { $0.hasPrefix(AppRule.websitePrefix) }
         let checksSpelling = prefs.isEnabled && payload.isEditable && payload.originToken != nil && category != .ideOrCodeEditor && category != .terminal
+
+        // What the app shows around the selection, seen before the bar is on the screen. The website comes first on the AX
+        // queue, because the place of the bar depends on it.
+        let host = Task { websiteMatters ? await AXService.shared.sourceReference(for: payload.originToken)?.url?.host : nil }
+        let look = Task { [weak self] in
+            let host = await host.value
+            return await self?.firstPopupLook(payload, host: host) ?? PopupLook()
+        }
+        let before = payload.source == .mouseSelection ? pageBefore : nil
+        pageBefore = nil
 
         // Off-Main-Actor smart semantic analysis AND text statistics (never stalls MainActor on large selections or network paths!)
         activeSmartAnalysisTask = Task { @MainActor [weak self] in
@@ -898,7 +917,11 @@ public final class AppCoordinator: ObservableObject {
                 analysis.spellingGuesses = await spelling
                 return (analysis, await stats)
             }.value
-            let host = websiteMatters ? await AXService.shared.sourceReference(for: payload.originToken)?.url?.host : nil
+            let websiteHost = await host.value
+            var seen = await look.value(within: .milliseconds(30))
+            if seen == nil, let self, let pid = payload.originToken?.pid, pid != getpid() { // slow to answer: the bar does not wait
+                seen = PopupLook(windows: await self.popupWindows(pid, payload.anchorRectOnScreen.centre))
+            }
             guard let self, !Task.isCancelled, self.presentationEpoch == myPresentationEpoch else { return }
             if let reqGen = requiredOCRGeneration, self.ocrExtractGenerationID != reqGen {
                 return
@@ -907,7 +930,9 @@ public final class AppCoordinator: ObservableObject {
                 payload: payload,
                 analysis: computed.0,
                 precomputedStats: computed.1,
-                websiteHost: host,
+                websiteHost: websiteHost,
+                popup: seen ?? PopupLook(),
+                watch: PopupWatch(before: seen?.controls == nil ? nil : await before?.value),
                 latencyMs: latencyMs,
                 enableKeyboardNavigation: enableKeyboardNavigation
             )
@@ -919,6 +944,8 @@ public final class AppCoordinator: ObservableObject {
         analysis: SmartContentAnalysis,
         precomputedStats: TextStatistics?,
         websiteHost: String?,
+        popup: PopupLook,
+        watch: PopupWatch,
         latencyMs: Int,
         enableKeyboardNavigation: Bool
     ) {
@@ -960,11 +987,9 @@ public final class AppCoordinator: ObservableObject {
         }
         self.capsuleKeyNavState.allActions = matchingActions
 
-        let screen = AXService.screenContaining(appKitPoint: CGPoint(x: payload.anchorRectOnScreen.midX, y: payload.anchorRectOnScreen.midY))
-            ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? payload.screenFrame
+        let visible = Self.visibleFrame(for: payload)
         let isSelection = payload.source == .mouseSelection || payload.source == .keyboardSelection
-        let place = isSelection ? barPlace() : CapsulePlace()
+        let place = isSelection ? barPlace(for: capsuleKeyNavState.places) : CapsulePlace()
 
         // Reused: a new NSPanel costs 7–21 ms (WindowServer round trip), about half of the capsule latency.
         let panel = reusableCapsulePanel ?? FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 320, height: 60))
@@ -1145,15 +1170,20 @@ public final class AppCoordinator: ObservableObject {
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
 
-        let frame = place.frame(size: size, anchor: payload.anchorRectOnScreen, visible: visible)
+        // Clear of the popup from its first frame: a bar that comes up and then jumps looks like two.
+        var watch = watch
+        let expected = place.frame(size: size, anchor: payload.anchorRectOnScreen, visible: visible, avoiding: popup.windows)
+        let obstacles = watch.obstacles(popup, bar: BarPlacement.reach(of: expected), across: place.across(expected, anchor: payload.anchorRectOnScreen, visible: visible))
+        let frame = place.frame(size: size, anchor: payload.anchorRectOnScreen, visible: visible, avoiding: obstacles)
         place.isAbove = frame.midY > payload.anchorRectOnScreen.midY
+        if isSelection { barSize = size }
         panel.setFrame(frame, display: true)
         panel.contentView = hosting
         // Same as the image card: above the brush overlay while the recognised stroke can still be refined there,
         // and touching the card ends that phase so its menus/popovers are not hidden behind the overlay.
         panel.level = brushController.isAdjustingCapture ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .popUpMenu
         panel.onMouseDown = { [weak self] in
-            self?.barSlide?.cancel()
+            self?.barSlide.cancel()
             self?.brushController.finishAdjusting()
         }
         if enableKeyboardNavigation {
@@ -1164,83 +1194,90 @@ public final class AppCoordinator: ObservableObject {
             panel.orderFrontRegardless()
         }
         self.selectionPanel = panel
-        if isSelection { keepBarClear(panel, payload: payload, visible: visible, place: place) }
+        if isSelection { keepBarClear(panel, payload: payload, visible: visible, place: place, watch: watch) }
         startAIRecognition(payload: payload, analysis: analysis, shown: matchingActions)
     }
 
     // MARK: - Place of the Bar
 
-    /// Where the bar belongs for the current selection: where the user put it, else above, or below where that was in the way.
-    private func barPlace() -> CapsulePlace {
-        let places = capsuleKeyNavState.places
+    private static func visibleFrame(for payload: CapturePayload) -> CGRect {
+        (AXService.screenContaining(appKitPoint: payload.anchorRectOnScreen.centre) ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? payload.screenFrame
+    }
+
+    /// Where the bar belongs for a selection there: where the user put it, else above, or below where that was in the way.
+    private func barPlace(for places: [String]) -> CapsulePlace {
         let (key, placement) = settings.barPlacement(for: places)
         let place = CapsulePlace()
         place.isFixed = key != nil && key != AppSettings.everywhere
         place.placement = placement
-        if !place.isFixed, let below = places.first.flatMap({ freeSides.isBelow[$0] }), below != placement.isBelow {
+        if !place.isFixed, let below = places.first.flatMap({ freeSides[$0] }), below != placement.isBelow {
             place.placement = BarPlacement(isBelow: below, shift: placement.shift)
         }
         return place
     }
 
-    /// Moves the bar off an app's own selection popup. That comes up together with the bar or a moment later, when the page
-    /// has drawn it, so this looks for about a second. The user sees the bar move once at most; next time it starts there.
-    private func keepBarClear(_ panel: FloatingTransientPanel, payload: CapturePayload, visible: CGRect, place: CapsulePlace) {
+    /// The look before the bar is there. How large the bar will be is a guess, so what it finds is measured again then.
+    private func firstPopupLook(_ payload: CapturePayload, host: String?) async -> PopupLook {
+        guard payload.source == .mouseSelection || payload.source == .keyboardSelection, let pid = payload.originToken?.pid, pid != getpid() else { return PopupLook() }
+        let anchor = payload.anchorRectOnScreen, visible = Self.visibleFrame(for: payload)
+        let place = barPlace(for: [host.map { AppRule.websitePrefix + AppRule.normalizedHost($0) }, payload.sourceBundleID ?? payload.sourceAppName].compactMap { $0 })
+        let windows = await popupWindows(pid, anchor.centre)
+        let bar = place.frame(size: barSize, anchor: anchor, visible: visible, avoiding: windows)
+        guard !(place.isFixed && (bar.midY < anchor.midY) == place.placement.isBelow) else { return PopupLook() }
+        return PopupLook(windows: windows, controls: await controls(of: pid, around: anchor, in: [BarPlacement.reach(of: bar), place.across(bar, anchor: anchor, visible: visible)]))
+    }
+
+    private func controls(of pid: pid_t, around anchor: CGRect, in areas: [CGRect]) async -> PopupControls? {
+        let epochBox = extractionEpochBox, epoch = epochBox.current
+        return await popupControls(pid, anchor.centre, areas) { epochBox.current == epoch }
+    }
+
+    /// Moves the bar off an app's own selection popup that comes after it, when the page has drawn it. The user sees the bar
+    /// move once at most; next time it starts there.
+    private func keepBarClear(_ panel: FloatingTransientPanel, payload: CapturePayload, visible: CGRect, place: CapsulePlace, watch: PopupWatch) {
         // Where the user put it, it stays; if that is off the screen here, it is on the other side and has to look too.
         guard let pid = payload.originToken?.pid, pid != getpid(), !(place.isFixed && place.isAbove != place.placement.isBelow) else { return }
-        let anchor = payload.anchorRectOnScreen
+        let anchor = payload.anchorRectOnScreen, shown = ContinuousClock.now
         barWatch = Task { [weak self, weak panel] in
-            var watch = PopupWatch(), readsButtons = true
-            for (look, delay) in [0, 90, 130, 180, 250, 350].enumerated() {
-                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) }
-                guard !Task.isCancelled, let bar = panel?.frame else { return }
-                var areas = [bar]
-                if look == 0 { areas.append(BarPlacement(isBelow: place.isAbove, shift: place.placement.shift).frame(size: bar.size, anchor: anchor, visible: visible)) }
-                let inset = BarPlacement.margin - BarPlacement.clearance
-                areas = areas.map { $0.insetBy(dx: inset, dy: inset) }
-                let seen = await self?.popupTraces(pid, CGPoint(x: anchor.midX, y: anchor.midY), readsButtons ? areas : [])
-                guard !Task.isCancelled, let self, let panel, let seen else { return }
-                if look == 0, seen.controls == nil { readsButtons = false } // no use without a first look, and slow
-                let obstacles = watch.obstacles(windows: seen.windows, controls: seen.controls, bar: areas[0])
+            var watch = watch
+            for due in [60, 120, 190, 270, 370, 500, 700, 1000] {
+                try? await Task.sleep(until: shown + .milliseconds(due), clock: .continuous)
+                guard !Task.isCancelled, let self, let bar = panel?.frame else { return }
+                let isFirst = !watch.hasLooked, across = place.across(bar, anchor: anchor, visible: visible)
+                var look = PopupLook(windows: await self.popupWindows(pid, anchor.centre))
+                if watch.readsControls {
+                    look.controls = await self.controls(of: pid, around: anchor, in: [BarPlacement.reach(of: bar)] + (isFirst ? [across] : []))
+                    if look.controls == nil { watch.gotNoAnswer() }
+                }
+                guard !Task.isCancelled, let panel else { return }
+                let obstacles = watch.obstacles(look, bar: BarPlacement.reach(of: bar), across: across)
                 guard BarPlacement.collides(panel.frame, with: obstacles) else { continue }
                 let target = place.frame(size: panel.frame.size, anchor: anchor, visible: visible, avoiding: obstacles)
                 let isAbove = target.midY > anchor.midY
-                if isAbove != place.isAbove, let key = self.capsuleKeyNavState.places.first {
-                    let distance = obstacles.filter { BarPlacement.collides(panel.frame, with: [$0]) }.map { place.isAbove ? $0.minY - anchor.maxY : anchor.minY - $0.maxY }.min()
-                    self.freeSides.learn(!isAbove, for: key, cameLater: look > 0, distance: distance ?? 0, y: anchor.midY)
+                // Only what came after the bar is surely a popup. What was there first can be a toolbar of the page.
+                if isAbove != place.isAbove, !isFirst || BarPlacement.collides(panel.frame, with: look.windows), let key = self.capsuleKeyNavState.places.first {
+                    self.freeSides[key] = !isAbove
                 }
-                if look > 0, self.isBarInUse(panel) { return } // never slide away from under the pointer
+                if self.isBarInUse(panel) { return } // never slide away from under the pointer
                 place.isAbove = isAbove
-                self.slideBar(panel, to: target.origin, animated: look > 0)
-                if look > 0 { return }
+                self.slideBar(panel, to: target.origin)
+                return
             }
         }
     }
 
     /// For tests: as if no app had been in the way yet.
-    func forgetFreeSides() { freeSides = FreeSides() }
+    func forgetFreeSides() { freeSides = [:] }
 
     private func isBarInUse(_ panel: NSPanel) -> Bool {
         let pointer = NSEvent.mouseLocation
         return panel.frame.contains(pointer) || ChannelHoverMenu.shared.contains(pointer) || NSEvent.pressedMouseButtons != 0 || RunLoop.main.currentMode == .eventTracking
     }
 
-    private func slideBar(_ panel: NSPanel, to target: CGPoint, animated: Bool = true) {
-        barSlide?.cancel()
+    private func slideBar(_ panel: NSPanel, to target: CGPoint) {
         ChannelHoverMenu.shared.hide()
         HoverTipController.shared.hide()
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return panel.setFrameOrigin(target) }
-        // Not `animator()`: the window is used again for the next selection, and only this can be stopped on the way.
-        let start = panel.frame.origin, began = ProcessInfo.processInfo.systemUptime
-        barSlide = Task { [weak panel] in
-            while !Task.isCancelled, let panel {
-                let t = min(1, (ProcessInfo.processInfo.systemUptime - began) / 0.2)
-                let eased = 1 - pow(1 - t, 3)
-                panel.setFrameOrigin(CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased))
-                if t >= 1 { return }
-                try? await Task.sleep(nanoseconds: 8_000_000)
-            }
-        }
+        barSlide.move(panel, to: target)
     }
 
     /// The user dragged the bar: from now on it comes up there in this app, or on this website.
@@ -1252,7 +1289,7 @@ public final class AppCoordinator: ObservableObject {
         guard let key = capsuleKeyNavState.places.first else { return }
         let isFirst = settings.barPlacements[key] == nil
         settings.barPlacements[key] = place.placement
-        freeSides.forget(key)
+        freeSides[key] = nil
         guard isFirst else { return }
         let name = capsuleKeyNavState.sourceWebsite?.host ?? payload.sourceAppName ?? key
         ToastHUDController.shared.show(
@@ -1265,13 +1302,13 @@ public final class AppCoordinator: ObservableObject {
         let places = capsuleKeyNavState.places
         if option == .usePlaceEverywhere {
             settings.barPlacements = [AppSettings.everywhere: settings.barPlacement(for: places).placement]
-            freeSides = FreeSides()
+            freeSides = [:]
             ToastHUDController.shared.show(message: L("The bar now shows here in every app", "所有 App 都会用这个位置"), symbol: "pin")
         } else if let key = settings.barPlacement(for: places).key {
             settings.barPlacements[key] = nil
-            places.forEach { freeSides.forget($0) }
+            places.forEach { freeSides[$0] = nil }
         }
-        let next = barPlace()
+        let next = barPlace(for: places)
         place.placement = next.placement
         place.isFixed = next.isFixed
         moveBar(panel, anchor: anchor, visible: visible, place: place)
@@ -1684,7 +1721,7 @@ public final class AppCoordinator: ObservableObject {
 
     public func dismissSelectionPanel() {
         barWatch?.cancel()
-        barSlide?.cancel()
+        barSlide.cancel()
         activeAIRecognitionTask?.cancel()
         activeAIRecognitionTask = nil
         removeCapsuleKeyboardMonitor()
@@ -4002,6 +4039,34 @@ final class CapsulePlace {
 
     func frame(size: CGSize, anchor: CGRect, visible: CGRect, avoiding obstacles: [CGRect] = []) -> CGRect {
         placement.frame(size: size, anchor: anchor, visible: visible, avoiding: obstacles, isFixed: isFixed)
+    }
+
+    /// The same area on the other side of the selection.
+    func across(_ bar: CGRect, anchor: CGRect, visible: CGRect) -> CGRect {
+        BarPlacement.reach(of: BarPlacement(isBelow: bar.midY > anchor.midY, shift: placement.shift).frame(size: bar.size, anchor: anchor, visible: visible))
+    }
+}
+
+private extension CGRect {
+    var centre: CGPoint { CGPoint(x: midX, y: midY) }
+}
+
+private extension Task where Failure == Never {
+    /// Its value, or nil when that takes longer. The task goes on: an AX call cannot be stopped, and a task group would wait for it.
+    @MainActor
+    func value(within limit: Duration) async -> Success? {
+        await withCheckedContinuation { continuation in
+            var waiting: CheckedContinuation<Success?, Never>? = continuation
+            func finish(_ value: Success?) {
+                waiting?.resume(returning: value)
+                waiting = nil
+            }
+            _Concurrency.Task { @MainActor in finish(await value) }
+            _Concurrency.Task { @MainActor in
+                try? await _Concurrency.Task.sleep(for: limit)
+                finish(nil)
+            }
+        }
     }
 }
 

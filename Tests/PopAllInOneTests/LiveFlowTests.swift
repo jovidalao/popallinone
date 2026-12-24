@@ -315,6 +315,13 @@ final class LiveFlowTests: XCTestCase {
         try picture("avoid-window-again", after: 0.6)
         XCTAssertEqual(bar!.frame.minY, below, accuracy: 1)
 
+        // One that is there before the bar: the bar is never seen in its place.
+        coordinator.forgetFreeSides()
+        write("Early")
+        XCTAssertEqual(try summon(), below, accuracy: 1)
+        pump(0.6)
+        XCTAssertEqual(bar!.frame.minY, below, accuracy: 1)
+
         // 2. Buttons drawn inside the document.
         coordinator.forgetFreeSides()
         write("Inside")
@@ -416,8 +423,8 @@ final class LiveFlowTests: XCTestCase {
         view.font = .systemFont(ofSize: 18)
         view.textContainerInset = CGSize(width: 16, height: 16)
         window.contentView = view
-        // Its own selection toolbar, a moment late: a window of its own for a text that starts with "Window",
-        // buttons inside the document for one that starts with "Inside".
+        // Its own selection toolbar, later than the bar: a window of its own for a text that starts with "Window",
+        // buttons inside the document for one that starts with "Inside". "Early" is a window that comes at once.
         func toolbar() -> NSStackView {
             let bar = NSStackView(views: ["B", "I", "Link", "Comment"].map { NSButton(title: $0, target: nil, action: nil) })
             bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
@@ -437,10 +444,10 @@ final class LiveFlowTests: XCTestCase {
             inside.isHidden = true
             let range = view.selectedRange()
             guard range.length > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (view.string.hasPrefix("Early") ? 0 : 0.6)) {
                 let text = view.firstRect(forCharacterRange: range, actualRange: nil)
                 let place = CGRect(x: text.midX - 130, y: text.maxY + 8, width: 260, height: 36)
-                if view.string.hasPrefix("Window") { own.setFrame(place, display: true); own.orderFrontRegardless() }
+                if view.string.hasPrefix("Window") || view.string.hasPrefix("Early") { own.setFrame(place, display: true); own.orderFrontRegardless() }
                 if view.string.hasPrefix("Inside") { inside.frame = view.convert(window.convertFromScreen(place), from: nil); inside.isHidden = false }
             }
         }

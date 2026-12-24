@@ -139,6 +139,46 @@ class FadingPanel: NSPanel {
     }
 }
 
+/// Moves a window to another place, in step with its display. Not `animator()`: the action bar's window is used again for the
+/// next selection, and only this can be stopped on the way.
+@MainActor
+final class WindowSlide: NSObject {
+    private static let duration = 0.2
+    private var link: CADisplayLink?
+    private var window: NSWindow?
+    private var from = CGPoint.zero, to = CGPoint.zero, began: CFTimeInterval = 0
+
+    func move(_ window: NSWindow, to target: CGPoint) {
+        cancel()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return window.setFrameOrigin(target) }
+        (self.window, from, to, began) = (window, window.frame.origin, target, CACurrentMediaTime())
+        let link = window.displayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        // A display that sleeps never calls.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.duration + 0.1) { [weak self] in
+            if let self, self.link === link { finish() }
+        }
+    }
+
+    func cancel() {
+        link?.invalidate()
+        (link, window) = (nil, nil)
+    }
+
+    private func finish() {
+        window?.setFrameOrigin(to)
+        cancel()
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        let t = (link.targetTimestamp - began) / Self.duration
+        guard t < 1 else { return finish() }
+        let eased = 1 - pow(1 - max(0, t), 3)
+        window?.setFrameOrigin(CGPoint(x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased))
+    }
+}
+
 /// Behind the content of a scroll view: when `page` changes, what has just been put there comes up.
 /// A SwiftUI transition would keep and lay out both pages, and its first frames are lost while the new one is built.
 struct PageEntrance<Page: Equatable>: NSViewRepresentable {
