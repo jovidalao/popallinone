@@ -11,8 +11,14 @@ function chromium() {
   return join(root, dir, 'chrome-headless-shell-mac-arm64/chrome-headless-shell')
 }
 
+// However the script ends, its browsers end with it: left alone, a blank one keeps a processor busy for days.
+const browsers = []
+process.on('exit', () => browsers.forEach(b => b.kill()))
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, (_, number) => process.exit(128 + number))
+
 export async function open({ width, height, scale = 2, dark = false, mobile = false }) {
   const child = spawn(chromium(), ['--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'paio-media-'))}`, '--hide-scrollbars', '--allow-file-access-from-files', '--force-color-profile=srgb', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  browsers.push(child)
   const endpoint = await new Promise((resolve, reject) => {
     let log = ''
     child.stderr.on('data', d => { log += d; const m = /ws:\/\/\S+/.exec(log); if (m) resolve(m[0]) })
