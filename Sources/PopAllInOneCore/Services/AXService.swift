@@ -194,68 +194,93 @@ public final class AXService: @unchecked Sendable {
 
     private static let popupControlRoles: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXCheckBox", "AXMenuItem"]
 
-    /// What `pid` shows under `areas`: its small windows, and the buttons drawn inside its own window (web pages and
-    /// Electron apps). Links do not count, text is full of them. Buttons are nil when the app does not say.
-    func popupTraces(pid: pid_t, at selection: CGPoint, areas: [CGRect]) async -> (windows: [CGRect], controls: [CGRect]?) {
+    /// Not on the AX queue: this takes ~0.5 ms, and has to be there even when the app is slow to answer.
+    func popupWindows(over pid: pid_t, at selection: CGPoint) async -> [CGRect] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return Self.popupWindows(in: list, over: pid, at: selection)
+    }
+
+    /// The buttons that `pid` draws inside its own window around `selection`. A web page lists all that are visible. Anything
+    /// else is felt out in `areas`, each only if there were some in the one before. Links do not count, text is full of
+    /// them. Nil when the app does not say. It ends early once `isStillCurrent` is false: the next selection waits on the
+    /// same queue.
+    func popupControls(pid: pid_t, at selection: CGPoint, in areas: [CGRect], isStillCurrent: @escaping @Sendable () -> Bool) async -> PopupControls? {
         await withCheckedContinuation { continuation in
             queue.async { [weak self] in
-                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-                continuation.resume(returning: (
-                    Self.popupWindows(in: list, over: pid, at: selection),
-                    self?.controlsOnQueue(pid: pid, at: selection, areas: areas)?.filter { !$0.contains(selection) }
-                ))
+                var controls = self?.controlsOnQueue(pid: pid, at: selection, in: areas, isStillCurrent: isStillCurrent)
+                controls?.frames.removeAll { $0.contains(selection) || $0.height > 80 }
+                continuation.resume(returning: controls)
             }
         }
     }
 
-    private func controlsOnQueue(pid: pid_t, at selection: CGPoint, areas: [CGRect]) -> [CGRect]? {
-        guard AXIsProcessTrusted(), !areas.isEmpty else { return nil }
+    private func controlsOnQueue(pid: pid_t, at selection: CGPoint, in areas: [CGRect], isStillCurrent: () -> Bool) -> PopupControls? {
+        guard pid != getpid(), AXIsProcessTrusted(), isStillCurrent() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeoutSeconds)
         func element(at point: CGPoint) -> AXUIElement? {
             let cg = Self.cgPointFromAppKitScreenPoint(point)
             var hit: AXUIElement?
-            return AXUIElementCopyElementAtPosition(app, Float(cg.x), Float(cg.y), &hit) == .success ? hit : nil
+            guard AXUIElementCopyElementAtPosition(app, Float(cg.x), Float(cg.y), &hit) == .success, let hit else { return nil }
+            AXUIElementSetMessagingTimeout(hit, messagingTimeoutSeconds)
+            return hit
+        }
+        /// The element or the nearest one around it with one of `roles`. The hit is often the label or icon inside a button.
+        func ancestor(of element: AXUIElement, in roles: Set<String>, steps: Int) -> AXUIElement? {
+            var next: AXUIElement? = element
+            for _ in 0..<steps {
+                guard let element = next, let role = copyStringAttribute(element, kAXRoleAttribute) else { return nil }
+                if roles.contains(role) { return element }
+                if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { return nil }
+                var parent: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                      let found = parent, CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+                next = (found as! AXUIElement)
+                AXUIElementSetMessagingTimeout(next!, messagingTimeoutSeconds)
+            }
+            return nil
         }
         // Chrome and Edge show a page only after somebody has read the role of the app itself (`AXManualAccessibility` is for
-        // Electron). Until then all of it is one scroll area, ~10 ms after that it is there. Buttons of a page that is still
-        // waking up would look new on the next look, so nothing is said about them.
+        // Electron), Safari after a hit test. Until then all of it is one scroll area; a moment later it is there, so the
+        // next look sees it. Never wait for it here: terminals and the like stay that way for good.
         _ = copyStringAttribute(app, kAXRoleAttribute)
-        var tries = 0
-        while [nil, "AXScrollArea", "AXWindow"].contains(element(at: selection).flatMap { copyStringAttribute($0, kAXRoleAttribute) }) {
-            tries += 1
-            guard tries < 10 else { return nil }
-            usleep(8_000)
+        guard let text = element(at: selection), let role = copyStringAttribute(text, kAXRoleAttribute), !["AXScrollArea", "AXWindow"].contains(role) else { return nil }
+        // An app that is slower than this would hold up the next selection.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.04
+        func hasTime() -> Bool { isStillCurrent() && ProcessInfo.processInfo.systemUptime < deadline }
+
+        // No hit tests in a page: Chromium answers them partly from memory, a little different each time. This is how VoiceOver
+        // finds its way around: ~0.3 ms and ~0.1 ms for each button, the same every time. Chromium only searches forwards.
+        // ponytail: at most 200 buttons, in the order of the page; a popup behind that many visible ones is not seen.
+        if let page = ancestor(of: text, in: ["AXWebArea"], steps: 64) {
+            let query: [String: Any] = ["AXSearchKey": "AXButtonSearchKey", "AXDirection": "AXDirectionNext", "AXVisibleOnly": true, "AXResultsLimit": 200]
+            var list: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &list) == .success,
+                  let buttons = list as? [AXUIElement] else { return nil }
+            var found = PopupControls(frames: [])
+            for button in buttons {
+                guard hasTime() else { return nil }
+                if let frame = copyFrame(button) { found.frames.append(Self.appKitRectFromCGRect(frame)) }
+            }
+            return found
         }
-        // A hit test takes ~0.4 ms. An app that is slower than this would hold up the next selection.
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.08
-        var found: [CGRect] = []
-        // Twice: Chromium answers the first hit test at a point from memory, and a button that is only seen later would look new.
-        for (pass, area) in areas.map({ (1, $0) }) + areas.map({ (2, $0) }) {
+
+        guard !areas.isEmpty else { return nil }
+        var found = PopupControls(frames: [], areas: [])
+        for area in areas where found.areas.isEmpty || found.frames.count > 1 {
             var plain: [AXUIElement] = [] // looked at already: a paragraph is hit many times
-            for y in stride(from: area.minY + 2, to: area.maxY, by: max(8, (area.height - 4) / 3)) { // closer than a button is high
+            let height = area.height - 4, rows = max(1, (height / 23).rounded(.up)) // closer than a button is high
+            for row in 0...Int(rows) {
                 for x in stride(from: area.minX + 8, to: area.maxX, by: 26) {
-                    let point = CGPoint(x: x, y: y)
-                    if found.contains(where: { $0.contains(point) }) { continue }
-                    guard ProcessInfo.processInfo.systemUptime < deadline else { return pass == 1 ? nil : found }
-                    guard let first = element(at: point), !plain.contains(where: { CFEqual($0, first) }) else { continue }
-                    plain.append(first)
-                    var hit: AXUIElement? = first
-                    // The hit is often the label or icon inside the button.
-                    for _ in 0..<3 {
-                        guard let element = hit, let role = copyStringAttribute(element, kAXRoleAttribute) else { break }
-                        if Self.popupControlRoles.contains(role) {
-                            if let frame = copyFrame(element), frame.height <= 80 { found.append(Self.appKitRectFromCGRect(frame)) }
-                            break
-                        }
-                        if role == "AXWebArea" || role == "AXWindow" || role == "AXApplication" { break }
-                        var parent: CFTypeRef?
-                        guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
-                              let next = parent, CFGetTypeID(next) == AXUIElementGetTypeID() else { break }
-                        hit = (next as! AXUIElement)
-                    }
+                    let point = CGPoint(x: x, y: area.minY + 2 + height * CGFloat(row) / rows)
+                    if found.frames.contains(where: { $0.contains(point) }) { continue }
+                    guard hasTime() else { return nil }
+                    guard let hit = element(at: point), !plain.contains(where: { CFEqual($0, hit) }) else { continue }
+                    plain.append(hit)
+                    if let button = ancestor(of: hit, in: Self.popupControlRoles, steps: 3), let frame = copyFrame(button) { found.frames.append(Self.appKitRectFromCGRect(frame)) }
                 }
             }
+            found.areas.append(area)
         }
         return found
     }
