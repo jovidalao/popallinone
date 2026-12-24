@@ -217,7 +217,7 @@ final class LiveFlowTests: XCTestCase {
         AXUIElementSetAttributeValue(try XCTUnwrap(editorField()), kAXValueAttribute as CFString, word as CFString)
         try select("recieve")
         coordinator.handleShortcut(.keyboardSummon)
-        try wait("the bar") { self.panel(where: { $0.frame.height < 80 }) != nil }
+        try wait("the bar") { self.panel(where: { $0.frame.height < 120 }) != nil } // with the key hint
         try picture("spelling")
         for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 20, keyDown: down)?.post(tap: .cghidEventTap) }
         try wait("the fixed word") { self.editorText() == "Please receive it." }
@@ -328,7 +328,7 @@ final class LiveFlowTests: XCTestCase {
         _ = try summon()
         try wait("the bar to move", seconds: 2) { bar!.frame.minY < above - 60 }
         pump(0.3)
-        let from = CGPoint(x: bar!.frame.maxX - BarPlacement.margin - 18, y: bar!.frame.maxY - BarPlacement.margin - 19)
+        let from = try XCTUnwrap(WindowHandle.centre(in: bar!))
         let post: @Sendable (CGEventType, CGPoint) -> Void = { type, point in
             CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: point.x, y: top - point.y), mouseButton: .left)?.post(tap: .cghidEventTap)
         }
@@ -370,7 +370,7 @@ final class LiveFlowTests: XCTestCase {
             for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }
         }
         RunLoop.main.add(close, forMode: .common)
-        click(CGPoint(x: bar!.frame.maxX - BarPlacement.margin - 18, y: bar!.frame.maxY - BarPlacement.margin - 19))
+        click(try XCTUnwrap(WindowHandle.centre(in: bar!)))
         try wait("the menu") { !titles.isEmpty }
         XCTAssertTrue(titles.contains(L("Reset Bar Position", "动作栏恢复默认位置")), titles.joined(separator: ", "))
         XCTAssertTrue(titles.contains(L("Use This Position in All Apps", "所有 App 都用这个位置")))
@@ -520,8 +520,9 @@ final class LiveFlowTests: XCTestCase {
         let top = NSScreen.screens[0].frame.height, old = NSEvent.mouseLocation, target = CGPoint(x: point.x, y: top - point.y)
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
-            pump(0.04)
+            usleep(40_000) // not `pump`: a view that waits for the button to come up would wait for ever
         }
+        pump(0.08)
         CGWarpMouseCursorPosition(CGPoint(x: old.x, y: top - old.y))
     }
 
@@ -537,7 +538,10 @@ final class LiveFlowTests: XCTestCase {
     private func wait(_ what: String, seconds: Double = 5, until done: () -> Bool) throws {
         let end = Date().addingTimeInterval(seconds)
         while !done() {
-            guard Date() < end else { throw TimedOut(what: what) }
+            guard Date() < end else {
+                try? picture("timed-out")
+                throw TimedOut(what: "\(what); in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing")")
+            }
             pump(0.01)
         }
     }

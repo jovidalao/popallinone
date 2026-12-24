@@ -782,7 +782,8 @@ struct WindowHandle: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
-            let start = window.frame, grip = WindowHandle.pointer()
+            // Where it was pressed, not where the pointer is by now: a quick drag has already moved on.
+            let start = window.frame, grip = window.convertPoint(toScreen: event.locationInWindow)
             var isDrag = false
             while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
                 let point = WindowHandle.pointer(), dx = point.x - grip.x, dy = point.y - grip.y
@@ -1319,9 +1320,10 @@ public final class CapsuleKeyboardNavState: ObservableObject {
     }
     /// The page the selection is on, once it has been read.
     public var sourceWebsite: Website?
-    public var sourceBundleID: String?
+    /// Bundle ID, or the name of a program that has none.
+    public var sourceApp: String?
     /// Where the selection is, for the place of the bar: the website before its browser.
-    var places: [String] { [sourceWebsite.map { AppRule.websitePrefix + $0.host }, sourceBundleID].compactMap { $0 } }
+    var places: [String] { [sourceWebsite.map { AppRule.websitePrefix + $0.host }, sourceApp].compactMap { $0 } }
 
     public init(highlightedIndex: Int? = nil) {
         self.highlightedIndex = highlightedIndex
