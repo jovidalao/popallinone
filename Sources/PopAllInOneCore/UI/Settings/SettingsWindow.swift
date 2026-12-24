@@ -427,6 +427,7 @@ internal struct SettingsMainView: View {
                     .padding(.top, controller.selectedTab == SettingsWindowController.actionsTab ? 18 : 30)
                     .padding(.bottom, 32)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .background(PageEntrance(page: controller.selectedTab))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

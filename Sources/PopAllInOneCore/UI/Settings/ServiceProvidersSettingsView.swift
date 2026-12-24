@@ -106,9 +106,7 @@ public struct ServiceProvidersSettingsTab: View {
     }
 
     private func navigate(to tab: SubTab?) {
-        withAnimation(PopMotion.surfaceReveal) {
-            activeSubTab = tab
-        }
+        activeSubTab = tab
         if requestedSubTab != tab {
             requestedSubTab = tab
         }
@@ -343,6 +341,7 @@ public struct ServiceProvidersSettingsTab: View {
                 }
             }
         }
+        .background(PageEntrance(page: activeSubTab))
         .onAppear {
             if let req = requestedSubTab {
                 activeSubTab = req

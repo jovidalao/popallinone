@@ -747,6 +747,25 @@ public final class BrushOverlayController {
 
     enum StrokeEnd { case start, end }
 
+    // MARK: - Marks in motion
+
+    nonisolated static func glide(_ rect: CGRect, to goal: CGRect, by part: CGFloat) -> CGRect {
+        func edge(_ a: CGFloat, _ b: CGFloat) -> CGFloat { abs(b - a) < 0.4 ? b : a + (b - a) * part }
+        let x = edge(rect.minX, goal.minX), y = edge(rect.minY, goal.minY)
+        return CGRect(x: x, y: y, width: edge(rect.maxX, goal.maxX) - x, height: edge(rect.maxY, goal.maxY) - y)
+    }
+
+    /// Marked lines on their way to `goal`, top line first (y up): a line grows and shrinks at its ends, and a new one
+    /// starts at the side from which reading gets to it. The first ones are just there; they fade in.
+    nonisolated static func glide(_ shown: [CGRect], to goal: [CGRect], by part: CGFloat) -> [CGRect] {
+        guard !shown.isEmpty else { return goal }
+        return goal.map { line in
+            if let now = shown.first(where: { abs($0.midY - line.midY) < min($0.height, line.height) / 2 }) { return glide(now, to: line, by: part) }
+            let isBelow = shown.contains { $0.midY > line.midY }
+            return glide(CGRect(x: isBelow ? line.minX : line.maxX, y: line.minY, width: 0, height: line.height), to: line, by: part)
+        }
+    }
+
     // MARK: - Text under the pen
 
     private func forgetText() {
@@ -1291,13 +1310,23 @@ private final class BrushCanvasView: NSView {
         addSubview(b)
     }
 
+    private func hideFullScreenButton() {
+        guard !fullScreenButton.isHidden, fullScreenButton.alphaValue == 1 else { return }
+        NSAnimationContext.runAnimationGroup { [fullScreenButton] in
+            $0.duration = reduceMotion ? 0 : PopMotion.leaveDuration
+            fullScreenButton.animator().alphaValue = 0
+        } completionHandler: { [fullScreenButton] in
+            MainActor.assumeIsolated { fullScreenButton.isHidden = true }
+        }
+    }
+
     @objc private func fullScreenButtonClicked() {
-        fullScreenButton.isHidden = true
+        hideFullScreenButton()
         onRectPicked?(bounds, "screen")
     }
 
     func beginAdjusting(_ rect: CGRect) {
-        fullScreenButton.isHidden = true
+        hideFullScreenButton()
         strokeOverlayView.isWindowPickMode = false
         strokeOverlayView.pickedWindowRect = nil
         strokeOverlayView.reset()
@@ -1307,7 +1336,7 @@ private final class BrushCanvasView: NSView {
 
     /// Keeps the recognised text marked on screen, its ends draggable; a new stroke replaces it.
     func beginOCRAdjusting(rects: [CGRect]) {
-        fullScreenButton.isHidden = true
+        hideFullScreenButton()
         strokeOverlayView.invocationMode = .forceOCR
         strokeOverlayView.reset()
         strokeOverlayView.ocrPreview = rects
@@ -1374,6 +1403,7 @@ private final class BrushCanvasView: NSView {
             auroraGradientLayer.opacity = 0.55
             return
         }
+        fullScreenButton.layer?.playFade(appearing: true, from: CATransform3DMakeTranslation(0, -12, 0))
 
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0.0
@@ -1475,7 +1505,7 @@ private final class BrushCanvasView: NSView {
             return
         }
         guard !strokeOverlayView.isWindowPickMode, canBeginStroke() else { return }
-        fullScreenButton.isHidden = true
+        hideFullScreenButton()
         strokeInProgress = true
         strokeOverlayView.beginStroke(at: pt)
         onPenDown?()
@@ -1517,7 +1547,7 @@ private final class BrushCanvasView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         if strokeOverlayView.isWindowPickMode {
             if let rect = windowRects.first(where: { $0.contains(pt) }) {
-                fullScreenButton.isHidden = true
+                hideFullScreenButton()
                 onRectPicked?(rect, "window")
             }
             return
@@ -1591,10 +1621,19 @@ private final class BrushStrokeDrawingView: NSView {
 
     private(set) var points: [CGPoint] = []
     var livePick: [CGRect] = [] {
-        didSet { if livePick != oldValue { needsDisplay = true } }
+        didSet { if livePick != oldValue { changed() } }
     }
+    // What is drawn follows what is meant (`goal…` below), a bit more with each frame, so that no phase starts with a jump.
     /// 0: ink as wide as the brush. 1: the words are known, so they are marked and the ink is a thin line.
     private var inkThinning: CGFloat = 0
+    private var shownMarks: [CGRect] = []
+    private var markAlpha: CGFloat = 0
+    private var shownWindow: CGRect?
+    /// How dark everything outside of what is taken is.
+    private var dim: CGFloat = 0
+    /// Handles and grips, once there is something to adjust.
+    private var handles: CGFloat = 0
+    private var lastFrame: TimeInterval?
     private var settledPoints: [CGPoint] = []
     private var liveGesture: RecognizedBrushGesture
     private var liveBoundingRect: CGRect = .zero
@@ -1604,7 +1643,6 @@ private final class BrushStrokeDrawingView: NSView {
     private var displayLink: CADisplayLink?
     private var entranceStartTime: TimeInterval = 0
     private var entranceProgress: CGFloat = 1.0
-    private var lassoBackdropAlpha: CGFloat = 0.0
 
     private var sparkles: [SparkleParticle] = []
     private var lastSparkleSpawnPoint: CGPoint?
@@ -1618,21 +1656,21 @@ private final class BrushStrokeDrawingView: NSView {
     private var settlementContinuation: CheckedContinuation<Void, Never>?
 
     var isWindowPickMode = false {
-        didSet { needsDisplay = true }
+        didSet { changed() }
     }
     var pickedWindowRect: CGRect? {
-        didSet { if pickedWindowRect != oldValue { needsDisplay = true } }
+        didSet { if pickedWindowRect != oldValue { changed() } }
     }
     /// The delivered screenshot's selection, resizable until the user clicks outside it.
     var adjustRect: CGRect? {
-        didSet { if adjustRect != oldValue { needsDisplay = true } }
+        didSet { if adjustRect != oldValue { changed() } }
     }
 
     typealias StrokeEnd = BrushOverlayController.StrokeEnd
 
     /// A recognised highlighter result left on screen: where its text is, one rect per line in reading order.
     var ocrPreview: [CGRect]? {
-        didSet { needsDisplay = true }
+        didSet { changed() }
     }
 
     /// Crosshair while drawing, the arrow while a stroke is read; the canvas swaps in adjust cursors on hover.
@@ -1710,12 +1748,59 @@ private final class BrushStrokeDrawingView: NSView {
         let link = self.displayLink(target: self, selector: #selector(stepAnimationFrame(_:)))
         link.add(to: .main, forMode: .common)
         self.displayLink = link
+        lastFrame = nil
+    }
+
+    private func changed() {
+        ensureDisplayLinkRunning()
+        needsDisplay = true
+    }
+
+    // MARK: - What everything moves towards
+
+    private var goalMarks: [CGRect] { points.isEmpty ? ocrPreview ?? livePick : livePick }
+
+    private var goalDim: CGFloat {
+        if adjustRect != nil { return 0.35 }
+        if isPlayingSettlement { return liveGesture == .lasso ? 0.3 : 0.14 }
+        if !points.isEmpty { return liveGesture == .lasso ? 0.26 : 0 }
+        if ocrPreview != nil || isWindowPickMode && pickedWindowRect != nil { return 0.3 }
+        return settledPoints.isEmpty ? 0 : 0.14
+    }
+
+    /// One step of `dt` seconds; false when everything has arrived. By time, not by frame: the same at 60 and 120 Hz.
+    private func follow(_ dt: Double) -> Bool {
+        var moving = false
+        func move(_ value: inout CGFloat, to goal: CGFloat, within seconds: Double) {
+            value = goal + (value - goal) * exp(-dt / seconds)
+            if abs(value - goal) < 0.005 { value = goal } else { moving = true }
+        }
+        let marks = goalMarks
+        move(&dim, to: goalDim, within: 0.05)
+        move(&inkThinning, to: livePick.isEmpty ? 0 : 1, within: 0.04)
+        move(&markAlpha, to: marks.isEmpty ? 0 : 1, within: 0.04)
+        move(&handles, to: points.isEmpty && (adjustRect != nil || ocrPreview != nil) ? 1 : 0, within: 0.05)
+        if !marks.isEmpty {
+            shownMarks = BrushOverlayController.glide(shownMarks, to: marks, by: 1 - exp(-dt / 0.035))
+            if shownMarks != marks { moving = true }
+        } else if markAlpha == 0 {
+            shownMarks = []
+        }
+        if let goal = pickedWindowRect {
+            shownWindow = shownWindow.map { BrushOverlayController.glide($0, to: goal, by: 1 - exp(-dt / 0.04)) } ?? goal
+            if shownWindow != goal { moving = true }
+        } else if dim == 0 || !points.isEmpty {
+            shownWindow = nil
+        }
+        return moving
     }
 
     @objc fileprivate func stepAnimationFrame(_ link: CADisplayLink?) {
         let now = ProcessInfo.processInfo.systemUptime
-        let dt: CGFloat = 1.0 / 60.0
-        var keepRunning = false
+        // A frame that came late moves everything further; one after a pause counts as a single frame. Tests step without a link.
+        let dt = link == nil ? 1.0 / 60 : min(max(now - (lastFrame ?? now - link!.duration), 0.001), 0.05)
+        lastFrame = now
+        var keepRunning = follow(dt)
 
         // 1. Entrance pill slide-up & fade
         if entranceProgress < 1.0 {
@@ -1725,32 +1810,7 @@ private final class BrushStrokeDrawingView: NSView {
             if t < 1.0 { keepRunning = true }
         }
 
-        // 2. Smooth backdrop vignette interpolation between highlighter and lasso
-        let targetVignette: CGFloat = {
-            if isPlayingSettlement {
-                return (liveGesture == .lasso) ? 0.30 : 0.14
-            }
-            if !points.isEmpty && liveGesture == .lasso {
-                return 0.26
-            }
-            return 0.0
-        }()
-        if abs(lassoBackdropAlpha - targetVignette) > 0.004 {
-            lassoBackdropAlpha += (targetVignette - lassoBackdropAlpha) * 0.24
-            keepRunning = true
-        } else {
-            lassoBackdropAlpha = targetVignette
-        }
-
-        let thin: CGFloat = livePick.isEmpty ? 0 : 1
-        if abs(inkThinning - thin) > 0.01 {
-            inkThinning = reduceMotion ? thin : inkThinning + (thin - inkThinning) * 0.3
-            keepRunning = true
-        } else {
-            inkThinning = thin
-        }
-
-        // 3. Stardust particle decay
+        // 2. Stardust particle decay
         if !sparkles.isEmpty {
             sparkles.removeAll { (now - $0.birthTime) >= $0.lifetime }
             for i in sparkles.indices {
@@ -1762,7 +1822,7 @@ private final class BrushStrokeDrawingView: NSView {
             }
         }
 
-        // 4. Post-stroke convergence & AI scan wave
+        // 3. Post-stroke convergence & AI scan wave
         if isPlayingSettlement {
             let rawT = min(1.0, max(0.0, (now - settlementStartTime) / max(settlementDuration, 0.05)))
             settlementProgress = CGFloat(rawT)
@@ -1775,7 +1835,7 @@ private final class BrushStrokeDrawingView: NSView {
 
         needsDisplay = true
 
-        if !keepRunning && points.isEmpty && !isPlayingSettlement {
+        if !keepRunning { // a pen that rests costs nothing; the next point starts it again
             displayLink?.invalidate()
             displayLink = nil
         }
@@ -1785,7 +1845,7 @@ private final class BrushStrokeDrawingView: NSView {
         guard !isPlayingSettlement else { return }
         points = [pt]
         livePick = []
-        inkThinning = 0
+        inkThinning = reduceMotion ? 0 : 1 // the ink swells from a thin line, like a pen being pressed down
         settledPoints.removeAll()
         liveBoundingRect = CGRect(origin: pt, size: CGSize(width: 1, height: 1))
         liveGesture = (invocationMode == .forceScreenshot) ? .lasso : .highlighter
@@ -1887,7 +1947,7 @@ private final class BrushStrokeDrawingView: NSView {
         livePick = []
         sparkles.removeAll()
         isPlayingSettlement = false
-        needsDisplay = true
+        changed()
     }
 
     // MARK: - Smooth Quadratic Midpoint Bezier Curve Builder
@@ -1923,6 +1983,7 @@ private final class BrushStrokeDrawingView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if reduceMotion { _ = follow(.infinity) }
 
         if let rect = adjustRect {
             drawAdjustableSelection(in: ctx, rect: rect)
@@ -1935,48 +1996,37 @@ private final class BrushStrokeDrawingView: NSView {
         }
 
         if points.isEmpty {
-            if let preview = ocrPreview {
-                drawOCRPreview(in: ctx, preview)
+            if ocrPreview != nil {
+                drawOCRPreview(in: ctx, shownMarks)
                 return
             }
-            if isWindowPickMode, let rect = pickedWindowRect {
-                ctx.saveGState()
-                let outer = CGMutablePath()
-                outer.addRect(bounds)
-                outer.addRect(rect)
-                ctx.addPath(outer)
-                ctx.setFillColor(NSColor.black.withAlphaComponent(0.3).cgColor)
-                ctx.drawPath(using: .eoFill)
-                ctx.restoreGState()
-                drawGlowingSelectionFrame(in: ctx, rect: rect, alpha: 1.0)
+            if let rect = shownWindow {
+                drawDim(in: ctx, around: [rect])
+                drawGlowingSelectionFrame(in: ctx, rect: rect, alpha: min(1, dim / 0.3))
+            } else if !settledPoints.isEmpty {
+                drawDim(in: ctx, around: shownMarks.map(Self.markBox))
             }
             // After pen-up the stroke moves to settledPoints; don't re-prompt "draw" while recognizing.
-            if settledPoints.isEmpty { drawReadyHintPill(in: ctx) } else { drawMarkedText(livePick, alpha: 1) }
+            if settledPoints.isEmpty { drawReadyHintPill(in: ctx) }
+            drawMarkedText(shownMarks, alpha: markAlpha)
             return
         }
-        guard points.count >= 2 else { return }
-
         // 1. Smoothly interpolated outer vignette spotlight when circling / lassoing
-        if lassoBackdropAlpha > 0.005 && liveBoundingRect.width > 6 && liveBoundingRect.height > 6 {
+        if liveGesture == .highlighter, !shownMarks.isEmpty {
+            drawDim(in: ctx, around: shownMarks.map(Self.markBox)) // what the last stroke took goes, together with its darkness
+        } else if liveBoundingRect.width > 6 && liveBoundingRect.height > 6 {
             let spotlightRect = liveBoundingRect.insetBy(dx: -3, dy: -3)
-            ctx.saveGState()
-            let outer = CGMutablePath()
-            outer.addRect(bounds)
-            outer.addRoundedRect(in: spotlightRect, cornerWidth: 12, cornerHeight: 12)
-            ctx.addPath(outer)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(lassoBackdropAlpha).cgColor)
-            ctx.drawPath(using: .eoFill)
-            ctx.restoreGState()
-
-            drawGlowingSelectionFrame(in: ctx, rect: spotlightRect, alpha: min(1.0, lassoBackdropAlpha * 3.4))
+            drawDim(in: ctx, around: [spotlightRect], radius: 12)
+            drawGlowingSelectionFrame(in: ctx, rect: spotlightRect, alpha: min(1.0, dim * 3.4))
         }
+        drawMarkedText(shownMarks, alpha: markAlpha)
+        guard points.count >= 2 else { return }
 
         // 2. Multi-Layer Luminous AI Ink Trail
         let smoothPath = buildSmoothBezierPath(from: points)
         switch liveGesture {
         case .highlighter:
             ctx.saveGState()
-            drawMarkedText(livePick, alpha: inkThinning)
             highlighterColor.withAlphaComponent(0.18 * (1 - inkThinning)).setStroke()
             smoothPath.lineWidth = 33.0
             smoothPath.stroke()
@@ -2023,16 +2073,8 @@ private final class BrushStrokeDrawingView: NSView {
         let cornerR: CGFloat = min(12.0, min(target.width, target.height) * 0.28)
 
         // 1. Soft spotlight dim around converged target region
-        if lassoBackdropAlpha > 0.005 {
-            ctx.saveGState()
-            let outer = CGMutablePath()
-            outer.addRect(bounds)
-            outer.addRoundedRect(in: target, cornerWidth: cornerR, cornerHeight: cornerR)
-            ctx.addPath(outer)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(lassoBackdropAlpha * (1.0 - t * 0.35)).cgColor)
-            ctx.drawPath(using: .eoFill)
-            ctx.restoreGState()
-        }
+        drawDim(in: ctx, around: [target], radius: cornerR)
+        drawMarkedText(shownMarks, alpha: markAlpha)
 
         // 2. Morphing hand-drawn ink -> fading as it snaps onto the target perimeter
         if settledPoints.count >= 2 && morph < 0.96 {
@@ -2138,21 +2180,30 @@ private final class BrushStrokeDrawingView: NSView {
         ctx.restoreGState()
     }
 
-    private func drawAdjustableSelection(in ctx: CGContext, rect: CGRect) {
+    /// Darkens everything but `holes`, which may overlap.
+    private func drawDim(in ctx: CGContext, around holes: [CGRect], radius: CGFloat = 0) {
+        guard dim > 0 else { return }
         ctx.saveGState()
-        let outer = CGMutablePath()
-        outer.addRect(bounds)
-        outer.addRect(rect)
-        ctx.addPath(outer)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.35).cgColor)
-        ctx.drawPath(using: .eoFill)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(dim).cgColor)
+        ctx.fill(bounds)
+        ctx.setBlendMode(.clear)
+        for hole in holes {
+            let r = min(radius, hole.width / 2, hole.height / 2)
+            ctx.addPath(CGPath(roundedRect: hole, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
 
+    private func drawAdjustableSelection(in ctx: CGContext, rect: CGRect) {
+        drawDim(in: ctx, around: [rect])
+        ctx.saveGState()
         ctx.setStrokeColor(NSColor(srgbRed: 0.32, green: 0.75, blue: 1.0, alpha: 1).cgColor)
         ctx.setLineWidth(1.5)
         ctx.stroke(rect)
 
         // 8 grips: corners + edge midpoints
-        let s: CGFloat = 7
+        let s: CGFloat = 7 * handles
         for x in [rect.minX, rect.midX, rect.maxX] {
             for y in [rect.minY, rect.midY, rect.maxY] where !(x == rect.midX && y == rect.midY) {
                 let grip = CGRect(x: x - s / 2, y: y - s / 2, width: s, height: s)
@@ -2176,15 +2227,18 @@ private final class BrushStrokeDrawingView: NSView {
         if pill.maxY > bounds.maxY - 4 { pill.origin.y = rect.minY - pill.height - 6 }
         if pill.minY < bounds.minY + 4 { pill.origin.y = rect.maxY - pill.height - 6 }
         pill.origin.x = min(max(pill.minX, bounds.minX + 4), bounds.maxX - pill.width - 4)
+        ctx.setAlpha(handles)
         NSColor(calibratedWhite: 0.09, alpha: 0.85).setFill()
         NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
         label.draw(at: CGPoint(x: pill.minX + 8, y: pill.minY + 3), withAttributes: attrs)
+        ctx.setAlpha(1)
     }
 
     private static func markBox(_ rect: CGRect) -> CGRect { rect.insetBy(dx: -3, dy: -2) }
 
     /// Text marked like with a highlighter pen.
     private func drawMarkedText(_ rects: [CGRect], alpha: CGFloat) {
+        guard alpha > 0 else { return }
         for rect in rects {
             let path = NSBezierPath(roundedRect: Self.markBox(rect), xRadius: 3, yRadius: 3)
             highlighterColor.withAlphaComponent(0.3 * alpha).setFill()
@@ -2197,21 +2251,16 @@ private final class BrushStrokeDrawingView: NSView {
 
     private func drawOCRPreview(in ctx: CGContext, _ rects: [CGRect]) {
         // 1. Dim everything except the text that was read.
-        ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.3).cgColor)
-        ctx.fill(bounds)
-        ctx.setBlendMode(.clear)
-        rects.forEach { ctx.fill(Self.markBox($0)) }
-        ctx.restoreGState()
-        drawMarkedText(rects, alpha: 1)
+        drawDim(in: ctx, around: rects.map(Self.markBox))
+        drawMarkedText(rects, alpha: markAlpha)
 
         // 2. A bar with a knob at both ends, like a text selection.
         if let first = rects.first, let last = rects.last {
-            let r = Self.knobRadius
+            let r = Self.knobRadius * handles
             let a = Self.markBox(first), b = Self.markBox(last)
             for (x, box, knobY) in [(a.minX, a, a.maxY + r), (b.maxX, b, b.minY - r)] {
                 NSColor(srgbRed: 0.2, green: 0.55, blue: 1.0, alpha: 1).setFill()
-                NSBezierPath(rect: CGRect(x: x - 1.25, y: box.minY, width: 2.5, height: box.height)).fill()
+                NSBezierPath(rect: CGRect(x: x - 1.25, y: box.minY, width: 2.5 * handles, height: box.height)).fill()
                 let knob = NSBezierPath(ovalIn: CGRect(x: x - r, y: knobY - r, width: r * 2, height: r * 2))
                 knob.fill()
                 NSColor.white.setStroke()
@@ -2283,7 +2332,7 @@ private final class BrushStrokeDrawingView: NSView {
             )
         }
 
-        let p = entranceProgress
+        let p = ocrPreview != nil ? handles : entranceProgress
         let ySlide = (1.0 - p) * -12.0
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
