@@ -1127,7 +1127,7 @@ private struct TranslationProvidersSection: View {
         }
 
         VStack(alignment: .leading, spacing: 18) {
-            PopSettingsGroup(L("Default Translation", "默认翻译配置"), subtitle: L("Translate on the Action Bar opens a window at the selection, where you can switch engines or compare several.", "动作栏的「翻译」会在选中文字旁打开翻译窗，可以随时切换引擎，或对比几个引擎。")) {
+            PopSettingsGroup(L("Default Translation", "默认翻译配置"), subtitle: L("Translate on the Action Bar opens a window at the selection.", "动作栏的「翻译」会在选中文字旁打开翻译窗。")) {
                 PopSettingsRow(L("Default Engine", "默认翻译引擎"), icon: "character.bubble") {
                     PopMenuPicker(selection: $settings.activeTranslationProviderID, options: usable.map(\.id), width: 220) { id in
                         settings.translationProviders.first { $0.id == id }?.displayName ?? id
@@ -1161,7 +1161,7 @@ private struct TranslationProvidersSection: View {
                 }
             }
 
-            PopSettingsGroup(L("Translation Engines (\(settings.translationProviders.count))", "翻译引擎列表 (\(settings.translationProviders.count))"), subtitle: L("Enabled engines appear in the Translate popover's switcher and Compare menu.", "勾选启用的引擎都会出现在翻译窗的切换与「对比」菜单中。")) {
+            PopSettingsGroup(L("Translation Engines (\(settings.translationProviders.count))", "翻译引擎列表 (\(settings.translationProviders.count))"), subtitle: L("Ticked engines all appear in the translation window: the default one on top, the others below. Click one there to see its translation; it stays open next time.", "勾选的引擎都会出现在翻译窗：默认引擎在最上面，其他排在下面。点开就能看到它的译文，下次也会自动展开。")) {
                 ForEach($settings.translationProviders) { $provider in
                     let isActive = settings.activeTranslationProvider.id == provider.id
                     let isExpanded = expandedProviderID == provider.id
@@ -1364,16 +1364,6 @@ private struct TranslationProvidersSection: View {
             ProviderLabeledField(L("Engine Name", "引擎名称")) {
                 TextField(L("Engine Name", "引擎名称"), text: provider.name)
                     .textFieldStyle(.pop)
-            }
-
-            ProviderLabeledField(L("Comparison", "对比")) {
-                PopMenuPicker(selection: provider.comparison, options: [nil] + TranslationProviderConfig.ComparisonTrigger.allCases, width: 320) {
-                    switch $0 {
-                    case nil: L("Not shown", "不显示")
-                    case .onDemand: L("Below the translation, translates when opened", "显示在译文下方，展开时才翻译")
-                    case .always: L("Below the translation, translates every time", "显示在译文下方，每次都翻译")
-                    }
-                }
             }
 
             if p.kind == .apple {

@@ -25,7 +25,6 @@ public final class TranslationSessionViewModel: ObservableObject {
     @Published public var isBackTranslating = false
     /// What the other engines answered, by engine ID, for the text and languages in `comparisonKey`.
     @Published private(set) var comparisons: [String: Comparison] = [:]
-    @Published private(set) var openComparisons: Set<String> = []
     struct Comparison {
         /// Each side request carries its own ID, so a closed or superseded one can't write back later.
         var requestID: UUID?
@@ -52,7 +51,6 @@ public final class TranslationSessionViewModel: ObservableObject {
         self.sourceText = payload.isEditable ? text : TextTransformations.cleanedForTranslation(text)
         self.isInput = text.isEmpty
         self.showSourceExpanded = text.isEmpty
-        self.openComparisons = Set(settings.translationProviders.filter { $0.comparison == .always }.map(\.id))
         // Keep the user's explicit configured translator ID; never silently substitute another cloud provider!
         self.selectedProviderID = settings.activeTranslationProviderID
         let resolved = TranslationServiceRouter.resolveEffectiveTarget(for: self.sourceText, requestedTarget: .auto, pair: settings.translationPair)
@@ -71,9 +69,9 @@ public final class TranslationSessionViewModel: ObservableObject {
         payload.originToken?.keepingOuterBlanks(translatedText) ?? translatedText
     }
 
-    /// Engines shown under the main result, in the order of Settings.
+    /// Every other engine ticked in Settings, shown under the main result in that order.
     func comparisonEngines(settings: AppSettings) -> [TranslationProviderConfig] {
-        settings.translationProviders.filter { $0.comparison != nil && $0.id != selectedProviderID && settings.isTranslationProviderUsable($0) }
+        settings.translationProviders.filter { $0.id != selectedProviderID && settings.isTranslationProviderUsable($0) }
     }
 
     public func runTranslation(settings: AppSettings) {
@@ -109,7 +107,7 @@ public final class TranslationSessionViewModel: ObservableObject {
         let key = [text, resolved.detectedCode, resolved.target.rawValue].joined(separator: "\n")
         comparisons = key == comparisonKey ? comparisons.filter { $0.value.error == nil } : [:]
         comparisonKey = key
-        for engine in comparisonEngines(settings: settings) where openComparisons.contains(engine.id) && comparisons[engine.id] == nil {
+        for engine in comparisonEngines(settings: settings) where engine.staysOpen == true && comparisons[engine.id] == nil {
             runComparison(providerID: engine.id, settings: settings)
         }
 
@@ -238,10 +236,12 @@ public final class TranslationSessionViewModel: ObservableObject {
         }
     }
 
+    /// Opens or closes a row, and leaves it that way for the next translations.
     func toggleComparison(providerID: String, settings: AppSettings) {
-        if openComparisons.remove(providerID) != nil { return }
-        openComparisons.insert(providerID)
-        if comparisons[providerID]?.text == nil { runComparison(providerID: providerID, settings: settings) }
+        guard let i = settings.translationProviders.firstIndex(where: { $0.id == providerID }) else { return }
+        let opens = settings.translationProviders[i].staysOpen != true
+        settings.translationProviders[i].staysOpen = opens
+        if opens, comparisons[providerID]?.text == nil { runComparison(providerID: providerID, settings: settings) }
     }
 
     private func runComparison(providerID: String, settings: AppSettings) {
@@ -371,7 +371,7 @@ public struct TranslationPopoverView: View {
             .help(help)
     }
 
-    private func footerLabel(_ key: String? = nil, text: String? = nil, isEnabled: Bool? = nil) -> some View {
+    private func footerLabel(_ key: String? = nil, text: String? = nil) -> some View {
         let fg = popForegroundColor(for: settings.appearancePreset)
         return Group {
             if let key {
@@ -379,7 +379,7 @@ public struct TranslationPopoverView: View {
             } else {
                 Text(text ?? "")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(fg.opacity(isEnabled ?? vm.canActOnTranslation ? 0.85 : 0.35))
+                    .foregroundStyle(fg.opacity(vm.canActOnTranslation ? 0.85 : 0.35))
                     .padding(.horizontal, 3)
             }
         }
@@ -637,10 +637,10 @@ public struct TranslationPopoverView: View {
         }
     }
 
-    /// Another engine under the main result: a closed row until it is opened, unless Settings says it always translates.
+    /// Another engine under the main result: closed until the user opens it, then open in every later translation too.
     private func comparisonRow(_ engine: TranslationProviderConfig, fg: Color) -> some View {
         let answer = vm.comparisons[engine.id]
-        let isOpen = vm.openComparisons.contains(engine.id)
+        let isOpen = engine.staysOpen == true
         return box {
             HStack(spacing: 5) {
                 Button {
@@ -660,7 +660,7 @@ public struct TranslationPopoverView: View {
                 }
                 .buttonStyle(PopTactileButtonStyle(pressedScale: 1))
                 .padding(.leading, -4)
-                .help(isOpen ? L("Collapse", "收起") : L("Translate with \(engine.displayName)", "用 \(engine.displayName) 翻译"))
+                .help(isOpen ? L("Collapse: no longer translates by itself", "收起，以后不再自动翻译") : L("Translate with \(engine.displayName), next time too", "用 \(engine.displayName) 翻译，下次也自动翻译"))
 
                 if isOpen, answer?.requestID == nil, let text = answer?.text {
                     smallIcon(copiedID == engine.id ? "check" : "copy", L("Copy", "复制"), fg: fg) { copy(text, id: engine.id) }
@@ -676,28 +676,6 @@ public struct TranslationPopoverView: View {
                 resultText(text, size: fontSize - 1, color: fg.opacity(vm.hasUntranslatedEdit ? 0.4 : 0.78), scrollsAbove: 360, height: 160)
             }
         }
-    }
-
-    /// Ticked engines stay under the result in every later translation; a new one also translates right away.
-    private func comparisonMenu(_ engines: [TranslationProviderConfig]) -> some View {
-        Menu {
-            Section(L("Show Below the Translation", "显示在译文下方")) {
-                ForEach(engines) { engine in
-                    Toggle(engine.displayName, isOn: Binding(get: { engine.comparison != nil }, set: { isOn in
-                        guard let i = settings.translationProviders.firstIndex(where: { $0.id == engine.id }) else { return }
-                        settings.translationProviders[i].comparison = isOn ? .onDemand : nil
-                        if isOn != vm.openComparisons.contains(engine.id) { vm.toggleComparison(providerID: engine.id, settings: settings) }
-                    }))
-                }
-            }
-        } label: {
-            footerLabel(text: L("Compare", "对比"), isEnabled: true)
-        }
-        .menuStyle(.button)
-        .buttonStyle(PopTactileButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(L("Compare: choose engines to show below this translation", "对比：选择要一起显示在译文下方的引擎"))
     }
 
     private func copy(_ text: String, id: String) {
@@ -727,8 +705,6 @@ public struct TranslationPopoverView: View {
             if let onSaveToNote {
                 footerIcon("builtin.save_to_note", help: L("Save Original & Translation to \(settings.activeNoteTarget.displayName) (⌘S)", "原文与译文收藏到 \(settings.activeNoteTarget.displayName)（⌘S）"), action: onSaveToNote)
             }
-            let others = settings.translationProviders.filter { $0.id != vm.selectedProviderID && settings.isTranslationProviderUsable($0) }
-            if !others.isEmpty { comparisonMenu(others) }
 
             Spacer(minLength: 4)
 

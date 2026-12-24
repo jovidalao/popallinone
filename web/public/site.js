@@ -113,7 +113,7 @@ function wire(root, { text, translation, swap, close, acts: more = {} }) {
       wire(card, { text: () => known.text, close, acts: {
         back: (b, bubble) => bubble(b, t('The app translates the result back, so you can check that the meaning held.', 'App 会把译文翻回原语言，方便确认意思没变。')),
         explain: (b, bubble) => bubble(b, t('Select a word in the original, and the app asks AI what it means in this sentence.', '在原文里选中一个词，App 会让 AI 解释它在这句话里的意思。')),
-        compare: (b, bubble) => bubble(b, t('The app adds a second translation from another engine below this one.', 'App 会在下方再给出另一个引擎的译文。'))
+        other: (b, bubble) => bubble(b, t('The app opens this engine’s translation here, next to the first one.', 'App 会在这里展开这个引擎的译文，和上面的对照着看。'))
       } })
       swap(card)
       stream(answer, known.text)

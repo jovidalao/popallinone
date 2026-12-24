@@ -808,14 +808,9 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
     /// nil = follow the default AI connection. Optional, so settings saved before these existed still decode.
     public var linkedAPIProviderID: String?
     public var linkedModel: String?
-    /// How this engine appears under the main result while another engine is the main one. nil = not at all.
-    public var comparison: ComparisonTrigger?
-
-    public enum ComparisonTrigger: String, Codable, CaseIterable, Sendable {
-        /// A closed row that costs nothing until it is opened.
-        case onDemand = "on_demand"
-        case always
-    }
+    /// Whether the user left this engine's row open in the translation window; only an open row sends a request.
+    /// Set by the row itself, there is no setting for it.
+    public var staysOpen: Bool?
 
     public static var defaultCustomPrompt: String {
         L(
