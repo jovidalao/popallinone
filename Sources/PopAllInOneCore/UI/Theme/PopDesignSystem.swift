@@ -32,6 +32,20 @@ public enum PopMotion {
     public static let subtleExit = Animation.easeIn(duration: 0.13)
 }
 
+extension Color {
+    /// The accent for text and icons. On dark surfaces the plain accent is too dim to read, so it is lightened there;
+    /// fills (buttons, switches) keep `accentColor`.
+    public static let popAccent = Color(nsColor: NSColor(name: nil) { appearance in
+        let accent = NSColor.controlAccentColor
+        guard appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua else { return accent }
+        return accent.usingColorSpace(.sRGB)?.blended(withFraction: 0.38, of: .white) ?? accent
+    })
+}
+
+extension ShapeStyle where Self == Color {
+    public static var popAccent: Color { Color.popAccent }
+}
+
 public struct PopPalette {
     public let colorScheme: ColorScheme
 
@@ -600,7 +614,7 @@ public struct PopStatusPill: View {
             switch self {
             case .success: return Color(red: 0.18, green: 0.74, blue: 0.44)
             case .warning: return Color(red: 0.92, green: 0.60, blue: 0.16)
-            case .accent: return Color.accentColor
+            case .accent: return Color.popAccent
             case .neutral: return Color.secondary
             }
         }
@@ -634,6 +648,73 @@ public struct PopStatusPill: View {
             Capsule()
                 .fill(tone.color.opacity(tone == .neutral ? 0.12 : 0.15))
         )
+    }
+}
+
+/// The ✕ of every floating panel: top right, one size, one round ground.
+struct PopCloseButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            PopIconView("x", size: 13, color: Color.primary.opacity(0.6))
+                .frame(width: 24, height: 24)
+                .background(Color.primary.opacity(0.07), in: Circle())
+        }
+        .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
+        .accessibilityLabel(label)
+    }
+}
+
+/// Words marked the way the app is used: selected with the mouse, or drawn over with Screen Brush.
+/// The mark sweeps in once. Keep it to one phrase per screen.
+struct PopMarkedText: View {
+    enum Mark { case selection, brush }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+    let mark: Mark
+    @State private var progress: CGFloat = 0
+
+    /// Screen Brush's highlighter.
+    static let highlighter = Color(red: 1, green: 0.902, blue: 0)
+
+    init(_ text: String, mark: Mark) {
+        self.text = text
+        self.mark = mark
+    }
+
+    var body: some View {
+        Text(text)
+            .padding(.horizontal, 5)
+            .background { ground }
+            .padding(.horizontal, -5)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.55).delay(0.12)) { progress = 1 }
+            }
+    }
+
+    @ViewBuilder private var ground: some View {
+        switch mark {
+        case .selection:
+            Rectangle().fill(Color.accentColor.opacity(scheme == .dark ? 0.38 : 0.2))
+                .overlay(alignment: .leading) { Rectangle().fill(Color.accentColor).frame(width: 2.5) }
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.accentColor).frame(width: 2.5) }
+                .scaleEffect(x: progress, anchor: .leading)
+        case .brush:
+            GeometryReader { geo in
+                let h = geo.size.height * 0.74
+                Path { p in
+                    p.move(to: CGPoint(x: h / 2 - 3, y: geo.size.height * 0.56))
+                    p.addQuadCurve(to: CGPoint(x: geo.size.width - h / 2 + 3, y: geo.size.height * 0.5),
+                                   control: CGPoint(x: geo.size.width * 0.45, y: geo.size.height * 0.44))
+                }
+                .trim(from: 0, to: progress)
+                .stroke(Self.highlighter.opacity(scheme == .dark ? 0.42 : 0.72), style: StrokeStyle(lineWidth: h, lineCap: .round))
+            }
+        }
     }
 }
 

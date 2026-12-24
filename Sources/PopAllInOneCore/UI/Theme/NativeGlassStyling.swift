@@ -152,26 +152,39 @@ public struct PopSurfaceModifier: ViewModifier {
         let shape = shapeStyle.shape
         return content
             .background(background.clipShape(shape))
+            .background(PopSurfaceShadow(shape: shape, opacity: shadowOpacity))
             .overlay(shape.inset(by: 0.5).stroke(borderColor, lineWidth: 1.0))
-            .popSurfaceShadow(shadowOpacity)
     }
 }
 
-/// `.menu` 材质在浅色下偏灰；叠一层白让它接近 Claude 浮窗的白，同时保留背后模糊透出的玻璃感。深色不叠。
+extension AppearancePreset {
+    /// The same look without glass, for a panel drawn inside one of our own windows: glass there shows the desktop behind the window.
+    func solid(in scheme: ColorScheme) -> AppearancePreset { self == .system ? (scheme == .dark ? .dark : .light) : self }
+}
+
+/// `.menu` 材质浅色下偏灰，深色下会被背后的亮画面带成中灰、文字发虚。各叠一层底色，让两种外观都稳，仍透出背后的模糊。
 private struct SystemGlassBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VisualEffectBackground(material: .menu, blendingMode: .behindWindow)
-            .overlay(colorScheme == .light ? Color.white.opacity(0.62) : Color.clear)
+            .overlay(colorScheme == .light ? Color.white.opacity(0.62) : Color(red: 0.07, green: 0.075, blue: 0.095).opacity(0.62))
     }
 }
 
-private extension View {
-    /// 悬浮窗按 SwiftUI fittingSize 定尺寸，表面外只留约 10pt 透明边距，无边框窗口会把溢出边框的部分硬切。
-    /// radius 4 / y 1.5 在 0.34 不透明度下到 10pt 处 alpha ≤ 1/255；再大的阴影会被窗口边缘切成一块硬边矩形。
-    func popSurfaceShadow(_ opacity: Double) -> some View {
-        shadow(color: .black.opacity(opacity), radius: 4, x: 0, y: 1.5)
+/// 悬浮窗按 SwiftUI fittingSize 定尺寸，表面外只留约 10pt 透明边距，无边框窗口会把溢出边框的部分硬切。
+/// radius 4 / y 1.5 在 0.34 不透明度下到 10pt 处 alpha ≤ 1/255；再大的阴影会被窗口边缘切成一块硬边矩形。
+/// 只画形状外面的一圈：玻璃是半透明的，把 `.shadow` 加在整个面板上，每个字和图标也会各投一层灰影。
+private struct PopSurfaceShadow: View {
+    let shape: RoundedRectangle
+    let opacity: Double
+
+    var body: some View {
+        shape.fill(.black)
+            .shadow(color: .black.opacity(opacity), radius: 4, x: 0, y: 1.5)
+            .overlay(shape.fill(.black).blendMode(.destinationOut))
+            .compositingGroup()
+            .allowsHitTesting(false)
     }
 }
 

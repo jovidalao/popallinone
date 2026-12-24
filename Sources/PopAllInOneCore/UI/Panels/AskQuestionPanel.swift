@@ -62,7 +62,7 @@ struct AskQuestionPanel: View {
                     .foregroundStyle(fg.opacity(0.55))
                     .lineLimit(1)
                 Button(action: onSend) {
-                    PopIconView("circle-arrow-up", size: 22, color: .accentColor)
+                    PopIconView("circle-arrow-up", size: 22, color: .popAccent)
                 }
                 .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
                 .disabled(session.trimmedQuestion.isEmpty)

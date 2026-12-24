@@ -237,7 +237,7 @@ public struct MenuBarPopoverView: View {
                     if isBusy {
                         ProgressView().controlSize(.mini)
                     } else {
-                        PopIconView(icon, size: 14, color: isActive ? .accentColor : palette.secondaryText)
+                        PopIconView(icon, size: 14, color: isActive ? .popAccent : palette.secondaryText)
                     }
                 }
                 .frame(width: 18)
@@ -253,7 +253,7 @@ public struct MenuBarPopoverView: View {
                 if let trailing {
                     Text(trailing)
                         .font(.system(size: 11, weight: isActive ? .medium : .regular))
-                        .foregroundStyle(isActive ? Color.accentColor : palette.mutedText)
+                        .foregroundStyle(isActive ? Color.popAccent : palette.mutedText)
                         .lineLimit(1)
                 }
             }
@@ -288,7 +288,7 @@ public struct MenuBarPopoverView: View {
                     }
                     .font(.system(size: 11, weight: .medium))
                 }
-                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
             }
 
             if let latest = recentCaptures.items.first {
@@ -304,20 +304,18 @@ public struct MenuBarPopoverView: View {
 
     private func latestCard(_ item: CapturePayload) -> some View {
         let shape = RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous)
-        let meta = [item.historyKindLabel, item.sourceAppName, item.timestamp.historyRelativeLabel]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let entry = recentCaptures.indexEntry(for: item)
+        let meta = [entry.metaLine, item.timestamp.historyRelativeLabel].filter { !$0.isEmpty }.joined(separator: " · ")
 
         return Button {
             onClosePopover()
             coordinator.replayHistoryItem(item)
         } label: {
             HStack(spacing: 10) {
-                thumbnail(for: item)
+                HistoryThumbnail(item: item, imageKey: item.imageURL.flatMap { recentCaptures.imageDecryptionKey(for: $0) }, side: 44)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.historyListTitle)
+                    Text(entry.listTitle)
                         .font(.system(size: 13))
                         .foregroundStyle(palette.primaryText)
                         .lineLimit(2)
@@ -343,24 +341,6 @@ public struct MenuBarPopoverView: View {
         }
     }
 
-    @ViewBuilder
-    private func thumbnail(for item: CapturePayload) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous)
-        if item.primaryKind == .image, let url = item.imageURL {
-            // 96 px downsampled off the main thread: a full-screen capture would otherwise decode ~24 MB for 44 pt.
-            MenuThumbnailImage(url: url)
-                .frame(width: 44, height: 44)
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(palette.hairlineBorder, lineWidth: 0.7))
-        } else {
-            Image(systemName: item.historyKindSymbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(palette.secondaryText)
-                .frame(width: 44, height: 44)
-                .background(Color.primary.opacity(0.05), in: shape)
-        }
-    }
-
     private func headerIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             PopIconView(symbol, size: 14, color: .primary)
@@ -370,22 +350,5 @@ public struct MenuBarPopoverView: View {
         .buttonStyle(PopTactileButtonStyle())
         .accessibilityLabel(help)
         .help(help)
-    }
-}
-
-private struct MenuThumbnailImage: View {
-    let url: URL
-    @State private var image: NSImage?
-
-    var body: some View {
-        ZStack {
-            Color.primary.opacity(0.05)
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            }
-        }
-        .task(id: url) { image = await HistoryThumbnailCache.shared.thumbnail(for: url) }
     }
 }

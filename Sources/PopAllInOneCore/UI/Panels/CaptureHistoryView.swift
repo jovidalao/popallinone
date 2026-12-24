@@ -515,13 +515,7 @@ public struct CaptureHistoryBrowserView: View {
             .accessibilityLabel(L("History Settings", "历史记录设置"))
             .help(L("History Settings", "历史记录设置"))
 
-            Button(action: onClose) {
-                PopIconView("x", size: 13, color: .secondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PopTactileButtonStyle())
-            .accessibilityLabel(L("Close", "关闭"))
+            PopCloseButton(label: L("Close", "关闭"), action: onClose)
             .help(L("Close (Esc / ⌘W)", "关闭（Esc / ⌘W）"))
         }
         .padding(.horizontal, 12)
@@ -673,18 +667,18 @@ public struct CaptureHistoryBrowserView: View {
                 HStack(spacing: 6) {
                     previewButton(L("Open", "打开"), symbol: "external-link") { CaptureHistoryActions.open(item, store: store) }
                     previewButton(L("Copy", "复制"), symbol: "copy") { CaptureHistoryActions.copy([item], store: store) }
-                    previewButton(isStarred ? L("Unpin", "取消置顶") : L("Pin", "置顶"), symbol: isStarred ? "pin-off" : "pin") {
+                    previewIcon(isStarred ? L("Unpin", "取消置顶") : L("Pin", "置顶"), symbol: isStarred ? "pin-off" : "pin") {
                         store.setStarred(!isStarred, ids: [item.id])
                     }
                     if entry.linkURL != nil {
                         previewButton(L("Open Link", "打开链接"), symbol: "link-2") { CaptureHistoryActions.openLink(item) }
                     }
-                    previewButton(L("Save to Notes", "收藏到笔记"), symbol: "builtin.save_to_note") { CaptureHistoryActions.saveToNote([item]) }
+                    previewIcon(L("Save to Notes", "收藏到笔记"), symbol: "builtin.save_to_note") { CaptureHistoryActions.saveToNote([item]) }
                     if item.imageURL != nil || item.fallbackImageURL != nil {
-                        previewButton(L("Float on Desktop", "钉在桌面"), symbol: "picture-in-picture") { CaptureHistoryActions.pinToDesktop(item, store: store) }
+                        previewIcon(L("Float on Desktop", "钉在桌面"), symbol: "picture-in-picture") { CaptureHistoryActions.pinToDesktop(item, store: store) }
                     }
                     Spacer(minLength: 0)
-                    previewButton(L("Delete", "删除"), symbol: "trash", role: .destructive) { store.deleteItem(id: item.id) }
+                    previewIcon(L("Delete", "删除"), symbol: "trash", role: .destructive) { store.deleteItem(id: item.id) }
                 }
             }
             .padding(14)
@@ -726,9 +720,15 @@ public struct CaptureHistoryBrowserView: View {
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(10)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
                 }
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
+                // Marked the way it was picked: blue for a selection, highlighter for Screen Brush.
+                .background((item.source == .brushOCR ? PopMarkedText.highlighter : Color.accentColor).opacity(0.1))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(item.source == .brushOCR ? PopMarkedText.highlighter : Color.accentColor).frame(width: 3)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
 
                 // OCR results keep the smeared region so the user can verify what was read.
                 if let fallback = item.fallbackImageURL {
@@ -748,6 +748,17 @@ public struct CaptureHistoryBrowserView: View {
         }
         .buttonStyle(PopSecondaryButtonStyle())
         .controlSize(.small)
+    }
+
+    /// Icon only: five labels do not fit under the picture, and cut-off words say less than an icon with a tip.
+    private func previewIcon(_ title: String, symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            PopIconView(symbol, size: 14, color: role == .destructive ? .red : .primary)
+        }
+        .buttonStyle(PopSecondaryButtonStyle())
+        .controlSize(.small)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     // MARK: Footer (hints / status / batch bar)
@@ -1046,39 +1057,21 @@ private struct HistoryRowView: View {
     @State private var isHovered = false
 
     var body: some View {
-        let showCheckbox = isHovered || hasAnySelection
-        let primary: Color = isFocused ? .white : .primary
-        let secondary: Color = isFocused ? .white.opacity(0.8) : .secondary
+        let secondary = Color.secondary
 
-        HStack(alignment: expandedRows ? .top : .center, spacing: 8) {
-            Button(action: onToggleCheck) {
-                Group {
-                    if let number = selectionNumber {
-                        Text("\(number)")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(isFocused ? Color.accentColor : .white)
-                            .frame(width: 16, height: 16)
-                            .background(isFocused ? Color.white : Color.accentColor, in: Circle())
-                    } else {
-                        PopIconView(isChecked ? "circle-check" : "circle", size: 15,
-                                    color: isChecked ? (isFocused ? .white : .accentColor) : secondary.opacity(0.7))
-                    }
+        HStack(alignment: expandedRows ? .top : .center, spacing: 10) {
+            HistoryThumbnail(item: item, imageKey: imageKey, side: expandedRows ? 56 : 36)
+                // On the picture's corner, and only when it is of use: a column of empty circles reads as a to-do list.
+                .overlay(alignment: .topLeading) {
+                    if isHovered || hasAnySelection { checkbox.offset(x: -7, y: -7) }
                 }
-                .frame(width: 20, height: 20)
-            }
-            .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
-            .opacity(showCheckbox || selectionNumber != nil ? 1 : 0.3)
-            .accessibilityLabel(L("Select", "选择"))
-            .help(L("Select (⌘-click to multi-select · ⇧-click for range)", "选择（⌘ 点击多选 · ⇧ 点击连选）"))
-
-            HistoryThumbnail(item: item, imageKey: imageKey, side: expandedRows ? 56 : 36, onAccent: isFocused)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(expandedRows ? indexEntry.expandedTitle : indexEntry.listTitle)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(primary)
+                    .foregroundStyle(.primary)
                     .lineLimit(expandedRows ? 6 : 2)
+                    .accessibilityAction(named: L("Select", "选择"), onToggleCheck)
                 Text(imageMatch.map { L("Text in image: \($0)", "图中文字：\($0)") } ?? indexEntry.metaLine)
                     .font(.system(size: 11))
                     .foregroundStyle(secondary)
@@ -1105,7 +1098,7 @@ private struct HistoryRowView: View {
             } else {
                 Text(item.timestamp.historyRelativeLabel)
                     .font(.system(size: 11))
-                    .foregroundStyle(isFocused ? .white.opacity(0.8) : Color.secondary.opacity(0.7))
+                    .foregroundStyle(secondary.opacity(0.8))
                     .monospacedDigit()
             }
         }
@@ -1150,8 +1143,32 @@ private struct HistoryRowView: View {
         }
     }
 
+    private var checkbox: some View {
+        Button(action: onToggleCheck) {
+            Group {
+                if let number = selectionNumber {
+                    Text("\(number)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(Color.accentColor, in: Circle())
+                } else {
+                    PopIconView(isChecked ? "circle-check" : "circle", size: 15, color: isChecked ? .popAccent : Color.primary.opacity(0.55))
+                        .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
+        .accessibilityLabel(L("Select", "选择"))
+        .help(L("Select (⌘-click to multi-select · ⇧-click for range)", "选择（⌘ 点击多选 · ⇧ 点击连选）"))
+    }
+
+    /// Same tint as selected text, like the other lists: the picture and the app icon keep their own colours.
     private var rowFill: Color {
-        if isFocused { return Color.accentColor }
+        if isFocused { return Color.accentColor.opacity(0.2) }
         if isChecked { return Color.accentColor.opacity(0.10) }
         if isHovered { return Color.primary.opacity(0.06) }
         return .clear
@@ -1188,26 +1205,30 @@ private struct HistoryChromeModifier: ViewModifier {
 
 // MARK: - Async Thumbnails & Previews (Zero Main-Thread Image Decode + Transparent Decryption)
 
-private struct HistoryThumbnail: View {
+struct HistoryThumbnail: View {
     let item: CapturePayload
     let imageKey: SymmetricKey?
     var side: CGFloat = 36
-    var onAccent = false
     @State private var image: NSImage?
 
+    /// What was captured, seen at a glance: the picture, the colour itself, or the app the words came from.
     var body: some View {
         let url = item.primaryKind == .image ? item.imageURL : nil
         ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(onAccent ? Color.white.opacity(0.18) : Color.primary.opacity(0.06))
             if let image {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+            } else if url == nil, let color = item.historyColor {
+                Rectangle().fill(color)
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
+            } else if url == nil, let icon = PopSourceAppIcon.image(for: item.sourceBundleID) {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 32, height: 32)
             } else {
+                Rectangle().fill(Color.primary.opacity(0.06))
                 Image(systemName: item.historyKindSymbol)
                     .font(.system(size: 13))
-                    .foregroundStyle(onAccent ? Color.white : Color.secondary)
+                    .foregroundStyle(Color.secondary)
             }
         }
         .frame(width: side, height: side)
@@ -1367,6 +1388,12 @@ private struct HistoryKeyEventMonitor: NSViewRepresentable {
 extension CapturePayload {
     var historyKindLabel: String {
         HistoryItemIndex.kindLabel(for: self)
+    }
+
+    /// The colour, when the whole text is one colour value.
+    var historyColor: Color? {
+        guard primaryKind == .text, let text, text.utf8.count <= 64, let c = SmartContentDetector.detectColor(text) else { return nil }
+        return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a)
     }
 
     var historyKindSymbol: String {

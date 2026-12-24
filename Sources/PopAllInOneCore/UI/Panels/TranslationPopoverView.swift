@@ -460,14 +460,14 @@ public struct TranslationPopoverView: View {
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.popAccent)
                 .help(L("Switch Engine · ⌘R translates again", "切换引擎 · ⌘R 重新翻译"))
             }
 
             Button {
                 vm.isPinned.toggle()
             } label: {
-                PopIconView("pin", size: 13, color: vm.isPinned ? Color.accentColor : fg.opacity(0.55))
+                PopIconView("pin", size: 13, color: vm.isPinned ? .popAccent : fg.opacity(0.55))
                     .frame(width: 24, height: 24)
                     .background(vm.isPinned ? Color.accentColor.opacity(0.14) : Color.clear, in: Circle())
             }
@@ -475,16 +475,10 @@ public struct TranslationPopoverView: View {
             .accessibilityLabel(vm.isPinned ? L("Unpin Translation Panel", "取消固定翻译窗") : L("Pin Translation Panel", "固定翻译窗"))
             .help(vm.isPinned ? L("Unpin (⌘P)", "取消固定（⌘P）") : L("Pin: stays open when you click elsewhere (⌘P)", "固定：点击别处不收起（⌘P）"))
 
-            Button {
+            PopCloseButton(label: L("Close Translation Panel", "关闭翻译窗")) {
                 vm.cancel()
                 onClose()
-            } label: {
-                PopIconView("x", size: 13, color: fg.opacity(0.55))
-                    .frame(width: 24, height: 24)
-                    .background(Color.primary.opacity(0.06), in: Circle())
             }
-            .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
-            .accessibilityLabel(L("Close Translation Panel", "关闭翻译窗"))
             .help(L("Close (⌘W)", "关闭（⌘W）"))
         }
     }
@@ -536,7 +530,7 @@ public struct TranslationPopoverView: View {
                             .foregroundStyle(fg.opacity(0.38))
                         Spacer()
                         Button(L("Translate ↩", "翻译 ↩")) { vm.runTranslation(settings: settings) }
-                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                             .font(.system(size: 12, weight: .medium))
                             .disabled(!canTranslate)
                             .opacity(canTranslate ? 1 : 0.4)

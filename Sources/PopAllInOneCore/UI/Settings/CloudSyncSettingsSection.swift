@@ -278,13 +278,13 @@ struct CloudSyncSettingsSection: View {
                     Button(L("Select All", "全部勾选")) {
                         selectAllSyncItems()
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 } else {
                     Button(L("Settings Only", "仅同步配置")) {
                         settings.iCloudSyncHistory = false
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 }
             }
@@ -369,7 +369,7 @@ struct CloudSyncSettingsSection: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        PopIconView(icon, size: 12, color: isOn.wrappedValue ? Color.accentColor : palette.mutedText)
+                        PopIconView(icon, size: 12, color: isOn.wrappedValue ? .popAccent : palette.mutedText)
                         Text(title)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(palette.primaryText)

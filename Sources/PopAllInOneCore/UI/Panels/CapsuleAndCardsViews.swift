@@ -859,7 +859,7 @@ private struct CapsuleActionButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        let fg = action.isContextualSpecial ? Color.accentColor : popForegroundColor(for: appearance)
+        let fg = action.isContextualSpecial ? Color.popAccent : popForegroundColor(for: appearance)
 
         Button(action: onTap) {
             HStack(spacing: 5) {
@@ -1127,18 +1127,18 @@ public struct SelectionAndOCRPopupView: View {
                 if let accumulatedCount {
                     Text(L("Appending · \(accumulatedCount) clips", "累加中 · \(accumulatedCount) 段"))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.popAccent)
                 }
                 if settings.activeOCRProvider.kind != .appleVision {
                     Text("· \(settings.activeOCRProvider.kind.shortLabel)")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.accentColor.opacity(0.85))
+                        .foregroundStyle(Color.popAccent.opacity(0.85))
                 }
 
                 Spacer(minLength: 4)
 
                 if isEditingOCR {
-                    headerButton("check", help: L("Done Editing (⌘↩)", "完成修改（⌘↩）"), tint: .accentColor) { finishEditing() }
+                    headerButton("check", help: L("Done Editing (⌘↩)", "完成修改（⌘↩）"), tint: .popAccent) { finishEditing() }
                         .keyboardShortcut(.return, modifiers: .command)
                 } else {
                     headerButton("special.join_lines_copy", help: L("Join Line Breaks (PDF columns / OCR unwrap)", "合并断行（PDF 双栏 / OCR 去换行）"), tint: fg.opacity(0.75)) {
@@ -1166,7 +1166,8 @@ public struct SelectionAndOCRPopupView: View {
                         headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
                     }
                 }
-                headerButton("x", help: L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), tint: fg.opacity(0.68), action: onClose)
+                PopCloseButton(label: L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), action: onClose)
+                    .popHoverTip(L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), appearance: settings.appearancePreset)
             }
             .padding(.horizontal, 12)
             .padding(.top, 9)
@@ -1781,13 +1782,7 @@ public struct TopImageFloatingCardView: View {
                 .accessibilityLabel(L("Float on Desktop", "钉在桌面"))
                 .popHoverTip(L("Float on Desktop: always-on-top reference image, draggable and translucent", "钉在桌面：置顶贴图，可拖动、半透明对照"), appearance: settings.appearancePreset)
 
-                Button(action: onExplicitClose) {
-                    PopIconView("x", size: 13, color: fg.opacity(0.68))
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.07), in: Circle())
-                }
-                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
-                .accessibilityLabel(L("Close Screenshot Card", "关闭截图卡片"))
+                PopCloseButton(label: L("Close Screenshot Card", "关闭截图卡片"), action: onExplicitClose)
                 .popHoverTip(L("Close Screenshot Card", "关闭截图卡片"), appearance: settings.appearancePreset)
             }
             .padding(.horizontal, 11)
@@ -1927,7 +1922,7 @@ public final class ToastHUDController {
     public func show(
         message: String,
         symbol: String = "checkmark.circle.fill",
-        tint: Color = .accentColor,
+        tint: Color = .popAccent,
         duration: TimeInterval = 2.4,
         aboveBrushOverlay: Bool = false
     ) {

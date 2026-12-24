@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import Vision
 import XCTest
@@ -8,8 +9,10 @@ import XCTest
 
 /// Photographs the app's own windows for popallin.one, on a picture of a desk so that their glass is the real one. Not a
 /// check: it runs only for `SITE_MEDIA=<folder> swift test --filter SiteMediaTests` (see web/tools/media/README.md), and
-/// the windows appear on screen for a moment. XCTest's settings are throwaway ones, so nothing of the maintainer's shows.
+/// the settings and review windows flash on screen. XCTest's settings are throwaway ones, so nothing of the maintainer's shows.
 final class SiteMediaTests: XCTestCase {
+    private var open: [NSWindow] = []
+    private let shots = DispatchGroup()
     private let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../web/public/media")
 
     @MainActor
@@ -21,6 +24,10 @@ final class SiteMediaTests: XCTestCase {
         try readPoster(to: out)
         for lang in [ResolvedLanguage.english, .simplifiedChinese] {
             try PopLocalization.withLanguage(lang) { try export(lang == .english ? "en" : "zh", to: out) }
+            let end = Date().addingTimeInterval(120)
+            while shots.wait(timeout: .now()) == .timedOut, Date() < end { spin(0.2) }
+            for window in open { window.close() } // the settings window is made anew in the next language
+            open = []
         }
     }
 
@@ -102,17 +109,20 @@ final class SiteMediaTests: XCTestCase {
         ))
         try panel(StreamingResultPopoverView(vm: ai, settings: settings, onRequestKeyWindow: {}, onClose: {}).padding(10), "ai-\(lang)", margin: 40, to: out)
 
-        let history = RecentCapturesStore(baseDirectory: temp.appendingPathComponent("History"))
-        let samples: [(CaptureSource, String?, CGImage?, String, Double)] = [
-            (.brushOCR, "kubectl rollout restart deployment/api -n staging", nil, L("Terminal", "终端"), 90_000),
-            (.brushLasso, nil, masked, "Safari", 5400),
-            (.brushOCR, "MOTOR CARAVANS\nCAMPFIRE PROGRAMS", nil, L("Preview", "预览"), 620),
-            (.brushLasso, nil, volcano, L("Preview", "预览"), 60)
+        let key = SymmetricKey(size: .bits256) // not the maintainer's Keychain
+        let history = RecentCapturesStore(baseDirectory: temp.appendingPathComponent("History"), indexKeyProvider: { key })
+        let samples: [(CaptureSource, String?, CGImage?, String, String, Double)] = [
+            (.mouseSelection, "#1F6FF5", nil, "Figma", "com.figma.Desktop", 180_000),
+            (.brushOCR, "kubectl rollout restart deployment/api -n staging", nil, L("Terminal", "终端"), "com.apple.Terminal", 90_000),
+            (.mouseSelection, foreign, nil, L("Mail", "邮件"), "com.apple.mail", 9200),
+            (.brushLasso, nil, masked, "Safari", "com.apple.Safari", 5400),
+            (.brushOCR, "MOTOR CARAVANS\nCAMPFIRE PROGRAMS", nil, L("Preview", "预览"), "com.apple.Preview", 620),
+            (.brushLasso, nil, volcano, L("Preview", "预览"), "com.apple.Preview", 60)
         ]
-        for (source, text, picture, app, ago) in samples {
+        for (source, text, picture, app, bundleID, ago) in samples {
             history.record(CapturePayload(
                 timestamp: Date().addingTimeInterval(-ago), source: source, text: text, imageURL: picture.map { history.saveCGImage($0, prefix: "lasso") } ?? nil,
-                imageSize: picture.map { CGSize(width: $0.width / 2, height: $0.height / 2) }, sourceAppName: app, anchorRectOnScreen: .zero, screenFrame: .zero
+                imageSize: picture.map { CGSize(width: $0.width / 2, height: $0.height / 2) }, sourceBundleID: bundleID, sourceAppName: app, anchorRectOnScreen: .zero, screenFrame: .zero
             ))
         }
         try panel(CaptureHistoryBrowserView(store: history, settings: settings, chrome: .floating).frame(width: 820, height: 520).padding(10), "history-\(lang)", margin: 36, wait: 2.5, to: out)
@@ -168,16 +178,13 @@ final class SiteMediaTests: XCTestCase {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = view
-        window.orderFrontRegardless()
         try photograph(window, name, margin: margin, wait: wait, to: out)
-        window.close()
     }
 
     @MainActor
     private func window(_ name: String, to out: URL, where isIt: (NSWindow) -> Bool) throws {
         let window = try XCTUnwrap(NSApp.windows.last { $0.isVisible && isIt($0) }, name)
         try photograph(window, name, margin: 48, wait: 0.8, to: out)
-        window.close()
     }
 
     @MainActor
@@ -192,26 +199,35 @@ final class SiteMediaTests: XCTestCase {
         let capture = unsafeBitCast(try XCTUnwrap(dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage")), to: Capture.self)
         let screen = try XCTUnwrap(NSScreen.screens.first)
         window.appearance = NSAppearance(named: .aqua)
-        window.level = .popUpMenu
+        // Under the wallpaper: nobody sees the pair, but the window server still draws the glass.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 10)
         spin(0.3) // a hosting controller sizes its window on the next turn of the run loop
         window.setFrameOrigin(CGPoint(x: screen.frame.midX - window.frame.width / 2, y: screen.frame.midY - window.frame.height / 2))
         let frame = window.frame.insetBy(dx: -margin, dy: -margin).integral
-        let desk = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let desk = NSWindow(contentRect: frame.insetBy(dx: -400, dy: -400), styleMask: .borderless, backing: .buffered, defer: false)
         desk.isReleasedWhenClosed = false
-        desk.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+        desk.level = window.level
+        desk.contentView?.wantsLayer = true
         let picture = CALayer()
+        picture.frame = CGRect(x: 400, y: 400, width: frame.width, height: frame.height)
         picture.contents = try image(media.appendingPathComponent("desk.webp"))
         picture.contentsGravity = .resizeAspectFill
-        desk.contentView?.wantsLayer = true
-        desk.contentView?.layer = picture
+        picture.masksToBounds = true
+        desk.contentView?.layer?.addSublayer(picture)
         desk.orderFrontRegardless()
+        desk.setFrame(frame.insetBy(dx: -400, dy: -400), display: true)
         window.orderFrontRegardless()
         spin(wait)
         // onScreenBelowWindow | includingWindow, bestResolution
         let area = CGRect(x: frame.minX, y: screen.frame.height - frame.maxY, width: frame.width, height: frame.height)
-        let shot = try XCTUnwrap(capture(area, 4 | 8, UInt32(window.windowNumber), 8)?.takeRetainedValue(), name)
-        try XCTUnwrap(NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])).write(to: out.appendingPathComponent("\(name).png"))
-        desk.close()
+        let number = UInt32(window.windowNumber), file = out.appendingPathComponent("\(name).png")
+        open += [window, desk]
+        // The capture service can take half a minute to answer, so ask for every picture at once.
+        DispatchQueue.global().async(group: shots) {
+            guard let shot = capture(area, 4 | 8, number, 8)?.takeRetainedValue() else { return print("no picture: \(name)") }
+            try? NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])?.write(to: file)
+        }
+        spin(0.3)
     }
 
     private func image(_ url: URL) throws -> CGImage {

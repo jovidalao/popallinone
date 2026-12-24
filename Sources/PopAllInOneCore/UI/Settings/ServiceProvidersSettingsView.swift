@@ -231,12 +231,12 @@ public struct ServiceProvidersSettingsTab: View {
                             navigate(to: nil)
                         } label: {
                             HStack(spacing: 4) {
-                                PopIconView("chevron-left", size: 12, color: .accentColor)
+                                PopIconView("chevron-left", size: 12, color: .popAccent)
                                 Text(L("AI & Services", "AI 与服务"))
                                     .font(.system(size: 13, weight: .medium))
                             }
                         }
-                        .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                         .keyboardShortcut(.escape, modifiers: [])
 
                         Spacer()
@@ -280,7 +280,7 @@ public struct ServiceProvidersSettingsTab: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(spacing: 8) {
-                                        PopIconView(tab.icon, size: 16, color: .accentColor)
+                                        PopIconView(tab.icon, size: 16, color: .popAccent)
                                         Text(tab.title)
                                             .font(.system(size: 14, weight: .semibold))
                                             .foregroundStyle(palette.primaryText)
@@ -572,7 +572,7 @@ private struct ProviderHintBox: View {
             Spacer(minLength: 4)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
             }
         }
@@ -969,7 +969,7 @@ private struct OCRProvidersSection: View {
                                     pathRev = LoginShellPathResolver.shared.revision
                                 }
                             }
-                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                             .font(.system(size: 11, weight: .medium))
                         }
                     }
@@ -1437,7 +1437,7 @@ private struct TranslationProvidersSection: View {
                                 provider.customPrompt.wrappedValue = p.linkedModel == TranslationProviderConfig.hyMTModel
                                     ? TranslationProviderConfig.hyMTPrompt : TranslationProviderConfig.defaultCustomPrompt
                             }
-                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                             .font(.system(size: 11, weight: .medium))
                         }
                     }
@@ -3195,7 +3195,7 @@ private struct AIProvidersSection: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        PopIconView(prompt.symbolName, size: 14, color: .accentColor)
+                        PopIconView(prompt.symbolName, size: 14, color: .popAccent)
                             .frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -3255,7 +3255,7 @@ private struct AIProvidersSection: View {
                                             Button(L("Reset", "恢复默认")) {
                                                 prompt.promptTemplate = shipped.promptTemplate
                                             }
-                                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                             .font(.system(size: 11, weight: .medium))
                                         }
                                     }
@@ -3702,7 +3702,7 @@ private struct TTSProvidersSection: View {
                             .frame(width: 44, alignment: .leading)
                         if abs(p.speechRate - 0.50) > 0.01 {
                             Button(L("Reset 1.0x", "重置 1.0x")) { provider.speechRate.wrappedValue = 0.50 }
-                                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                 .font(.system(size: 11, weight: .medium))
                         }
                         Spacer()
@@ -3911,7 +3911,7 @@ private struct NoteIntegrationsSection: View {
 
                             Image(systemName: target.kind.symbolName)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(target.isEnabled ? Color.accentColor : palette.mutedText)
+                                .foregroundStyle(target.isEnabled ? Color.popAccent : palette.mutedText)
                                 .frame(width: 18)
 
                             VStack(alignment: .leading, spacing: 2) {

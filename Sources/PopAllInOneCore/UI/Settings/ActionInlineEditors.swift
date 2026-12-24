@@ -92,7 +92,7 @@ private struct EditorFooter: View {
             Button(link) {
                 SettingsWindowController.shared.open(tab: SettingsWindowController.providersTab, providerSubTab: subTab)
             }
-            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
             .font(.system(size: 12, weight: .medium))
         }
     }
@@ -291,7 +291,7 @@ struct AIActionEditor: View {
                 Label(L("New Prompt", "新建提示词"), systemImage: "plus")
                     .font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
             .padding(.top, 4)
         }
     }
@@ -351,7 +351,7 @@ struct AIActionEditor: View {
                         Spacer()
                         if let shipped, isEdited {
                             Button(L("Reset to Default", "恢复默认")) { restore(shipped) }
-                                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                                 .font(.system(size: 12))
                         }
                         if shipped == nil {

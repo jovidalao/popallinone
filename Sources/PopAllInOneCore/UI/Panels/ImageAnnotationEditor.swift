@@ -244,7 +244,7 @@ struct ImageAnnotationEditorView: View {
                     .environment(\.locale, Locale(identifier: "en")) // "Aa"; in Chinese the symbol is the word 格式
                 Text(tool.shortTitle).font(.system(size: 12, weight: .medium))
             }
-            .foregroundStyle(isOn ? Color.accentColor : fg.opacity(0.8))
+            .foregroundStyle(isOn ? Color.popAccent : fg.opacity(0.8))
             .padding(.horizontal, 8)
             .frame(height: 28)
             .background(isOn ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))

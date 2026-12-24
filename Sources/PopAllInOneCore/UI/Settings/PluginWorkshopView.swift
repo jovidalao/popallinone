@@ -67,7 +67,7 @@ struct PluginWorkshopTab: View {
     private func installPanel(palette: PopPalette) -> some View {
         PopSettingsGroup {
             HStack(spacing: 12) {
-                iconTile("kubai:download", color: .accentColor, palette: palette)
+                iconTile("kubai:download", color: .popAccent, palette: palette)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(isDropTargeted ? L("Drop to Review", "松开以审查插件") : L("Install Plugin", "安装插件"))
                         .font(.system(size: 14, weight: .semibold))
@@ -134,7 +134,7 @@ struct PluginWorkshopTab: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
-                    .font(.system(size: 16)).foregroundStyle(Color.accentColor)
+                    .font(.system(size: 16)).foregroundStyle(Color.popAccent)
                     .frame(width: 32, height: 32)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
@@ -228,7 +228,7 @@ struct PluginWorkshopTab: View {
                         .help(L("Shows the new source and permissions before anything changes", "更新前会先显示新版源码与权限"))
                 }
                 Button(L("Edit", "编辑")) { openStudio(code: plugin.rawSource, editing: plugin.id) }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                     .accessibilityLabel(L("Edit \(plugin.name)", "编辑 \(plugin.name)"))
 
@@ -979,7 +979,7 @@ private struct PluginStudioSheet: View {
                     Button(showAdvancedTrigger ? L("Hide", "收起") : L("Expand", "展开")) {
                         showAdvancedTrigger.toggle()
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 }
 
@@ -1057,7 +1057,7 @@ private struct PluginStudioSheet: View {
                     Button(showPackageMeta ? L("Hide", "收起") : L("Expand", "展开")) {
                         showPackageMeta.toggle()
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                 }
 
@@ -1184,7 +1184,7 @@ private struct PluginStudioSheet: View {
                             modeSwitchNotice = nil
                         }
                     }
-                    .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 11, weight: .medium))
 
                     Button {
@@ -1267,7 +1267,7 @@ private struct PluginStudioSheet: View {
                         Button(L("Choose Image…", "选择图片…")) {
                             pickTestImage()
                         }
-                        .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                         .font(.system(size: 12))
                         Spacer()
                     } else {
@@ -1313,10 +1313,10 @@ private struct PluginStudioSheet: View {
                             Button {
                                 NSWorkspace.shared.open(previewURL)
                             } label: {
-                                Label(L("Open in Browser", "在浏览器中打开"), kubai: "external-link", size: 12, color: .accentColor)
+                                Label(L("Open in Browser", "在浏览器中打开"), kubai: "external-link", size: 12, color: .popAccent)
                                     .font(.system(size: 12, weight: .medium))
                             }
-                            .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                            .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                         }
                         Spacer()
                         Button(L("Clear Output", "清空输出")) {
@@ -1341,7 +1341,7 @@ private struct PluginStudioSheet: View {
     private func sheetFooter(palette: PopPalette) -> some View {
         HStack(spacing: 10) {
             Button(L("Developer Guide", "开发文档")) { isShowingGuide = true }
-                .buttonStyle(PopInlineButtonStyle(tint: .accentColor))
+                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
 
             Button(L("Export…", "导出…")) {
                 if let plugin = parsedPlugin { exportPluginFile(plugin) }

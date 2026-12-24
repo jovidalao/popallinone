@@ -2,6 +2,21 @@ import SwiftUI
 import AppKit
 import KubaiIcons
 
+/// Icon of the app something came from; nil when it is not installed here.
+@MainActor
+enum PopSourceAppIcon {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(for bundleID: String?) -> NSImage? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let hit = cache[bundleID] { return hit }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        cache[bundleID] = icon
+        return icon
+    }
+}
+
 /// The packaged icon includes a macOS inset. Keep its visible tile in the 28 pt header slot.
 struct PopAppIcon: View {
     var body: some View {

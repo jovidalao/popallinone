@@ -14,14 +14,19 @@ public struct HistoryItemIndex: Sendable {
 
     public init(item: CapturePayload, imageText: String?) {
         let kindLabel = Self.kindLabel(for: item)
-        self.listTitle = Self.buildListTitle(for: item)
+        // A screenshot is named by the first words in it; "Screenshot" on every row tells nothing apart.
+        let imageHeading = item.primaryKind == .image ? Self.heading(ofImageText: imageText) : nil
+        self.listTitle = imageHeading ?? Self.buildListTitle(for: item)
         self.expandedTitle = Self.buildExpandedTitle(for: item, listTitle: self.listTitle)
         self.linkURL = Self.buildLinkURL(for: item)
 
-        var metaParts = [kindLabel]
+        var metaParts = item.primaryKind == .image && imageHeading == nil ? [] : [kindLabel] // no "Screenshot" twice
         if let app = item.sourceAppName, !app.isEmpty { metaParts.append(app) }
         if item.primaryKind == .text, let text = item.text {
             metaParts.append(L("\(text.count) chars", "\(text.count) 字"))
+        }
+        if item.primaryKind == .image, let size = item.imageSize, size.width >= 1 {
+            metaParts.append("\(Int(size.width))×\(Int(size.height))")
         }
         self.metaLine = metaParts.joined(separator: " · ")
 
@@ -103,6 +108,14 @@ public struct HistoryItemIndex: Sendable {
         }
         let trimmed = out.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? L("Empty", "空内容") : trimmed
+    }
+
+    /// The first line of recognized text with at least two letters or digits; noise such as "—" or "•" is skipped.
+    static func heading(ofImageText text: String?) -> String? {
+        text?.prefix(600).split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.filter { $0.isLetter || $0.isNumber }.count >= 2 }
+            .map { String($0.prefix(80)) }
     }
 
     static func buildExpandedTitle(for item: CapturePayload, listTitle: String) -> String {
