@@ -8,7 +8,7 @@ here = Path(__file__).parent
 out, web = here / "out", here / "../.."
 sizes = {}
 for lang in ("en", "zh"):
-    for shot, name in (("ai", "ai"), ("history", "history"), ("settings", "settings"), ("review", "review"), ("guide-2", "guide"), ("receipt", "receipt")):
+    for shot, name in (("history", "history"), ("settings", "settings"), ("review", "review"), ("guide-2", "guide"), ("receipt", "receipt")):
         image = Image.open(out / f"{shot}-{lang}.png").convert("RGB")
         image.save(web / f"public/media/{name}-{lang}.webp", quality=88, method=6)
         sizes[f"{name}-{lang}"] = image.size
