@@ -628,22 +628,6 @@ public struct CaptureHistoryBrowserView: View {
             let isStarred = store.isStarred(item.id)
             let entry = store.indexEntry(for: item)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    PopStatusPill(item.historyKindLabel, tone: .accent)
-                    if isStarred {
-                        PopStatusPill(L("Pinned", "置顶"), tone: .warning)
-                    }
-                    Spacer()
-                    Text(
-                        item.timestamp.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .standard)
-                                .locale(settings.effectiveLocale)
-                        )
-                    )
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-
                 previewBody(item)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
@@ -659,9 +643,21 @@ public struct CaptureHistoryBrowserView: View {
                     }
                 }
 
-                Text(entry.detailLine)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(entry.metaLine)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(
+                        item.timestamp.formatted(
+                            Date.FormatStyle(date: .abbreviated, time: .standard)
+                                .locale(settings.effectiveLocale)
+                        )
+                    )
+                    .fixedSize()
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
 
                 HStack(spacing: 6) {
                     previewButton(L("Open", "打开"), symbol: "external-link") { CaptureHistoryActions.open(item, store: store) }
@@ -719,15 +715,7 @@ public struct CaptureHistoryBrowserView: View {
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
                 }
-                // Marked the way it was picked: blue for a selection, highlighter for Screen Brush.
-                .background((item.source == .brushOCR ? PopMarkedText.highlighter : Color.accentColor).opacity(0.1))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(item.source == .brushOCR ? PopMarkedText.highlighter : Color.accentColor).frame(width: 3)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
 
                 // OCR results keep the smeared region so the user can verify what was read.
                 if let fallback = item.fallbackImageURL {
@@ -1059,7 +1047,7 @@ private struct HistoryRowView: View {
         let secondary = Color.secondary
 
         HStack(alignment: expandedRows ? .top : .center, spacing: 10) {
-            HistoryThumbnail(item: item, imageKey: imageKey, side: expandedRows ? 56 : 36)
+            HistoryThumbnail(item: item, imageKey: imageKey, side: expandedRows ? 56 : 28)
                 // On the picture's corner, and only when it is of use: a column of empty circles reads as a to-do list.
                 .overlay(alignment: .topLeading) {
                     if isHovered || hasAnySelection { checkbox.offset(x: -7, y: -7) }
@@ -1069,12 +1057,16 @@ private struct HistoryRowView: View {
                 Text(expandedRows ? indexEntry.expandedTitle : indexEntry.listTitle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
-                    .lineLimit(expandedRows ? 6 : 2)
+                    .lineLimit(expandedRows ? 6 : 1)
+                    .accessibilityValue(indexEntry.metaLine)
                     .accessibilityAction(named: L("Select", "选择"), onToggleCheck)
-                Text(imageMatch.map { L("Text in image: \($0)", "图中文字：\($0)") } ?? indexEntry.metaLine)
-                    .font(.system(size: 11))
-                    .foregroundStyle(secondary)
-                    .lineLimit(1)
+                // The preview beside the list has the details, so a compact row is only a name to pick by.
+                if expandedRows || imageMatch != nil {
+                    Text(imageMatch.map { L("Text in image: \($0)", "图中文字：\($0)") } ?? indexEntry.metaLine)
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                }
             }
 
             Spacer(minLength: 4)
@@ -1222,7 +1214,7 @@ struct HistoryThumbnail: View {
                 Rectangle().fill(color)
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
             } else if url == nil, let icon = PopSourceAppIcon.image(for: item.sourceBundleID) {
-                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 32, height: 32)
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: min(32, side), height: min(32, side))
             } else {
                 Rectangle().fill(Color.primary.opacity(0.06))
                 Image(systemName: item.historyKindSymbol)
@@ -1385,10 +1377,6 @@ private struct HistoryKeyEventMonitor: NSViewRepresentable {
 // MARK: - Display Helpers
 
 extension CapturePayload {
-    var historyKindLabel: String {
-        HistoryItemIndex.kindLabel(for: self)
-    }
-
     /// The colour, when the whole text is one colour value.
     var historyColor: Color? {
         guard primaryKind == .text, let text, text.utf8.count <= 64, let c = SmartContentDetector.detectColor(text) else { return nil }
@@ -1417,23 +1405,6 @@ extension CapturePayload {
     /// A text item that is one link, or a screenshot whose QR code is a web link.
     var historyLinkURL: URL? {
         HistoryItemIndex.buildLinkURL(for: self)
-    }
-
-    var historyMetaLine: String {
-        var parts = [historyKindLabel]
-        if let app = sourceAppName, !app.isEmpty { parts.append(app) }
-        if primaryKind == .text, let text { parts.append(L("\(text.count) chars", "\(text.count) 字")) }
-        return parts.joined(separator: " · ")
-    }
-
-    var historyDetailLine: String {
-        var parts: [String] = []
-        if let app = sourceAppName, !app.isEmpty { parts.append(L("From: \(app)", "来源：\(app)")) }
-        if primaryKind != .image, let text {
-            let lines = max(1, text.split(whereSeparator: \.isNewline).count)
-            parts.append(L("\(text.count) chars · \(lines) lines", "\(text.count) 字 · \(lines) 行"))
-        }
-        return parts.joined(separator: L("  ·  ", "　"))
     }
 }
 
