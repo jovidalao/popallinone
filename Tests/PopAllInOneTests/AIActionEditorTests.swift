@@ -51,10 +51,21 @@ final class AIActionEditorTests: XCTestCase {
         XCTAssertEqual(AIOperationMenu.prompt(id: "ai.proofread", userPrompts: [], overrides: overrides)?.promptTemplate, "只改错别字：{{input}}")
         let shippedShorten = CustomPromptAction.builtinAIOperations.first { $0.id == "ai.shorten" }?.promptTemplate
         XCTAssertEqual(AIOperationMenu.prompt(id: "ai.shorten", userPrompts: [], overrides: overrides)?.promptTemplate, shippedShorten, "a blank edit never runs an empty prompt")
-        // The user's own entry with a shipped id (AI 翻译 and co.) still wins over everything.
-        var own = CustomPromptAction.translate
+        // The user's own entry with a shipped id (润色 and co.) still wins over everything.
+        var own = CustomPromptAction.polish
         own.promptTemplate = "译成日文：{{input}}"
         XCTAssertEqual(AIOperationMenu.prompt(id: own.id, userPrompts: [own], overrides: [own.id: "x"])?.promptTemplate, "译成日文：{{input}}")
+    }
+
+    @MainActor
+    func testTheFormerAITranslateLeavesSavedSettings() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopAITranslate_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = AppSettings(customDirectory: dir)
+        let old = CustomPromptAction(id: "prompt.translate", title: "AI 翻译", symbolName: "character.bubble", supportedKinds: [.text], promptTemplate: "{{input}}")
+        settings.promptActions = [old, .polish, .polish]
+        settings.saveImmediately()
+        XCTAssertEqual(AppSettings(customDirectory: dir).promptActions.map(\.id), ["prompt.polish"])
     }
 
     func testEverySituationEntryIsAShippedOperation() {

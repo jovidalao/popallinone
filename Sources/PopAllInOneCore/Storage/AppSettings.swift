@@ -584,8 +584,7 @@ public final class AppSettings: ObservableObject {
         }
         self.apiProviders = apis
         self.activeAPIProviderID = loaded.activeAPIProviderID
-        var seenPromptIDs: Set<String> = []
-        self.promptActions = loaded.promptActions.filter { seenPromptIDs.insert($0.id).inserted }
+        self.promptActions = CustomPromptAction.cleaned(loaded.promptActions)
         var seenFolderIDs: Set<String> = []
         self.actionFolders = loaded.actionFolders.filter { seenFolderIDs.insert($0.id).inserted }
         self.keepPastedTextOnClipboard = loaded.keepPastedTextOnClipboard
@@ -1174,8 +1173,7 @@ public final class AppSettings: ObservableObject {
         self.cliConfigs = sanitizedCLIs
         self.apiProviders = sanitizedAPIs
         self.activeAPIProviderID = activeAPI
-        var seenPromptIDs: Set<String> = []
-        self.promptActions = loaded.promptActions.filter { seenPromptIDs.insert($0.id).inserted } // duplicate IDs trap the capsule
+        self.promptActions = CustomPromptAction.cleaned(loaded.promptActions)
         var seenFolderIDs: Set<String> = []
         self.actionFolders = loaded.actionFolders.filter { seenFolderIDs.insert($0.id).inserted }
         self.keepPastedTextOnClipboard = loaded.keepPastedTextOnClipboard

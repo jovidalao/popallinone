@@ -988,7 +988,6 @@ public struct CustomPromptAction: Codable, Identifiable, Equatable {
     }
 
     private static let builtInTitleTable: [String: (en: String, zh: String, knownDefaults: Set<String>)] = [
-        "prompt.translate": ("AI Translate", "AI 翻译", ["AI Translate", "AI 翻译"]),
         "prompt.polish": ("Polish", "润色", ["Polish", "Polish Text", "润色", "润色文本"]),
         "prompt.explain_image": ("Analyze Image", "识图解析", ["Analyze Image", "AI 识图解析", "识图解析"]),
         "ai.proofread": ("Proofread", "纠错", ["Proofread", "纠错"]),
@@ -1000,20 +999,6 @@ public struct CustomPromptAction: Codable, Identifiable, Equatable {
         "ai.reply": ("Draft Reply", "起草回复", ["Draft Reply", "起草回复"]),
         "ai.image_to_markdown": ("Extract Text & Tables", "提取文字与表格", ["Extract Text & Tables", "提取文字与表格"])
     ]
-
-    public static var translate: CustomPromptAction {
-        CustomPromptAction(
-            id: "prompt.translate",
-            title: L("AI Translate", "AI 翻译"),
-            symbolName: "character.bubble",
-            supportedKinds: [.text],
-            promptTemplate: L(
-                "Translate the following text between English and Simplified Chinese (if it is in another language, translate it into English). Output only the translation with no extra commentary:\n\n{{input}}",
-                "请将以下内容在中文与地道英文之间互译（若为其他外语则译为中文），只输出译文，不要额外解释：\n\n{{input}}"
-            ),
-            pinToPrimaryBar: false
-        )
-    }
 
     public static var polish: CustomPromptAction {
         CustomPromptAction(
@@ -1043,10 +1028,16 @@ public struct CustomPromptAction: Codable, Identifiable, Equatable {
         )
     }
 
-    public static var defaultPrompts: [CustomPromptAction] { [translate, polish, explainImage] }
+    public static var defaultPrompts: [CustomPromptAction] { [polish, explainImage] }
+
+    /// Saved prompts without duplicate IDs, which trap the capsule, and without the former AI Translate: Translate has AI engines.
+    static func cleaned(_ saved: [CustomPromptAction]) -> [CustomPromptAction] {
+        var seen: Set = ["prompt.translate"]
+        return saved.filter { seen.insert($0.id).inserted }
+    }
 
     /// Shipped operations listed under Common in the AI button's hover menu. Not persisted, so templates stay localized;
-    /// a user prompt with the same id (the three defaults above) replaces the shipped one.
+    /// a user prompt with the same id (the two defaults above) replaces the shipped one.
     public static var builtinAIOperations: [CustomPromptAction] {
         [
             polish,
@@ -1059,7 +1050,6 @@ public struct CustomPromptAction: Codable, Identifiable, Equatable {
                     "请修正以下文本中的错别字、语法与标点错误，不改变原意、语气与语种，直接输出修正后的全文："
                 )
             ),
-            translate,
             builtin(
                 "ai.summarize",
                 L("Summarize", "总结要点"),

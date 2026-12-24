@@ -2295,8 +2295,6 @@ extension AppSettings {
                 sanitizedAPIs.append(p)
             }
 
-            var seenPrompts: Set<String> = []
-            let dedupedPrompts = ai.promptActions.filter { seenPrompts.insert($0.id).inserted }
             nextAI = (
                 ai.preferredAIRoute,
                 ai.preferredDesktopAIAppID,
@@ -2309,7 +2307,7 @@ extension AppSettings {
                 sanitizedCLIs,
                 sanitizedAPIs,
                 activeAPI,
-                dedupedPrompts
+                CustomPromptAction.cleaned(ai.promptActions)
             )
         }
 
