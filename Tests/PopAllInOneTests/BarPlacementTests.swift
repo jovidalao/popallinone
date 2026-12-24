@@ -264,7 +264,11 @@ final class BarPlacementTests: XCTestCase {
         XCTAssertGreaterThan(slow.seen[0], anchor.maxY)
         XCTAssertLessThan(try XCTUnwrap(slow.seen.last), anchor.minY)
         XCTAssertEqual(slow.seen, slow.seen.sorted(by: >), "one way only")
-        XCTAssertGreaterThan(slow.seen.count, 5, "\(slow.seen)")
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertEqual(slow.seen.count, 2, "\(slow.seen)")
+        } else {
+            XCTAssertGreaterThan(slow.seen.count, 5, "\(slow.seen)")
+        }
     }
 
     /// Real mouse events through the bar's own window: `•••` is a handle when the pointer moves and a button when it does not.
