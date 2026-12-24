@@ -162,7 +162,8 @@ public struct PopTactileButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         Group {
             if let hoverShape {
-                configuration.label.popHoverHighlight(hoverShape)
+                // Without a content shape only the drawn pixels answer, not the empty margin around an icon.
+                configuration.label.contentShape(hoverShape).popHoverHighlight(hoverShape)
             } else {
                 configuration.label
             }
@@ -476,12 +477,12 @@ private struct PopCheckboxControl: View {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                 }
+                .contentShape(Rectangle())
             } else {
                 box
             }
         }
         .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .opacity(isEnabled ? 1 : 0.42)
         .onHover { isHovered = $0 }
         .accessibilityValue(configuration.isOn ? L("Checked", "已勾选") : L("Unchecked", "未勾选"))
