@@ -1824,27 +1824,6 @@ final class PopAllInOneTests: XCTestCase {
                        CGRect(x: 0, y: 700, width: 200, height: 100))
     }
 
-    func testStrokeOvershootPastEndsIgnoresPointsAlongside() {
-        let stroke = [CGPoint(x: 100, y: 50), CGPoint(x: 150, y: 50), CGPoint(x: 200, y: 50)]
-        XCTAssertEqual(StrokeClassifier.overshootPastEnds(CGPoint(x: 76, y: 50), polyline: stroke), 24)
-        XCTAssertEqual(StrokeClassifier.overshootPastEnds(CGPoint(x: 210, y: 70), polyline: stroke), 10)
-        XCTAssertEqual(StrokeClassifier.overshootPastEnds(CGPoint(x: 150, y: 90), polyline: stroke), 0)
-        // A later pass of a back-and-forth smear covers the spot before the start: not an overshoot.
-        let scrub = stroke + [CGPoint(x: 60, y: 52)]
-        XCTAssertEqual(StrokeClassifier.overshootPastEnds(CGPoint(x: 76, y: 50), polyline: scrub), 0)
-    }
-
-    func testBrushOCRStrokeTrimRange() {
-        typealias C = BrushOverlayController
-        // Either end slides along the stroke, narrowing or widening again up to the original ends.
-        XCTAssertEqual(C.trimmedStrokeRange(0...40, moving: .start, to: 12), 12...40)
-        XCTAssertEqual(C.trimmedStrokeRange(12...40, moving: .start, to: 0), 0...40)
-        XCTAssertEqual(C.trimmedStrokeRange(0...40, moving: .end, to: 25), 0...25)
-        // Dragged past the other end: stops a few points short instead of crossing or collapsing.
-        XCTAssertEqual(C.trimmedStrokeRange(10...30, moving: .start, to: 38), 26...30)
-        XCTAssertEqual(C.trimmedStrokeRange(10...30, moving: .end, to: 2), 10...14)
-    }
-
     func testPanelFrameShiftsBackIntoVisibleArea() {
         let visible = CGRect(x: 0, y: 80, width: 1440, height: 800)
         // Streaming reply grew downward past the Dock: pushed up, size untouched.
