@@ -397,7 +397,6 @@ public struct AIOperationMenu: Equatable {
     public static var situationGroups: [(title: String, items: [(id: String, when: String?)])] {
         [
             (L("Direct on AI Button", "AI 按钮直接执行"), [
-                ("prompt.translate", L("Foreign-language text", "外语内容")),
                 ("ai.explain", L("Code, errors, or single words", "代码、报错或单词"))
             ]),
             (L("Suggested by Context", "按内容推荐"), [
@@ -458,7 +457,6 @@ public struct AIOperationMenu: Equatable {
     static func suggestedID(kind: PayloadKind, analysis: SmartContentAnalysis) -> String? {
         guard kind == .text else { return nil }
         if analysis.isCodeOrError || analysis.singleLookupWord != nil { return "ai.explain" }
-        if analysis.isForeignToSystemLocale { return "prompt.translate" }
         return nil
     }
 
@@ -467,9 +465,8 @@ public struct AIOperationMenu: Equatable {
         guard kind == .text else { return ["prompt.explain_image", "ai.image_to_markdown"] }
         if analysis.isCodeOrError { return ["ai.explain"] }
 
+        if analysis.singleLookupWord != nil { return ["ai.explain"] }
         var ids: [String] = []
-        if analysis.isForeignToSystemLocale { ids.append("prompt.translate") }
-        if analysis.singleLookupWord != nil { return ids + ["ai.explain"] }
         let length = text?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0
         if isEditable && length >= 10 { ids += ["prompt.polish", "ai.proofread"] }
         if !isEditable && appCategory == .chatOrMail { ids.append("ai.reply") }
