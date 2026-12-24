@@ -11,6 +11,8 @@ public final class SettingsWindowController: ObservableObject {
     @Published public var selectedTab: Int = SettingsWindowController.generalTab
     @Published public var preloadedPluginDraft: String?
     @Published public var requestedProviderSubTab: ServiceProvidersSettingsTab.SubTab?
+    /// Whether the iCloud card in General is unfolded; set before switching there to land on its details.
+    @Published var showsCloudSyncDetails = false
 
     private var window: NSWindow?
     private var closeObserver: NSObjectProtocol?
@@ -36,7 +38,8 @@ public final class SettingsWindowController: ObservableObject {
     public nonisolated static let historyTab = 6
     public nonisolated static let shortcutsTab = 7
     public nonisolated static let agentsTab = 8
-    public nonisolated static let lastTab = 8
+    public nonisolated static let aboutTab = 9
+    public nonisolated static let lastTab = 9
 
     private init() {}
 
@@ -99,7 +102,7 @@ public final class SettingsWindowController: ObservableObject {
         win.toolbar = NSToolbar()
         win.toolbarStyle = .unifiedCompact
         win.isMovableByWindowBackground = true
-        win.minSize = CGSize(width: 840, height: 580)
+        win.minSize = CGSize(width: 840, height: 620)
         win.contentViewController = NSHostingController(rootView: rootView)
         win.setContentSize(NSSize(width: 920, height: 660))
         win.center()
@@ -167,20 +170,24 @@ internal struct SettingsMainView: View {
                 SidebarItem(index: SettingsWindowController.historyTab, title: L("History", "历史记录"), iconKey: "history"),
                 SidebarItem(index: SettingsWindowController.workshopTab, title: L("Plugins", "插件"), iconKey: "puzzle"),
                 SidebarItem(index: SettingsWindowController.agentsTab, title: L("AI Agents", "AI 助手接入"), iconKey: "bot")
+            ],
+            [
+                SidebarItem(index: SettingsWindowController.aboutTab, title: L("About", "关于"), iconKey: "info")
             ]
         ]
     }
 
     /// ⌘F settings search: every setting a user might hunt for, mapped to its authoritative tab.
     private var searchIndex: [(title: String, keywords: String, tab: Int, sub: ServiceProvidersSettingsTab.SubTab?)] {
-        (AppUpdater.shared.isAvailable ? [(L("Updates", "软件更新"), "升级 新版本 update version", SettingsWindowController.generalTab, nil)] : []) + [
+        [
             (L("Launch at Login", "登录时自动启动"), "开机 自启 login startup", SettingsWindowController.generalTab, nil),
             (L("Language", "界面语言"), "language english chinese 中文 英文 语言 i18n locale", SettingsWindowController.generalTab, nil),
             (L("Floating Panel Theme", "悬浮窗主题"), "主题 外观 浅色 深色 跟随系统 theme appearance light dark system", SettingsWindowController.generalTab, nil),
             (L("System Permissions", "系统权限"), "辅助功能 系统与App保护覆盖 设备控制和数据访问 屏幕录制 录屏 accessibility system app protection override device control screen recording", SettingsWindowController.generalTab, nil),
             (L("iCloud Sync", "iCloud 同步"), "icloud sync 同步 云盘 多设备 AI 配置 API 密钥 服务商 动作栏 快捷键 划词 画笔 外观 插件 历史 密钥 口令 端到端", SettingsWindowController.generalTab, nil),
             (L("Configuration & Plugin Backup", "配置与插件备份"), "backup json export import 迁移 导入 导出", SettingsWindowController.generalTab, nil),
-            (L("Selection Diagnostics", "取词诊断"), "耗时 捕获诊断 diagnostics latency debug 调试", SettingsWindowController.generalTab, nil),
+            (L("Selection Diagnostics", "取词诊断"), "耗时 捕获诊断 diagnostics latency debug 调试", SettingsWindowController.aboutTab, nil),
+            (L("Welcome Guide", "新手引导"), "onboarding guide tutorial help 教程 引导 帮助 入门", SettingsWindowController.aboutTab, nil),
             (L("Show Action Bar on Text Selection", "划选文字自动弹出动作栏"), "划词 动作栏 胶囊 popup selection action bar", SettingsWindowController.selectionTab, nil),
             (L("Double-Press ⌘C to Show Action Bar", "连按两次 ⌘C 弹出动作栏"), "copy double ⌘C 划词 动作栏", SettingsWindowController.selectionTab, nil),
             (L("Hold Key to Suppress Popup", "按住修饰键暂停弹出"), "suppress modifier hold 抑制 修饰键", SettingsWindowController.selectionTab, nil),
@@ -207,7 +214,9 @@ internal struct SettingsMainView: View {
             (L("Plugins", "插件"), "plugin workshop 插件工坊 PopClip 扩展 paio 安装 导入 导出 开发文档 发布 权限 沙盒 脚本", SettingsWindowController.workshopTab, nil),
             (L("Allow Local AI Agents to Connect", "允许本机 AI 助手接入"), "agent MCP 外部 AI 接口 权限 隐私 数据 popagent 命令行 开放", SettingsWindowController.agentsTab, nil),
             (L("Connect AI Coding Agents", "一键接入 AI 编程助手"), "agent skill MCP Claude Code Codex Grok Antigravity Gemini Muse Cursor", SettingsWindowController.agentsTab, nil),
-            (L("Add Instructions to AGENTS.md", "把用法写入项目 AGENTS.md"), "agent CLAUDE.md 规则 rules 项目", SettingsWindowController.agentsTab, nil)
+            (L("Add Instructions to AGENTS.md", "把用法写入项目 AGENTS.md"), "agent CLAUDE.md 规则 rules 项目", SettingsWindowController.agentsTab, nil),
+            (L("Updates", "软件更新"), "升级 新版本 检查更新 更新日志 update version changelog", SettingsWindowController.aboutTab, nil),
+            (L("About PopAllInOne", "关于 PopAllInOne"), "版本 官网 源代码 反馈 许可证 about version website github source feedback issue bug license", SettingsWindowController.aboutTab, nil)
         ]
     }
 
@@ -382,10 +391,10 @@ internal struct SettingsMainView: View {
                         switch controller.selectedTab {
                         case SettingsWindowController.generalTab:
                             GeneralSettingsTab(
+                                controller: controller,
                                 settings: settings,
                                 permissions: permissions,
                                 pluginStore: pluginStore,
-                                coordinator: coordinator,
                                 cloudSync: CloudSyncManager.shared
                             )
                         case SettingsWindowController.selectionTab:
@@ -404,6 +413,8 @@ internal struct SettingsMainView: View {
                             PluginWorkshopTab(controller: controller, settings: settings, pluginStore: pluginStore)
                         case SettingsWindowController.agentsTab:
                             AgentAccessSettingsTab(settings: settings, service: AgentAccessService.shared)
+                        case SettingsWindowController.aboutTab:
+                            AboutSettingsTab()
                         case SettingsWindowController.historyTab:
                             CaptureHistorySettingsTab(
                                 controller: controller,
@@ -415,10 +426,10 @@ internal struct SettingsMainView: View {
                             ShortcutsSettingsTab(settings: settings, hotKeys: hotKeys)
                         default:
                             GeneralSettingsTab(
+                                controller: controller,
                                 settings: settings,
                                 permissions: permissions,
                                 pluginStore: pluginStore,
-                                coordinator: coordinator,
                                 cloudSync: CloudSyncManager.shared
                             )
                         }
@@ -433,7 +444,7 @@ internal struct SettingsMainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.windowCanvas)
         }
-        .frame(minWidth: 840, idealWidth: 920, minHeight: 580, idealHeight: 660)
+        .frame(minWidth: 840, idealWidth: 920, minHeight: 620, idealHeight: 660)
         .environment(\.locale, settings.effectiveLocale)
         .ignoresSafeArea(.all, edges: .top)
         .onAppear {
@@ -443,6 +454,7 @@ internal struct SettingsMainView: View {
 
     private func openSearchResult(_ entry: (title: String, keywords: String, tab: Int, sub: ServiceProvidersSettingsTab.SubTab?)) {
         controller.selectedTab = entry.tab
+        if entry.title == L("iCloud Sync", "iCloud 同步") { controller.showsCloudSyncDetails = true }
         if let sub = entry.sub {
             controller.requestedProviderSubTab = sub
         }
@@ -559,20 +571,13 @@ private struct AppearancePresetThumbnail: View {
 // MARK: - Tab 0: 通用 (General, Appearance, Permissions & Maintenance)
 
 private struct GeneralSettingsTab: View {
-    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var controller: SettingsWindowController
     @ObservedObject var settings: AppSettings
-    @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject var permissions: PermissionManager
     @ObservedObject var pluginStore: PluginStore
-    @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var cloudSync: CloudSyncManager
 
-    @State private var showsDiagnostics = false
-    @State private var showsDiagnosticPreview = false
-
     var body: some View {
-        let palette = PopPalette(colorScheme: scheme)
-
         VStack(alignment: .leading, spacing: 22) {
             PopPageHeader(
                 title: L("General", "通用"),
@@ -593,26 +598,6 @@ private struct GeneralSettingsTab: View {
                         ))
                         .labelsHidden()
                         .toggleStyle(PopSwitchToggleStyle())
-                    }
-                }
-            }
-
-            if updater.isAvailable {
-                PopSettingsGroup(L("Updates", "软件更新")) {
-                    PopSettingsRow(
-                        L("Check for Updates Automatically", "自动检查更新"),
-                        subtitle: L("Once a day, from the project's GitHub releases", "每天检查一次，来源为本项目的 GitHub 发布页"),
-                        icon: "square.and.arrow.down",
-                        showDivider: false
-                    ) {
-                        HStack(spacing: 10) {
-                            Button(L("Check Now", "立即检查")) { updater.checkNow() }
-                                .buttonStyle(PopSecondaryButtonStyle())
-                                .controlSize(.small)
-                            Toggle(L("Check for Updates Automatically", "自动检查更新"), isOn: $updater.checksAutomatically)
-                                .labelsHidden()
-                                .toggleStyle(PopSwitchToggleStyle())
-                        }
                     }
                 }
             }
@@ -678,12 +663,14 @@ private struct GeneralSettingsTab: View {
                 }
             }
 
-            CloudSyncSettingsSection(settings: settings, cloudSync: cloudSync)
+            CloudSyncSettingsSection(settings: settings, cloudSync: cloudSync, showsDetails: $controller.showsCloudSyncDetails)
 
-            PopSettingsGroup(L("Data & Maintenance", "数据与维护")) {
+            PopSettingsGroup(L("Backup", "备份")) {
                 PopSettingsRow(
                     L("Configuration & Plugin Backup", "配置与插件备份"),
-                    subtitle: L("Export or import settings as JSON. Keychain API keys are never exported in plaintext.", "导出或导入 JSON 配置；钥匙串中的 API 密钥不会明文导出")
+                    subtitle: L("Export or import settings as JSON. Keychain API keys are never exported in plaintext.", "导出或导入 JSON 配置；钥匙串中的 API 密钥不会明文导出"),
+                    icon: "externaldrive",
+                    showDivider: false
                 ) {
                     HStack(spacing: 8) {
                         Button(L("Export Backup…", "导出备份…")) { exportBackup() }
@@ -692,74 +679,6 @@ private struct GeneralSettingsTab: View {
                         Button(L("Import Backup…", "导入备份…")) { importBackup() }
                             .buttonStyle(PopSecondaryButtonStyle())
                             .controlSize(.small)
-                    }
-                }
-
-                PopSettingsRow(L("Welcome Guide", "新手引导"), subtitle: L("Replay the interactive walkthrough for text selection and Screen Brush", "重新体验划词与屏幕画笔交互引导")) {
-                    Button(L("Open Guide", "打开引导")) {
-                        OnboardingWindowController.shared.show()
-                    }
-                    .buttonStyle(PopSecondaryButtonStyle())
-                    .controlSize(.small)
-                }
-
-                PopSettingsRow(
-                    L("Selection Diagnostics", "取词诊断"),
-                    subtitle: coordinator.lastDiagnostic.map { L("Latest: \($0.appName) · \($0.latencyMs) ms", "最近一次：\($0.appName) · \($0.latencyMs) ms") } ?? L("Inspect latency, editability, and detected content tags from your latest capture", "查看最近一次取词耗时、可编辑状态与内容识别标签"),
-                    showDivider: showsDiagnostics
-                ) {
-                    Button(showsDiagnostics ? L("Hide", "收起") : L("Inspect", "查看")) {
-                        showsDiagnostics.toggle()
-                    }
-                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                    .font(.system(size: 12, weight: .medium))
-                }
-
-                if showsDiagnostics {
-                    if let diag = coordinator.lastDiagnostic {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 8) {
-                                Text(diag.appName).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.primaryText)
-                                Text(diag.bundleID).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.mutedText)
-                                Spacer()
-                                PopStatusPill("\(diag.latencyMs) ms", tone: diag.latencyMs < 120 ? .success : .warning)
-                                PopStatusPill(diag.isEditable ? L("Editable", "可编辑框") : L("Read-Only", "只读选区"), tone: diag.isEditable ? .accent : .neutral)
-                            }
-                            HStack(spacing: 8) {
-                                Text(L("Detected:", "识别类型：")).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
-                                Text(diag.detectedTagSummary).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.popAccent)
-                            }
-                            HStack(spacing: 12) {
-                                Button(showsDiagnosticPreview ? L("Hide Text Snippet", "隐藏内容片段") : L("Show Text Snippet", "显示内容片段")) {
-                                    showsDiagnosticPreview.toggle()
-                                }
-                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                                .font(.system(size: 12))
-
-                                Button(L("Copy Diagnostics (No Content)", "复制诊断信息（不含内容）")) {
-                                    let pb = NSPasteboard.general
-                                    pb.clearContents()
-                                    pb.setString(coordinator.contentFreeDiagnosticsReport(), forType: .string)
-                                    ToastHUDController.shared.show(message: L("Copied diagnostics without selected text, OCR output, or screenshots", "已复制诊断信息（不含选中文字、OCR 结果或截图）"), symbol: "stethoscope")
-                                }
-                                .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                                .font(.system(size: 12))
-                            }
-                            if showsDiagnosticPreview {
-                                Text(L("Snippet: \(diag.textPreview)", "内容片段：\(diag.textPreview)"))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.secondaryText)
-                                    .lineLimit(2)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        .padding(16)
-                    } else {
-                        Text(L("Select text in any app or use Screen Brush to inspect capture latency and content detection details here.", "在任意应用中划选文字或使用屏幕画笔后，这里会展示取词耗时与内容识别详情。"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.mutedText)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -1578,9 +1497,9 @@ private struct SmartAndActionsSettingsTab: View {
         return PopSettingsGroup(L("Smart Content Detection", "智能内容识别"), subtitle: L("Detects links, JSON, errors, and more locally in real time. When nothing specific matches, the Smart slot fills based on your app usage habits or optional AI recognition without delaying the Action Bar.", "在本地即时识别链接、JSON、报错等内容并给出快捷动作；未命中特定格式时，按该应用中的常用动作或可选 AI 补上智能推荐位，动作栏弹出不等待 AI。")) {
             PopSettingsRow(
                 L("Enable Smart Content Detection", "启用智能内容识别"),
-                subtitle: d.isEnabled ? L("\(enabledCount) of \(flags.count) detectors active", "已开启 \(enabledCount) / \(flags.count) 项识别") : L("Off — Smart slot uses usage frequency and row order", "已关闭，智能推荐位按使用频率与排序填充"),
+                subtitle: d.isEnabled ? L("\(enabledCount) of \(flags.count) detectors active · AI: \(d.aiEngine.title)", "已开启 \(enabledCount) / \(flags.count) 项识别 · AI 意图识别：\(d.aiEngine.title)") : L("Off — Smart slot uses usage frequency and row order", "已关闭，智能推荐位按使用频率与排序填充"),
                 icon: "sparkles",
-                showDivider: d.isEnabled
+                showDivider: d.isEnabled && showSmartDetails
             ) {
                 HStack(spacing: 10) {
                     if d.isEnabled {
@@ -1594,7 +1513,7 @@ private struct SmartAndActionsSettingsTab: View {
                 }
             }
 
-            if d.isEnabled {
+            if d.isEnabled && showSmartDetails {
                 PopSettingsRow(
                     L("AI Intent Recognition", "AI 意图识别"),
                     subtitle: {
@@ -1604,14 +1523,11 @@ private struct SmartAndActionsSettingsTab: View {
                         case .defaultAPI: return L("Sends selected text to your default AI API on each selection (suspected secrets are skipped)", "每次划词将选中内容发给默认 AI 服务判断推荐动作（疑似密钥自动跳过）")
                         }
                     }(),
-                    icon: "sparkles",
-                    showDivider: showSmartDetails
+                    icon: "sparkles"
                 ) {
                     PopMenuPicker(selection: $settings.smartDetection.aiEngine, options: AIRecognitionEngine.allCases, width: 170, title: \.title)
                 }
-            }
 
-            if d.isEnabled && showSmartDetails {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(L("Common Content Types", "常用内容类型"))
                         .font(.system(size: 11, weight: .semibold))

@@ -8,6 +8,7 @@ public struct MenuBarPopoverView: View {
     @ObservedObject public var recentCaptures: RecentCapturesStore
     @ObservedObject public var coordinator: AppCoordinator
     @ObservedObject private var pluginUpdates = PluginUpdates.shared
+    @ObservedObject private var updater = AppUpdater.shared
     public let lastExternalApp: (bundleID: String, name: String)?
     public let onClosePopover: () -> Void
     public let onOpenSettings: (Int) -> Void
@@ -53,7 +54,7 @@ public struct MenuBarPopoverView: View {
         .environment(\.locale, settings.effectiveLocale)
         .onAppear {
             // Only for those who let the app look for its own updates.
-            if AppUpdater.shared.checksAutomatically { pluginUpdates.check(ifOlderThan: 86_400) }
+            if updater.checksAutomatically { pluginUpdates.check(ifOlderThan: 86_400) }
         }
     }
 
@@ -153,6 +154,13 @@ public struct MenuBarPopoverView: View {
                 ) {
                     onClosePopover()
                     coordinator.reopenActiveTranslationSession()
+                }
+            }
+
+            if let version = updater.availableVersion {
+                actionRow("download", L("New Version Available", "有新版本"), trailing: version, isActive: true) {
+                    onClosePopover()
+                    updater.checkNow()
                 }
             }
 

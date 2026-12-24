@@ -6,6 +6,8 @@ struct CloudSyncSettingsSection: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: AppSettings
     @ObservedObject var cloudSync: CloudSyncManager
+    /// Folded by default. Anything that needs the user (locked, paused, plugins to review) shows either way.
+    @Binding var showsDetails: Bool
 
     @State private var isResetCloudArmed = false
     @State private var isRestoreBackupArmed = false
@@ -29,6 +31,20 @@ struct CloudSyncSettingsSection: View {
         ].filter { $0 }.count
     }
 
+    /// Sync cannot run until the user settles something; that row takes the place of the details.
+    private var isBlocked: Bool {
+        switch cloudSync.syncState {
+        case .unavailable, .incompatibleVersion, .encryptionModeMismatch, .needsUnlock: return true
+        default: return false
+        }
+    }
+
+    private var showsRowsBelowSwitch: Bool {
+        guard settings.iCloudSyncEnabled else { return false }
+        if case .error = cloudSync.syncState { return true }
+        return isBlocked || showsDetails || !cloudSync.pendingPlugins.isEmpty
+    }
+
     var body: some View {
         let palette = PopPalette(colorScheme: scheme)
 
@@ -43,9 +59,16 @@ struct CloudSyncSettingsSection: View {
                 L("Enable iCloud Sync", "启用 iCloud 同步"),
                 subtitle: masterToggleSubtitle,
                 icon: "icloud",
-                showDivider: settings.iCloudSyncEnabled
+                showDivider: showsRowsBelowSwitch
             ) {
                 HStack(spacing: 10) {
+                    if settings.iCloudSyncEnabled && !isBlocked {
+                        Button(showsDetails ? L("Hide", "收起") : L("Customize", "详细设置")) {
+                            withAnimation(PopMotion.surfaceReveal) { showsDetails.toggle() }
+                        }
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
+                        .font(.system(size: 12, weight: .medium))
+                    }
                     syncStatusPill
                     Toggle(L("Enable iCloud Sync", "启用 iCloud 同步"), isOn: $settings.iCloudSyncEnabled)
                         .labelsHidden()
@@ -115,7 +138,8 @@ struct CloudSyncSettingsSection: View {
                         PopSettingsRow(
                             L("Sync Safely Paused", "同步已安全暂停"),
                             subtitle: errMsg,
-                            icon: "exclamationmark.triangle"
+                            icon: "exclamationmark.triangle",
+                            showDivider: showsDetails || !cloudSync.pendingPlugins.isEmpty
                         ) {
                             Button(L("Retry", "重试")) {
                                 cloudSync.syncNow()
@@ -125,135 +149,138 @@ struct CloudSyncSettingsSection: View {
                         }
                     }
 
-                    syncOptionsGrid(palette: palette)
-
-                    Rectangle()
-                        .fill(palette.subtleDivider)
-                        .frame(height: 0.6)
-                        .padding(.leading, 16)
-
-                    if settings.iCloudSyncHistory {
-                        PopSettingsRow(
-                            L("Sync History Screenshots", "同步历史截图图片"),
-                            subtitle: L(
-                                "Content-deduplicated upload (16 MB max per image); when off, only text, OCR text, and links sync",
-                                "内容去重上传（单张上限 16 MB）；关闭后仅同步文字、OCR 文本与链接"
-                            ),
-                            icon: "photo.on.rectangle"
-                        ) {
-                            Toggle(L("Sync History Screenshots", "同步历史截图图片"), isOn: $settings.historyICloudSyncImages)
-                                .labelsHidden()
-                                .toggleStyle(PopSwitchToggleStyle())
-                        }
-                    }
-
-                    if settings.iCloudSyncAIConfig || settings.iCloudSyncServiceProviders {
-                        PopSettingsRow(
-                            L("Sync Provider API Keys", "同步服务商 API 密钥"),
-                            subtitle: settings.iCloudSyncEncryptionEnabled
-                                ? L("Sync Keychain secrets for synced AI & service providers with AES-256-GCM end-to-end encryption (off by default)", "将已同步 AI 与服务商的钥匙串密钥经 AES-256-GCM 端到端加密同步（默认关闭）")
-                                : L("Enable End-to-End Encrypted Sync below before syncing API keys", "需开启下方「端到端加密同步」后才可安全同步 API 密钥"),
-                            icon: "key.horizontal"
-                        ) {
-                            HStack(spacing: 8) {
-                                if settings.iCloudSyncAPIKeys && settings.iCloudSyncEncryptionEnabled {
-                                    PopStatusPill(L("Ciphertext Only", "仅密文"), tone: .accent)
-                                }
-                                Toggle(L("Sync Provider API Keys", "同步服务商 API 密钥"), isOn: $settings.iCloudSyncAPIKeys)
-                                    .labelsHidden()
-                                    .toggleStyle(PopSwitchToggleStyle())
-                                    .disabled(!settings.iCloudSyncEncryptionEnabled)
-                            }
-                        }
-                    }
-
                     if !cloudSync.pendingPlugins.isEmpty {
                         pendingPluginsRow(palette: palette)
                     }
 
-                    PopSettingsRow(
-                        L("End-to-End Encrypted Sync", "端到端加密同步"),
-                        subtitle: settings.iCloudSyncEncryptionEnabled
-                            ? L("All synced configs, keys, and history are encrypted with AES-256-GCM before leaving this Mac; iCloud cannot read plaintext", "所有同步配置、密钥与历史离开本机前均使用 AES-256-GCM 加密，云端无法读取明文")
-                            : L("Encryption off: configs and history are stored in iCloud as integrity-checked plaintext (API keys are never synced)", "已关闭加密：云端将以仅校验完整性的明文保存配置与历史（不会同步 API 密钥）"),
-                        icon: settings.iCloudSyncEncryptionEnabled ? "lock.shield" : "lock.open"
-                    ) {
-                        HStack(spacing: 10) {
-                            PopStatusPill(
-                                settings.iCloudSyncEncryptionEnabled ? L("AES-256 Protected", "AES-256 已保护") : L("Unencrypted", "未加密"),
-                                tone: settings.iCloudSyncEncryptionEnabled ? .success : .neutral,
-                                showDot: settings.iCloudSyncEncryptionEnabled
-                            )
-                            Toggle(L("End-to-End Encrypted Sync", "端到端加密同步"), isOn: $settings.iCloudSyncEncryptionEnabled)
-                                .labelsHidden()
-                                .toggleStyle(PopSwitchToggleStyle())
+                    if showsDetails {
+                        syncOptionsGrid(palette: palette)
+
+                        Rectangle()
+                            .fill(palette.subtleDivider)
+                            .frame(height: 0.6)
+                            .padding(.leading, 16)
+
+                        if settings.iCloudSyncHistory {
+                            PopSettingsRow(
+                                L("Sync History Screenshots", "同步历史截图图片"),
+                                subtitle: L(
+                                    "Content-deduplicated upload (16 MB max per image); when off, only text, OCR text, and links sync",
+                                    "内容去重上传（单张上限 16 MB）；关闭后仅同步文字、OCR 文本与链接"
+                                ),
+                                icon: "photo.on.rectangle"
+                            ) {
+                                Toggle(L("Sync History Screenshots", "同步历史截图图片"), isOn: $settings.historyICloudSyncImages)
+                                    .labelsHidden()
+                                    .toggleStyle(PopSwitchToggleStyle())
+                            }
                         }
-                    }
 
-                    if settings.iCloudSyncEncryptionEnabled {
-                        e2eeKeyManagementRows
-                    }
-
-                    if let backupAt = cloudSync.latestPreSyncBackupAt, cloudSync.preSyncBackupCount > 0 {
-                        let backupTime = backupAt.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .shortened)
-                                .locale(settings.effectiveLocale)
-                        )
-                        PopSettingsRow(
-                            L("Pre-Sync Local Snapshots", "同步前自动快照"),
-                            subtitle: L(
-                                "Automatically snapshots local settings before applying remote changes (latest: \(backupTime), \(cloudSync.preSyncBackupCount) saved, excludes API keys)",
-                                "每次应用远端配置前自动保留本机快照（最近：\(backupTime)，共 \(cloudSync.preSyncBackupCount) 份，不含 API 密钥）"
-                            ),
-                            icon: "clock.arrow.circlepath"
-                        ) {
-                            Button(isRestoreBackupArmed ? L("Confirm Local Restore", "确认恢复本机配置") : L("Restore Pre-Sync Settings…", "恢复同步前配置…")) {
-                                if isRestoreBackupArmed {
-                                    let res = cloudSync.restoreLatestPreSyncBackup(presentPluginReview: true)
-                                    isRestoreBackupArmed = false
-                                    if res.didRestoreSettings {
-                                        let extra = res.recoverablePlugins.isEmpty
-                                            ? ""
-                                            : L(" (\(res.recoverablePlugins.count) plugin(s) queued for review)", "（另有 \(res.recoverablePlugins.count) 个插件待审查恢复）")
-                                        ToastHUDController.shared.show(
-                                            message: L("Restored pre-sync local settings\(extra)", "已恢复同步前的本地配置\(extra)"),
-                                            symbol: "checkmark.shield.fill",
-                                            duration: 3.4
-                                        )
+                        if settings.iCloudSyncAIConfig || settings.iCloudSyncServiceProviders {
+                            PopSettingsRow(
+                                L("Sync Provider API Keys", "同步服务商 API 密钥"),
+                                subtitle: settings.iCloudSyncEncryptionEnabled
+                                    ? L("Sync Keychain secrets for synced AI & service providers with AES-256-GCM end-to-end encryption (off by default)", "将已同步 AI 与服务商的钥匙串密钥经 AES-256-GCM 端到端加密同步（默认关闭）")
+                                    : L("Enable End-to-End Encrypted Sync below before syncing API keys", "需开启下方「端到端加密同步」后才可安全同步 API 密钥"),
+                                icon: "key.horizontal"
+                            ) {
+                                HStack(spacing: 8) {
+                                    if settings.iCloudSyncAPIKeys && settings.iCloudSyncEncryptionEnabled {
+                                        PopStatusPill(L("Ciphertext Only", "仅密文"), tone: .accent)
                                     }
-                                } else {
-                                    isRestoreBackupArmed = true
+                                    Toggle(L("Sync Provider API Keys", "同步服务商 API 密钥"), isOn: $settings.iCloudSyncAPIKeys)
+                                        .labelsHidden()
+                                        .toggleStyle(PopSwitchToggleStyle())
+                                        .disabled(!settings.iCloudSyncEncryptionEnabled)
                                 }
                             }
-                            .buttonStyle(PopSecondaryButtonStyle())
-                            .controlSize(.small)
                         }
-                    }
 
-                    PopSettingsRow(
-                        L("Sync Management", "同步管理"),
-                        subtitle: managementSubtitle,
-                        icon: "arrow.triangle.2.circlepath",
-                        showDivider: false
-                    ) {
-                        HStack(spacing: 6) {
-                            Button(L("Reveal in Finder", "在访达中显示")) {
-                                cloudSync.revealICloudFolderInFinder()
+                        PopSettingsRow(
+                            L("End-to-End Encrypted Sync", "端到端加密同步"),
+                            subtitle: settings.iCloudSyncEncryptionEnabled
+                                ? L("All synced configs, keys, and history are encrypted with AES-256-GCM before leaving this Mac; iCloud cannot read plaintext", "所有同步配置、密钥与历史离开本机前均使用 AES-256-GCM 加密，云端无法读取明文")
+                                : L("Encryption off: configs and history are stored in iCloud as integrity-checked plaintext (API keys are never synced)", "已关闭加密：云端将以仅校验完整性的明文保存配置与历史（不会同步 API 密钥）"),
+                            icon: settings.iCloudSyncEncryptionEnabled ? "lock.shield" : "lock.open"
+                        ) {
+                            HStack(spacing: 10) {
+                                PopStatusPill(
+                                    settings.iCloudSyncEncryptionEnabled ? L("AES-256 Protected", "AES-256 已保护") : L("Unencrypted", "未加密"),
+                                    tone: settings.iCloudSyncEncryptionEnabled ? .success : .neutral,
+                                    showDot: settings.iCloudSyncEncryptionEnabled
+                                )
+                                Toggle(L("End-to-End Encrypted Sync", "端到端加密同步"), isOn: $settings.iCloudSyncEncryptionEnabled)
+                                    .labelsHidden()
+                                    .toggleStyle(PopSwitchToggleStyle())
                             }
-                            .buttonStyle(PopSecondaryButtonStyle())
-                            .controlSize(.small)
-                            Button(L("Sync Now", "立即同步")) {
-                                cloudSync.syncNow()
+                        }
+
+                        if settings.iCloudSyncEncryptionEnabled {
+                            e2eeKeyManagementRows
+                        }
+
+                        if let backupAt = cloudSync.latestPreSyncBackupAt, cloudSync.preSyncBackupCount > 0 {
+                            let backupTime = backupAt.formatted(
+                                Date.FormatStyle(date: .abbreviated, time: .shortened)
+                                    .locale(settings.effectiveLocale)
+                            )
+                            PopSettingsRow(
+                                L("Pre-Sync Local Snapshots", "同步前自动快照"),
+                                subtitle: L(
+                                    "Automatically snapshots local settings before applying remote changes (latest: \(backupTime), \(cloudSync.preSyncBackupCount) saved, excludes API keys)",
+                                    "每次应用远端配置前自动保留本机快照（最近：\(backupTime)，共 \(cloudSync.preSyncBackupCount) 份，不含 API 密钥）"
+                                ),
+                                icon: "clock.arrow.circlepath"
+                            ) {
+                                Button(isRestoreBackupArmed ? L("Confirm Local Restore", "确认恢复本机配置") : L("Restore Pre-Sync Settings…", "恢复同步前配置…")) {
+                                    if isRestoreBackupArmed {
+                                        let res = cloudSync.restoreLatestPreSyncBackup(presentPluginReview: true)
+                                        isRestoreBackupArmed = false
+                                        if res.didRestoreSettings {
+                                            let extra = res.recoverablePlugins.isEmpty
+                                                ? ""
+                                                : L(" (\(res.recoverablePlugins.count) plugin(s) queued for review)", "（另有 \(res.recoverablePlugins.count) 个插件待审查恢复）")
+                                            ToastHUDController.shared.show(
+                                                message: L("Restored pre-sync local settings\(extra)", "已恢复同步前的本地配置\(extra)"),
+                                                symbol: "checkmark.shield.fill",
+                                                duration: 3.4
+                                            )
+                                        }
+                                    } else {
+                                        isRestoreBackupArmed = true
+                                    }
+                                }
+                                .buttonStyle(PopSecondaryButtonStyle())
+                                .controlSize(.small)
                             }
-                            .buttonStyle(PopPrimaryButtonStyle())
-                            .controlSize(.small)
-                            .disabled(cloudSync.syncState == .syncing)
+                        }
+
+                        PopSettingsRow(
+                            L("Sync Management", "同步管理"),
+                            subtitle: managementSubtitle,
+                            icon: "arrow.triangle.2.circlepath",
+                            showDivider: false
+                        ) {
+                            HStack(spacing: 6) {
+                                Button(L("Reveal in Finder", "在访达中显示")) {
+                                    cloudSync.revealICloudFolderInFinder()
+                                }
+                                .buttonStyle(PopSecondaryButtonStyle())
+                                .controlSize(.small)
+                                Button(L("Sync Now", "立即同步")) {
+                                    cloudSync.syncNow()
+                                }
+                                .buttonStyle(PopPrimaryButtonStyle())
+                                .controlSize(.small)
+                                .disabled(cloudSync.syncState == .syncing)
+                            }
                         }
                     }
                 }
             }
         }
         .onDisappear {
+            showsDetails = false
             isResetCloudArmed = false
             isRestoreBackupArmed = false
             showPassphraseEditor = false
@@ -410,7 +437,8 @@ struct CloudSyncSettingsSection: View {
                 "\(names)\(suffix) · Plugins synced from other Macs require source review before activation",
                 "\(names)\(suffix) · 为防未授权脚本执行，来自其他 Mac 的插件需确认源码后启用"
             ),
-            icon: "exclamationmark.shield"
+            icon: "exclamationmark.shield",
+            showDivider: showsDetails
         ) {
             HStack(spacing: 6) {
                 Button(L("Not Now", "暂不安装")) {

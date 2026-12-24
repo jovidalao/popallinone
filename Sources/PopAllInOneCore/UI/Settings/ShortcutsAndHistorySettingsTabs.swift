@@ -481,6 +481,7 @@ struct CaptureHistorySettingsTab: View {
                             PopStatusPill(L("Off", "未开启"), tone: .neutral)
                         }
                         Button(L("Open General Settings", "前往「通用」设置")) {
+                            controller.showsCloudSyncDetails = true
                             controller.selectedTab = SettingsWindowController.generalTab
                         }
                         .buttonStyle(PopSecondaryButtonStyle())
