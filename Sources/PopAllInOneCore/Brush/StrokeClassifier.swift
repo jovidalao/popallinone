@@ -159,58 +159,6 @@ public enum StrokeClassifier {
 
     // MARK: - Geometry Helpers
 
-    public static func distanceFromPointToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
-        let dx = b.x - a.x
-        let dy = b.y - a.y
-        let lenSq = dx * dx + dy * dy
-        if lenSq < 0.0001 {
-            return hypot(p.x - a.x, p.y - a.y)
-        }
-        var t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq
-        t = max(0, min(1, t))
-        let projX = a.x + t * dx
-        let projY = a.y + t * dy
-        return hypot(p.x - projX, p.y - projY)
-    }
-
-    public static func distanceFromPointToPolyline(_ p: CGPoint, polyline: [CGPoint]) -> CGFloat {
-        guard let first = polyline.first else { return .greatestFiniteMagnitude }
-        if polyline.count == 1 {
-            return hypot(p.x - first.x, p.y - first.y)
-        }
-        var best = CGFloat.greatestFiniteMagnitude
-        for i in 0..<(polyline.count - 1) {
-            let d = distanceFromPointToSegment(p, polyline[i], polyline[i + 1])
-            if d < best { best = d }
-        }
-        return best
-    }
-
-    /// How far `p` lies past the start or end of the stroke, measured along the stroke's direction at that end;
-    /// 0 when the stroke passes alongside `p`. A brush leaves a round cap past where the pen stopped, and callers use
-    /// this so that cap alone does not pick up the next character.
-    public static func overshootPastEnds(_ p: CGPoint, polyline: [CGPoint]) -> CGFloat {
-        guard polyline.count >= 2 else { return 0 }
-        var best = CGFloat.greatestFiniteMagnitude, bestIndex = 0, bestT: CGFloat = 0
-        for i in 0..<(polyline.count - 1) {
-            let a = polyline[i], b = polyline[i + 1]
-            let dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy
-            let t = len2 > 0 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
-            let d = hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
-            if d < best { best = d; bestIndex = i; bestT = t }
-        }
-        let atStart = bestIndex == 0 && bestT == 0
-        let atEnd = bestIndex == polyline.count - 2 && bestT == 1
-        guard atStart || atEnd else { return 0 }
-        let fromTip = atStart ? polyline : polyline.reversed()
-        let tip = fromTip[0]
-        // Direction into the stroke over a few points, so jitter right at the tip does not swing it.
-        guard let inner = fromTip.first(where: { hypot($0.x - tip.x, $0.y - tip.y) >= 8 }) ?? fromTip.last,
-              inner != tip else { return 0 }
-        let len = hypot(inner.x - tip.x, inner.y - tip.y)
-        return max(0, -((p.x - tip.x) * (inner.x - tip.x) + (p.y - tip.y) * (inner.y - tip.y)) / len)
-    }
-
     private static func resample(points: [CGPoint], minSpacing: CGFloat) -> [CGPoint] {
         guard let first = points.first else { return [] }
         var out: [CGPoint] = [first]

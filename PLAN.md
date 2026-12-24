@@ -29,7 +29,7 @@
    - Once the left mouse button is pressed, releasing the hotkey early never aborts the stroke; mouse-up settles the gesture.
    - If Screen Recording permission is missing, guides the user clearly rather than capturing blank frames. If a highlight stroke recognizes zero text, falls back smoothly to a screenshot card of that region.
 2. **Differentiated Floating Results**:
-   - **Highlight Text (OCR)**: Crops a padded ROI around the stroke, runs `Vision` `.accurate` character-box hit testing in `PopAllInOneVisionHelper`, and presents an inline editable OCR card + Action Bar near the cursor.
+   - **Highlight Text (OCR)**: Reads the lines around the pen in `PopAllInOneVisionHelper` while it is still drawing, marks the words the stroke means (`StrokeTextPicker`), and on mouse-up presents an inline editable OCR card + Action Bar near the cursor.
    - **Circle Screenshot**: Computes the bounding box of the lasso stroke and anchors a persistent screenshot card (top center by default, closable via `✕`, supporting multi-shot stack paging, drag-out export, `📌` desktop pinning, and fail-closed redaction).
 3. **Safe In-Place Replacement (`SafeTextReplacer`)**:
    - Captures a `SelectionOriginToken` (`pid`, focused `AXUIElement`, range, original text).

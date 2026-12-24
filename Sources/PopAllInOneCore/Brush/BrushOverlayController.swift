@@ -42,10 +42,28 @@ public final class BrushOverlayController {
         let imagePixelPoints: [CGPoint]
         let radiusPx: CGFloat
         let strokeScreenRect: CGRect
+        /// The range was set by hand: the characters under it, no whole words.
+        var exact = false
         var sourceApp: (bundleID: String?, name: String?) = (nil, nil)
     }
     private var lastOCRRegion: LastOCRRegion?
     private var isRerunningOCR = false
+
+    /// The lines of text around the pen, read while it is still drawing. Kept for the session: the screen is frozen.
+    private final class TextReading {
+        /// In overlay view coordinates.
+        let region: CGRect
+        let task: Task<[StrokeTextPicker.Row], Error>
+        var rows: [StrokeTextPicker.Row]?
+        init(region: CGRect, task: Task<[StrokeTextPicker.Row], Error>) {
+            self.region = region
+            self.task = task
+        }
+    }
+    private var textReading: TextReading?
+    /// What is marked on the overlay, and the rows it points into, while it can still be adjusted.
+    private var shownPick: (rows: [StrokeTextPicker.Row], pick: StrokeTextPicker.Pick)?
+    private var draggedPick: StrokeTextPicker.Pick?
 
     /// Set after a screenshot (lasso / window / full screen) is delivered: the overlay stays up so the selection can be adjusted.
     private struct AdjustContext {
@@ -110,76 +128,9 @@ public final class BrushOverlayController {
         self.isSettlingStroke = false
         self.capturedFreezeImage = nil
 
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-
         // 1. Single-frame (<16ms) transparent overlay window with hardware-layered backdrop & AI Screen Recognition aura
         let window = BrushOverlayWindow(screen: screen)
-        let canvas = BrushCanvasView(
-            frame: CGRect(origin: .zero, size: screen.frame.size),
-            invocationMode: mode,
-            shortcutLabel: AppSettings.shared.shortcutDisplay(for: .smartBrush),
-            backingScale: screen.backingScaleFactor,
-            reduceMotion: reduceMotion
-        )
-        canvas.onPenDown = { [weak self] in
-            guard let self, self.activeSessionID == sessionID else { return }
-            self.isMousePenDown = true
-            Self.prewarmOCR(for: mode) // a second stroke on the same overlay: the first one used up the helper
-        }
-        // One stroke per session: while the first is being recognised, a second press must neither cancel it nor settle again.
-        canvas.canBeginStroke = { [weak self] in self?.isSettlingStroke == false }
-        canvas.onPenCancelled = { [weak self] in
-            guard let self, self.activeSessionID == sessionID else { return }
-            self.cancelSessionAnimated()
-        }
-        canvas.onPenUpWithPoints = { [weak self] viewPoints in
-            Task { @MainActor in
-                await self?.settleStroke(sessionID: sessionID, viewPoints: viewPoints)
-            }
-        }
-        canvas.onOCRTrimmed = { [weak self] viewPoints in
-            Task { @MainActor in
-                await self?.settleStroke(sessionID: sessionID, viewPoints: viewPoints, trimmed: true)
-            }
-        }
-        canvas.onSpacePressed = { [weak self] in
-            guard let self, self.activeSessionID == sessionID else { return }
-            self.toggleWindowPick()
-        }
-        canvas.onRectPicked = { [weak self] viewRect, prefix in
-            Task { @MainActor in
-                await self?.settleRect(sessionID: sessionID, viewRect: viewRect, prefix: prefix)
-            }
-        }
-        canvas.onAdjustFinished = { [weak self] viewRect in
-            self?.nudgedRect = nil
-            Task { @MainActor in
-                await self?.recaptureAdjusted(sessionID: sessionID, viewRect: viewRect)
-            }
-        }
-        // Held arrow keys: crop once they rest.
-        canvas.onAdjustNudged = { [weak self] viewRect in
-            self?.nudgedRect = viewRect
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(120))
-                if self?.nudgedRect == viewRect { await self?.applyNudge(sessionID: sessionID) }
-            }
-        }
-        canvas.onAdjustDismissed = { [weak self] in
-            Task { @MainActor in
-                await self?.applyNudge(sessionID: sessionID)
-                guard let self, self.activeSessionID == sessionID else { return }
-                self.cancelSessionAnimated()
-            }
-        }
-        canvas.onAdjustCopied = { [weak self] in
-            Task { @MainActor in
-                await self?.applyNudge(sessionID: sessionID)
-                guard let self, self.activeSessionID == sessionID, let id = self.adjustContext?.payloadID ?? self.ocrAdjustPayload?.id else { return }
-                self.onCopyRequested?(id)
-            }
-        }
-
+        let canvas = makeCanvas(on: screen, mode: mode, sessionID: sessionID)
         window.contentView = canvas
         window.alphaValue = 1.0
         window.orderFrontRegardless()
@@ -245,10 +196,100 @@ public final class BrushOverlayController {
         }
     }
 
+    private func makeCanvas(on screen: NSScreen, mode: BrushInvocationMode, sessionID: UUID) -> BrushCanvasView {
+        let canvas = BrushCanvasView(
+            frame: CGRect(origin: .zero, size: screen.frame.size),
+            invocationMode: mode,
+            shortcutLabel: AppSettings.shared.shortcutDisplay(for: .smartBrush),
+            backingScale: screen.backingScaleFactor,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        canvas.onPenDown = { [weak self] in
+            guard let self, self.activeSessionID == sessionID else { return }
+            self.isMousePenDown = true
+            Self.prewarmOCR(for: mode) // a second stroke on the same overlay: the first one used up the helper
+        }
+        // One stroke per session: while the first is being recognised, a second press must neither cancel it nor settle again.
+        canvas.canBeginStroke = { [weak self] in self?.isSettlingStroke == false }
+        canvas.onPenCancelled = { [weak self] in
+            guard let self, self.activeSessionID == sessionID else { return }
+            self.cancelSessionAnimated()
+        }
+        canvas.onPenUpWithPoints = { [weak self] viewPoints in
+            Task { @MainActor in
+                await self?.settleStroke(sessionID: sessionID, viewPoints: viewPoints)
+            }
+        }
+        canvas.onPenMoved = { [weak self] viewPoints in self?.previewText(sessionID: sessionID, under: viewPoints) }
+        canvas.onHandleDragged = { [weak self] end, viewPoint in self?.dragPickEnd(end, to: viewPoint) }
+        canvas.onHandleReleased = { [weak self] in
+            Task { @MainActor in
+                await self?.settleDraggedPick(sessionID: sessionID)
+            }
+        }
+        canvas.onSpacePressed = { [weak self] in
+            guard let self, self.activeSessionID == sessionID else { return }
+            self.toggleWindowPick()
+        }
+        canvas.onRectPicked = { [weak self] viewRect, prefix in
+            Task { @MainActor in
+                await self?.settleRect(sessionID: sessionID, viewRect: viewRect, prefix: prefix)
+            }
+        }
+        canvas.onAdjustFinished = { [weak self] viewRect in
+            self?.nudgedRect = nil
+            Task { @MainActor in
+                await self?.recaptureAdjusted(sessionID: sessionID, viewRect: viewRect)
+            }
+        }
+        // Held arrow keys: crop once they rest.
+        canvas.onAdjustNudged = { [weak self] viewRect in
+            self?.nudgedRect = viewRect
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                if self?.nudgedRect == viewRect { await self?.applyNudge(sessionID: sessionID) }
+            }
+        }
+        canvas.onAdjustDismissed = { [weak self] in
+            Task { @MainActor in
+                await self?.applyNudge(sessionID: sessionID)
+                guard let self, self.activeSessionID == sessionID else { return }
+                self.cancelSessionAnimated()
+            }
+        }
+        canvas.onAdjustCopied = { [weak self] in
+            Task { @MainActor in
+                await self?.applyNudge(sessionID: sessionID)
+                guard let self, self.activeSessionID == sessionID, let id = self.adjustContext?.payloadID ?? self.ocrAdjustPayload?.id else { return }
+                self.onCopyRequested?(id)
+            }
+        }
+        return canvas
+    }
+
+    #if DEBUG
+    /// A session on `image` instead of the screen, without a window: tests draw on the returned view.
+    func beginTestSession(mode: BrushInvocationMode = .smart, image: CGImage, windows: [CGRect] = []) -> NSView? {
+        guard let screen = NSScreen.main else { return nil }
+        let sessionID = UUID()
+        activeSessionID = sessionID
+        activeScreen = screen
+        invocationMode = mode
+        capturedFreezeImage = image
+        let canvas = makeCanvas(on: screen, mode: mode, sessionID: sessionID)
+        canvas.windowRects = windows
+        canvas.setFrozenBackdrop(image)
+        canvasView = canvas
+        return canvas
+    }
+    var testMarks: [CGRect] { canvasView?.marks ?? [] }
+    func testStepFrames(_ count: Int) { for _ in 0..<count { canvasView?.strokeOverlayView.stepAnimationFrame(nil) } }
+    #endif
+
     /// Loads the on-device text model while the user is still drawing, so the stroke only waits for its own recognition.
     private static func prewarmOCR(for mode: BrushInvocationMode) {
         let provider = AppSettings.shared.activeOCRProvider
-        guard mode != .forceScreenshot, provider.kind == .appleVision else { return }
+        guard mode != .forceScreenshot else { return }
         VisionHelperClient.prewarm(text: strokeTextOptions(of: provider))
     }
 
@@ -265,12 +306,15 @@ public final class BrushOverlayController {
         )
     }
 
+    /// Which lines a stroke means is always worked out on the device, also when another service then reads them.
     private static func strokeTextOptions(of provider: OCRProviderConfig) -> VisionHelperRequest.Text {
-        VisionOCRService.strokeTextOptions(languages: visionLanguages(of: provider), accurate: provider.useAccurateLevel)
+        provider.kind == .appleVision
+            ? VisionOCRService.strokeTextOptions(languages: visionLanguages(of: provider), accurate: provider.useAccurateLevel)
+            : VisionOCRService.strokeTextOptions(languages: visionLanguages(of: nil), accurate: true)
     }
 
-    private static func visionLanguages(of provider: OCRProviderConfig) -> [String] {
-        let languages = provider.languages
+    private static func visionLanguages(of provider: OCRProviderConfig?) -> [String] {
+        let languages = (provider?.languages ?? "")
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -372,7 +416,7 @@ public final class BrushOverlayController {
             onCaptureError?(L("Display resolution changed; please highlight again", "屏幕分辨率已变化，请重新涂抹"))
             return
         }
-        let (payload, error, _) = await recognizeHighlight(
+        let (payload, error) = await recognizeHighlight(
             fullImage: fullImage,
             imagePixelPoints: region.imagePixelPoints,
             radiusPx: region.radiusPx,
@@ -380,7 +424,8 @@ public final class BrushOverlayController {
             scaleY: CGFloat(fullImage.height) / region.screenFrame.height,
             strokeScreenRect: region.strokeScreenRect,
             screenFrame: region.screenFrame,
-            sourceApp: region.sourceApp
+            sourceApp: region.sourceApp,
+            exact: region.exact
         )
         if let error { onCaptureError?(error) }
         if let payload { onCaptureCompleted?(payload, nil) }
@@ -418,6 +463,7 @@ public final class BrushOverlayController {
         self.capturedFreezeImage = nil
         self.adjustContext = nil
         self.ocrAdjustPayload = nil
+        forgetText()
         VisionHelperClient.dropPrewarmed()
         _ = closingSessionID
         onSessionEnded?()
@@ -455,6 +501,7 @@ public final class BrushOverlayController {
         activeScreen = nil
         adjustContext = nil
         ocrAdjustPayload = nil
+        forgetText()
         VisionHelperClient.dropPrewarmed()
         if hadOverlay { onSessionEnded?() }
     }
@@ -698,21 +745,112 @@ public final class BrushOverlayController {
         return rect.intersection(bounds)
     }
 
-    // MARK: - Recognised stroke trim geometry
-
     enum StrokeEnd { case start, end }
 
-    /// `range` with one end moved to stroke index `i`; the ends never cross and keep at least `minSpan` points between them.
-    nonisolated static func trimmedStrokeRange(_ range: ClosedRange<Int>, moving end: StrokeEnd, to i: Int, minSpan: Int = 4) -> ClosedRange<Int> {
-        switch end {
-        case .start: return min(i, range.upperBound - minSpan)...range.upperBound
-        case .end: return range.lowerBound...max(i, range.lowerBound + minSpan)
+    // MARK: - Text under the pen
+
+    private func forgetText() {
+        textReading = nil
+        shownPick = nil
+        draggedPick = nil
+    }
+
+    /// The lines around a stroke, read once per place, within the window it is in.
+    private func reading(around viewPoints: [CGPoint]) -> TextReading? {
+        guard let screen = activeScreen, let canvas = canvasView, let first = viewPoints.first else { return nil }
+        let stroke = StrokeClassifier.minimumUprightBoundingRect(for: viewPoints)
+        let bounds = CGRect(origin: .zero, size: screen.frame.size)
+        let window = canvas.windowRects.first { $0.contains(first) }.flatMap { $0.contains(stroke) ? $0 : nil } ?? bounds
+        let brush = Self.brushWidthPt * 0.5
+        if let textReading, textReading.region.contains(stroke.insetBy(dx: -brush * 20, dy: -brush * 2.5).intersection(window)) { return textReading }
+        let region = VisionOCRService.readingRegion(around: stroke, brushRadius: brush, yPointsUp: true).intersection(window)
+        let options = Self.strokeTextOptions(of: AppSettings.shared.activeOCRProvider)
+        let frozen = capturedFreezeImage, capture = screenshotTask, size = bounds.size
+        let task = Task.detached(priority: .userInitiated) {
+            var image = frozen
+            if image == nil { image = try await capture?.value }
+            guard let image else { throw OCRRegionError() }
+            let x = CGFloat(image.width) / size.width, y = CGFloat(image.height) / size.height
+            return try VisionOCRService.rows(
+                in: image,
+                region: CGRect(x: region.minX * x, y: (size.height - region.maxY) * y, width: region.width * x, height: region.height * y),
+                brushRadius: brush * x, languages: options.languages, accurate: options.accurate
+            )
         }
+        let reading = TextReading(region: region, task: task)
+        textReading = reading
+        Task { @MainActor [weak self] in
+            let rows = try? await task.value
+            guard let self, let sessionID = self.activeSessionID, self.textReading === reading, let canvas = self.canvasView else { return }
+            guard let rows else { self.textReading = nil; return } // the next stroke tries again
+            reading.rows = rows
+            self.previewText(sessionID: sessionID, under: canvas.penPoints)
+        }
+        return reading
+    }
+
+    /// Marks the words the stroke would take if the pen were lifted now.
+    private func previewText(sessionID: UUID, under viewPoints: [CGPoint]) {
+        guard activeSessionID == sessionID, let canvas = canvasView, isMousePenDown, !isSettlingStroke,
+              invocationMode != .forceScreenshot, viewPoints.count >= 2 else { return }
+        // One reading at a time: the pen may well come back before a second one is needed.
+        let reading = textReading.flatMap { $0.rows == nil ? $0 : nil } ?? reading(around: viewPoints)
+        guard let rows = reading?.rows, let map = pixelMap(), StrokeClassifier.computeArcLength(viewPoints) >= 12 else { return }
+        canvas.livePick = StrokeTextPicker.pick(rows, stroke: viewPoints.map(map.pixel), brushRadius: map.radius).rects.map(map.view)
+    }
+
+    /// Between overlay view coordinates (points, bottom-left origin) and pixels of the frozen screen (top-left origin).
+    private struct PixelMap {
+        let x: CGFloat, y: CGFloat, height: CGFloat
+        var radius: CGFloat { BrushOverlayController.brushWidthPt * 0.5 * max(x, y) }
+        func pixel(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * x, y: (height - p.y) * y) }
+        func view(_ r: CGRect) -> CGRect { CGRect(x: r.minX / x, y: height - r.maxY / y, width: r.width / x, height: r.height / y) }
+    }
+
+    private func pixelMap() -> PixelMap? {
+        guard let image = capturedFreezeImage, let size = activeScreen?.frame.size else { return nil }
+        return PixelMap(x: CGFloat(image.width) / size.width, y: CGFloat(image.height) / size.height, height: size.height)
+    }
+
+    /// One end of the marked text follows the pointer, character by character; the other stays.
+    private func dragPickEnd(_ end: StrokeEnd, to viewPoint: CGPoint) {
+        guard let shown = shownPick, let map = pixelMap(), let caret = StrokeTextPicker.caret(at: map.pixel(viewPoint), in: shown.rows) else { return }
+        let pick = StrokeTextPicker.pick(shown.rows, from: end == .start ? shown.pick.end : shown.pick.start, to: caret)
+        guard !pick.rects.isEmpty else { return }
+        draggedPick = pick
+        canvasView?.showPick(pick.rects.map(map.view))
+    }
+
+    private func settleDraggedPick(sessionID: UUID) async {
+        guard activeSessionID == sessionID, !isSettlingStroke, let screen = activeScreen, let image = capturedFreezeImage, let map = pixelMap(),
+              let shown = shownPick, let pick = draggedPick, let previous = ocrAdjustPayload else { return }
+        draggedPick = nil
+        guard pick != shown.pick else { return }
+        isSettlingStroke = true
+        // A stroke along the marked text stands for it when the region is read again later.
+        let stroke = pick.rects.flatMap { [CGPoint(x: $0.minX, y: $0.midY), CGPoint(x: $0.maxX, y: $0.midY)] }
+        let ocr = await readPick(pick, stroke: stroke, exact: true, fullImage: image, screen: screen, map: map)
+        guard activeSessionID == sessionID else {
+            Self.discardFiles(of: ocr.payload)
+            return
+        }
+        isSettlingStroke = false
+        guard let payload = ocr.payload, payload.source == .brushOCR else {
+            Self.discardFiles(of: ocr.payload)
+            canvasView?.showPick(shown.pick.rects.map(map.view))
+            onCaptureError?(ocr.error ?? L("No text found in that range; kept previous result", "该范围未识别到文字，已保留上一次结果"))
+            return
+        }
+        shownPick = (shown.rows, pick)
+        lastOCRRegion = ocr.region ?? lastOCRRegion
+        ocrAdjustPayload = payload
+        canvasView?.showPick(pick.rects.map(map.view))
+        onOCRAdjusted?(previous, payload)
     }
 
     // MARK: - Stroke Settlement with Concurrent AI Scan Convergence Animation
 
-    private func settleStroke(sessionID: UUID, viewPoints: [CGPoint], trimmed: Bool = false) async {
+    private func settleStroke(sessionID: UUID, viewPoints: [CGPoint]) async {
         guard self.activeSessionID == sessionID, let screen = activeScreen else {
             return
         }
@@ -744,7 +882,8 @@ public final class BrushOverlayController {
             clampTo: CGRect(origin: .zero, size: screen.frame.size)
         )
         let scanAnimationTask: Task<Void, Never> = Task { @MainActor [weak self] in
-            guard let self, !reduceMotion, let canvas = self.canvasView else { return }
+            // Words marked while drawing are already where they belong: nothing to converge on.
+            guard let self, !reduceMotion, let canvas = self.canvasView, classification.gesture == .lasso || canvas.livePick.isEmpty else { return }
             await canvas.playSettlementScanAnimation(
                 gesture: classification.gesture,
                 targetRect: scanTargetViewRect,
@@ -790,7 +929,14 @@ public final class BrushOverlayController {
         }
 
         // OCR runs while the AI Scan wave sweeps across the target.
-        let ocr = await recognizeStroke(densePoints, fullImage: fullImage, screen: screen)
+        let reading = reading(around: densePoints)
+        let map = PixelMap(x: CGFloat(fullImage.width) / screen.frame.width, y: CGFloat(fullImage.height) / screen.frame.height, height: screen.frame.height)
+        let pixelPoints = densePoints.map(map.pixel)
+        var rows: [StrokeTextPicker.Row] = [], readingError: Error?
+        do { rows = try await reading?.task.value ?? [] } catch { readingError = error }
+        guard activeSessionID == sessionID else { return }
+        let pick = StrokeTextPicker.pick(rows, stroke: pixelPoints, brushRadius: map.radius)
+        let ocr = await readPick(pick, readingError: readingError, stroke: pixelPoints, exact: false, fullImage: fullImage, screen: screen, map: map)
         // Cancelled (Esc / right-click / card touched) while recognising: drop the files and leave 「再次识别」's region alone.
         guard activeSessionID == sessionID else {
             Self.discardFiles(of: ocr.payload)
@@ -814,11 +960,8 @@ public final class BrushOverlayController {
             ocrAdjustPayload = payload
             isSettlingStroke = false
             isMousePenDown = false
-            if trimmed {
-                canvas.commitOCRPreview(rects: ocr.viewRects)
-            } else {
-                canvas.beginOCRAdjusting(stroke: densePoints, rects: ocr.viewRects)
-            }
+            shownPick = (rows, pick)
+            canvas.beginOCRAdjusting(rects: pick.rects.map(map.view))
             if let previous {
                 onOCRAdjusted?(previous, payload)
             } else {
@@ -831,8 +974,8 @@ public final class BrushOverlayController {
             Self.discardFiles(of: ocr.payload)
             isSettlingStroke = false
             isMousePenDown = false
-            canvas.revertOCRPreview()
-            onCaptureError?(ocr.error ?? L("No text found in trimmed stroke; kept previous result", "该范围未识别到文字，已保留上一次结果"))
+            canvas.beginOCRAdjusting(rects: (shownPick?.pick.rects ?? []).map(map.view))
+            onCaptureError?(ocr.error ?? L("No text found in that range; kept previous result", "该范围未识别到文字，已保留上一次结果"))
             return
         }
 
@@ -847,7 +990,7 @@ public final class BrushOverlayController {
         }
     }
 
-    private static let brushWidthPt: CGFloat = 26.0
+    nonisolated private static let brushWidthPt: CGFloat = 26.0
 
     private static func discardFiles(of payload: CapturePayload?) {
         for url in [payload?.imageURL, payload?.fallbackImageURL].compactMap({ $0 }) {
@@ -855,50 +998,52 @@ public final class BrushOverlayController {
         }
     }
 
-    /// OCR for a highlighter stroke in overlay view coordinates. `viewRects` mark where the text was read.
-    private func recognizeStroke(
-        _ viewPoints: [CGPoint],
+    /// Turns picked text into a payload, asking another service to read it if one is chosen. `stroke` in image pixels.
+    private func readPick(
+        _ pick: StrokeTextPicker.Pick,
+        readingError: Error? = nil,
+        stroke: [CGPoint],
+        exact: Bool,
         fullImage: CGImage,
-        screen: NSScreen
-    ) async -> (payload: CapturePayload?, error: String?, viewRects: [CGRect], region: LastOCRRegion?) {
+        screen: NSScreen,
+        map: PixelMap
+    ) async -> (payload: CapturePayload?, error: String?, region: LastOCRRegion?) {
         let screenFrame = screen.frame
-        let scaleX = CGFloat(fullImage.width) / screenFrame.width
-        let scaleY = CGFloat(fullImage.height) / screenFrame.height
-        let strokeScreenRect = StrokeClassifier.minimumUprightBoundingRect(for: viewPoints)
+        // The Action Bar goes beside this: next to the text as well as the stroke, which may be a line under it.
+        let marked = map.view(pick.rects.reduce(StrokeClassifier.minimumUprightBoundingRect(for: stroke)) { $0.union($1) })
             .offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
-        let imagePixelPoints = viewPoints.map { CGPoint(x: $0.x * scaleX, y: (screenFrame.height - $0.y) * scaleY) }
-        let radiusPx = (Self.brushWidthPt * 0.5) * max(scaleX, scaleY)
         let sourceApp = sourceAppSnapshot
-        let (payload, error, pixelRects) = await recognizeHighlight(
+        let (payload, error) = await recognizeHighlight(
             fullImage: fullImage,
-            imagePixelPoints: imagePixelPoints,
-            radiusPx: radiusPx,
-            scaleX: scaleX,
-            scaleY: scaleY,
-            strokeScreenRect: strokeScreenRect,
+            imagePixelPoints: stroke,
+            radiusPx: map.radius,
+            scaleX: map.x,
+            scaleY: map.y,
+            strokeScreenRect: marked,
             screenFrame: screenFrame,
-            sourceApp: sourceApp
+            sourceApp: sourceApp,
+            exact: exact,
+            known: readingError.map { .failure($0) } ?? .success(pick)
         )
-        let viewRects = pixelRects.map {
-            CGRect(x: $0.minX / scaleX, y: screenFrame.height - $0.maxY / scaleY, width: $0.width / scaleX, height: $0.height / scaleY)
-        }
         let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         let region = displayID.map {
             LastOCRRegion(
                 displayID: $0,
                 screenFrame: screenFrame,
                 imagePixelSize: CGSize(width: fullImage.width, height: fullImage.height),
-                imagePixelPoints: imagePixelPoints,
-                radiusPx: radiusPx,
-                strokeScreenRect: strokeScreenRect,
+                imagePixelPoints: stroke,
+                radiusPx: map.radius,
+                strokeScreenRect: marked,
+                exact: exact,
                 sourceApp: sourceApp
             )
         }
-        return (payload, error, viewRects, region)
+        return (payload, error, region)
     }
 
     // MARK: - Highlighter OCR (shared by a fresh stroke and 「再次识别上一区域」)
 
+    /// `known`: the text the stroke means, when it has been worked out already.
     private func recognizeHighlight(
         fullImage: CGImage,
         imagePixelPoints: [CGPoint],
@@ -907,58 +1052,54 @@ public final class BrushOverlayController {
         scaleY: CGFloat,
         strokeScreenRect: CGRect,
         screenFrame: CGRect,
-        sourceApp: (bundleID: String?, name: String?)
-    ) async -> (CapturePayload?, String?, [CGRect]) {
+        sourceApp: (bundleID: String?, name: String?),
+        exact: Bool,
+        known: Result<StrokeTextPicker.Pick, Error>? = nil
+    ) async -> (CapturePayload?, String?) {
         var builtPayload: CapturePayload?
         var errorToReport: String?
         let activeOCR = AppSettings.shared.activeOCRProvider
         let apiProviders = AppSettings.shared.apiProviders
         let activeAPIID = AppSettings.shared.activeAPIProviderID
 
-        let ocrOutcome: HighlightedOCRResult?
+        let options = Self.strokeTextOptions(of: activeOCR)
+        let local = await Task.detached(priority: .userInitiated) {
+            Result {
+                try VisionOCRService.recognizeHighlightedText(
+                    in: fullImage,
+                    strokePointsInImagePixels: imagePixelPoints,
+                    brushRadiusInPixels: radiusPx,
+                    languages: options.languages,
+                    accurate: options.accurate,
+                    exact: exact,
+                    known: known
+                )
+            }
+        }.value
+        var ocrOutcome = try? local.get()
         if activeOCR.kind == .appleVision {
-            let langs = Self.visionLanguages(of: activeOCR)
-            let useAcc = activeOCR.useAccurateLevel
-            let visionResult = await Task.detached(priority: .userInitiated) {
-                Result {
-                    try VisionOCRService.recognizeHighlightedText(
-                        in: fullImage,
-                        strokePointsInImagePixels: imagePixelPoints,
-                        brushRadiusInPixels: radiusPx,
-                        languages: langs,
-                        accurate: useAcc
-                    )
-                }
-            }.value
-            switch visionResult {
-            case .success(let result):
-                ocrOutcome = result
-            case .failure(let error):
-                ocrOutcome = nil
+            if case .failure(let error) = local {
                 errorToReport = L("Text extraction failed: \(error.localizedDescription)", "文字提取失败：\(error.localizedDescription)")
             }
         } else {
+            // The service gets the picked lines alone. Where nothing was found on the device, the surroundings of the stroke.
             let imageBounds = CGRect(x: 0, y: 0, width: fullImage.width, height: fullImage.height)
-            let roiRect = StrokeClassifier.minimumUprightBoundingRect(
-                for: imagePixelPoints,
-                padding: max(radiusPx * 1.4, 24.0),
-                clampTo: imageBounds
-            ).integral
-            if let cropped = fullImage.cropping(to: roiRect) {
+            let around = fullImage.cropping(to: StrokeClassifier.minimumUprightBoundingRect(
+                for: imagePixelPoints, padding: max(radiusPx * 1.4, 24.0), clampTo: imageBounds
+            ).integral)
+            if let cropped = VisionOCRService.cutOut(ocrOutcome?.matchedRects ?? [], from: fullImage) ?? around {
+                var text = ""
                 do {
-                    let text = try await OCRServiceRouter.recognizeFullImage(
+                    text = try await OCRServiceRouter.recognizeFullImage(
                         cgImage: cropped,
                         provider: activeOCR,
                         apiProviders: apiProviders,
                         activeAPIProviderID: activeAPIID
                     )
-                    ocrOutcome = HighlightedOCRResult(recognizedText: text, croppedROIImage: cropped)
                 } catch {
                     errorToReport = L("OCR provider \"\(activeOCR.displayName)\" failed: \(error.localizedDescription)", "OCR 服务「\(activeOCR.displayName)」识别失败：\(error.localizedDescription)")
-                    ocrOutcome = HighlightedOCRResult(recognizedText: "", croppedROIImage: cropped)
                 }
-            } else {
-                ocrOutcome = nil
+                ocrOutcome = HighlightedOCRResult(recognizedText: text, croppedROIImage: ocrOutcome?.croppedROIImage ?? cropped)
             }
         }
 
@@ -1001,7 +1142,7 @@ public final class BrushOverlayController {
         } else if errorToReport == nil {
             errorToReport = L("Text extraction failed", "文字提取失败")
         }
-        return (builtPayload, errorToReport, ocrOutcome?.matchedRects ?? [])
+        return (builtPayload, errorToReport)
     }
 
 }
@@ -1046,9 +1187,21 @@ private final class BrushCanvasView: NSView {
     var onAdjustNudged: ((CGRect) -> Void)?
     var onAdjustCopied: (() -> Void)?
     private var adjustDrag: (grip: BrushOverlayController.SelectionGrip, start: CGPoint, startRect: CGRect)?
-    /// OCR adjust phase: an end of the recognised stroke was dragged; its in-use part (view coordinates) is read again.
-    var onOCRTrimmed: (([CGPoint]) -> Void)?
-    private var ocrTrimEnd: BrushOverlayController.StrokeEnd?
+    /// The stroke so far, each time it grows.
+    var onPenMoved: (([CGPoint]) -> Void)?
+    var penPoints: [CGPoint] { strokeOverlayView.points }
+    /// Where the words the stroke would take are.
+    var livePick: [CGRect] {
+        get { strokeOverlayView.livePick }
+        set { strokeOverlayView.livePick = newValue }
+    }
+    /// Everything marked right now, while drawing or after.
+    var marks: [CGRect] { strokeOverlayView.points.isEmpty ? strokeOverlayView.ocrPreview ?? livePick : livePick }
+    /// OCR adjust phase: an end of the marked text is dragged, then let go.
+    var onHandleDragged: ((BrushOverlayController.StrokeEnd, CGPoint) -> Void)?
+    var onHandleReleased: (() -> Void)?
+    /// `offset`: from the pointer to the end of the text it holds.
+    private var handleDrag: (end: BrushOverlayController.StrokeEnd, offset: CGVector)?
     /// Front-to-back window frames in view coordinates, snapshotted when the session starts.
     var windowRects: [CGRect] = []
 
@@ -1060,7 +1213,7 @@ private final class BrushCanvasView: NSView {
     private let backdropLayer = CALayer()
     private let auroraGradientLayer = CAGradientLayer()
     private let auroraMaskLayer = CAShapeLayer()
-    private let strokeOverlayView: BrushStrokeDrawingView
+    fileprivate let strokeOverlayView: BrushStrokeDrawingView
     private let fullScreenButton = NSButton(title: "", target: nil, action: nil)
 
     init(
@@ -1152,30 +1305,17 @@ private final class BrushCanvasView: NSView {
         strokeOverlayView.cursor = .arrow
     }
 
-    /// Keeps a recognised highlighter stroke on screen with the text it read; a new stroke replaces it.
-    func beginOCRAdjusting(stroke: [CGPoint], rects: [CGRect]) {
-        guard !stroke.isEmpty else { return }
+    /// Keeps the recognised text marked on screen, its ends draggable; a new stroke replaces it.
+    func beginOCRAdjusting(rects: [CGRect]) {
         fullScreenButton.isHidden = true
         strokeOverlayView.invocationMode = .forceOCR
         strokeOverlayView.reset()
-        let all = 0...(stroke.count - 1)
-        strokeOverlayView.ocrPreview = .init(stroke: stroke, range: all, committedRange: all, rects: rects)
+        strokeOverlayView.ocrPreview = rects
         strokeOverlayView.cursor = .crosshair
     }
 
-    /// The trimmed stroke was read: its text boxes replace the old ones.
-    func commitOCRPreview(rects: [CGRect]) {
-        strokeOverlayView.ocrPreview?.committedRange = strokeOverlayView.ocrPreview?.range ?? 0...0
-        strokeOverlayView.ocrPreview?.rects = rects
-        strokeOverlayView.cursor = .crosshair
-    }
-
-    /// A refinement read nothing: back to the stroke that produced the card's text.
-    func revertOCRPreview() {
-        if let committed = strokeOverlayView.ocrPreview?.committedRange {
-            strokeOverlayView.ocrPreview?.range = committed
-        }
-        strokeOverlayView.cursor = .crosshair
+    func showPick(_ rects: [CGRect]) {
+        strokeOverlayView.ocrPreview = rects
     }
 
     func setCursor(_ cursor: NSCursor) {
@@ -1328,9 +1468,9 @@ private final class BrushCanvasView: NSView {
             }
             return
         }
-        if let end = strokeOverlayView.ocrHandle(at: pt) {
+        if let (end, at) = strokeOverlayView.ocrHandle(at: pt) {
             guard canBeginStroke() else { return }
-            ocrTrimEnd = end
+            handleDrag = (end, CGVector(dx: at.x - pt.x, dy: at.y - pt.y))
             strokeOverlayView.cursor = .closedHand
             return
         }
@@ -1351,12 +1491,13 @@ private final class BrushCanvasView: NSView {
             if rect.width >= 12, rect.height >= 12 { strokeOverlayView.adjustRect = rect }
             return
         }
-        if let end = ocrTrimEnd {
-            strokeOverlayView.moveOCRHandle(end, to: pt)
+        if let handleDrag {
+            onHandleDragged?(handleDrag.end, CGPoint(x: pt.x + handleDrag.offset.dx, y: pt.y + handleDrag.offset.dy))
             return
         }
         guard strokeInProgress, !strokeOverlayView.isWindowPickMode, strokeOverlayView.adjustRect == nil else { return }
         strokeOverlayView.appendPoint(pt)
+        onPenMoved?(strokeOverlayView.points)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1367,12 +1508,10 @@ private final class BrushCanvasView: NSView {
             adjustDrag = nil
             return
         }
-        if ocrTrimEnd != nil {
-            ocrTrimEnd = nil
+        if handleDrag != nil {
+            handleDrag = nil
             strokeOverlayView.cursor = .openHand
-            if let p = strokeOverlayView.ocrPreview, p.isTrimming {
-                onOCRTrimmed?(Array(p.stroke[p.range]))
-            }
+            onHandleReleased?()
             return
         }
         let pt = convert(event.locationInWindow, from: nil)
@@ -1450,7 +1589,12 @@ private final class BrushStrokeDrawingView: NSView {
     private let backingScale: CGFloat
     private let reduceMotion: Bool
 
-    private var points: [CGPoint] = []
+    private(set) var points: [CGPoint] = []
+    var livePick: [CGRect] = [] {
+        didSet { if livePick != oldValue { needsDisplay = true } }
+    }
+    /// 0: ink as wide as the brush. 1: the words are known, so they are marked and the ink is a thin line.
+    private var inkThinning: CGFloat = 0
     private var settledPoints: [CGPoint] = []
     private var liveGesture: RecognizedBrushGesture
     private var liveBoundingRect: CGRect = .zero
@@ -1484,18 +1628,10 @@ private final class BrushStrokeDrawingView: NSView {
         didSet { if adjustRect != oldValue { needsDisplay = true } }
     }
 
-    /// A recognised highlighter result left on screen: the stroke, the part of it in use, and where text was read.
-    struct OCRPreview {
-        var stroke: [CGPoint]
-        var range: ClosedRange<Int>
-        /// The range whose text the card shows; `range` differs from it while a trim is dragged or being read.
-        var committedRange: ClosedRange<Int>
-        var rects: [CGRect]
-        var isTrimming: Bool { range != committedRange }
-    }
     typealias StrokeEnd = BrushOverlayController.StrokeEnd
 
-    var ocrPreview: OCRPreview? {
+    /// A recognised highlighter result left on screen: where its text is, one rect per line in reading order.
+    var ocrPreview: [CGRect]? {
         didSet { needsDisplay = true }
     }
 
@@ -1508,24 +1644,17 @@ private final class BrushStrokeDrawingView: NSView {
         }
     }
 
-    /// The end of the in-use stroke under `pt`, if any.
-    func ocrHandle(at pt: CGPoint) -> StrokeEnd? {
-        guard let p = ocrPreview, p.stroke.count > 6 else { return nil }
-        let a = p.stroke[p.range.lowerBound], b = p.stroke[p.range.upperBound]
-        let da = hypot(pt.x - a.x, pt.y - a.y), db = hypot(pt.x - b.x, pt.y - b.y)
-        guard min(da, db) <= 14 else { return nil }
-        return da <= db ? .start : .end
+    /// The end of the marked text whose handle is under `pt`, and the middle of its bar.
+    func ocrHandle(at pt: CGPoint) -> (StrokeEnd, CGPoint)? {
+        guard let first = ocrPreview?.first, let last = ocrPreview?.last else { return nil }
+        // The knob sticks out above the first line and below the last.
+        func distance(_ x: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { hypot(pt.x - x, max(low - pt.y, pt.y - high, 0)) }
+        let a = distance(first.minX, first.minY, first.maxY + Self.knobRadius * 2), b = distance(last.maxX, last.minY - Self.knobRadius * 2, last.maxY)
+        guard min(a, b) <= 9 else { return nil }
+        return a <= b ? (.start, CGPoint(x: first.minX, y: first.midY)) : (.end, CGPoint(x: last.maxX, y: last.midY))
     }
 
-    /// Slides one end of the in-use range to the stroke point nearest `pt` (back out too, up to the original stroke).
-    func moveOCRHandle(_ end: StrokeEnd, to pt: CGPoint) {
-        guard var p = ocrPreview else { return }
-        func dist(_ i: Int) -> CGFloat { hypot(p.stroke[i].x - pt.x, p.stroke[i].y - pt.y) }
-        // ponytail: nearest stroke vertex, so on a back-and-forth smear the handle can hop between passes; redrawing covers that.
-        guard let i = p.stroke.indices.min(by: { dist($0) < dist($1) }) else { return }
-        p.range = BrushOverlayController.trimmedStrokeRange(p.range, moving: end, to: i)
-        ocrPreview = p
-    }
+    private static let knobRadius: CGFloat = 5
 
     init(
         frame: CGRect,
@@ -1583,7 +1712,7 @@ private final class BrushStrokeDrawingView: NSView {
         self.displayLink = link
     }
 
-    @objc private func stepAnimationFrame(_ link: CADisplayLink) {
+    @objc fileprivate func stepAnimationFrame(_ link: CADisplayLink?) {
         let now = ProcessInfo.processInfo.systemUptime
         let dt: CGFloat = 1.0 / 60.0
         var keepRunning = false
@@ -1611,6 +1740,14 @@ private final class BrushStrokeDrawingView: NSView {
             keepRunning = true
         } else {
             lassoBackdropAlpha = targetVignette
+        }
+
+        let thin: CGFloat = livePick.isEmpty ? 0 : 1
+        if abs(inkThinning - thin) > 0.01 {
+            inkThinning = reduceMotion ? thin : inkThinning + (thin - inkThinning) * 0.3
+            keepRunning = true
+        } else {
+            inkThinning = thin
         }
 
         // 3. Stardust particle decay
@@ -1647,6 +1784,8 @@ private final class BrushStrokeDrawingView: NSView {
     func beginStroke(at pt: CGPoint) {
         guard !isPlayingSettlement else { return }
         points = [pt]
+        livePick = []
+        inkThinning = 0
         settledPoints.removeAll()
         liveBoundingRect = CGRect(origin: pt, size: CGSize(width: 1, height: 1))
         liveGesture = (invocationMode == .forceScreenshot) ? .lasso : .highlighter
@@ -1745,6 +1884,7 @@ private final class BrushStrokeDrawingView: NSView {
     func reset() {
         points.removeAll()
         settledPoints.removeAll()
+        livePick = []
         sparkles.removeAll()
         isPlayingSettlement = false
         needsDisplay = true
@@ -1811,7 +1951,7 @@ private final class BrushStrokeDrawingView: NSView {
                 drawGlowingSelectionFrame(in: ctx, rect: rect, alpha: 1.0)
             }
             // After pen-up the stroke moves to settledPoints; don't re-prompt "draw" while recognizing.
-            if settledPoints.isEmpty { drawReadyHintPill(in: ctx) }
+            if settledPoints.isEmpty { drawReadyHintPill(in: ctx) } else { drawMarkedText(livePick, alpha: 1) }
             return
         }
         guard points.count >= 2 else { return }
@@ -1836,12 +1976,14 @@ private final class BrushStrokeDrawingView: NSView {
         switch liveGesture {
         case .highlighter:
             ctx.saveGState()
-            highlighterColor.withAlphaComponent(0.18).setStroke()
+            drawMarkedText(livePick, alpha: inkThinning)
+            highlighterColor.withAlphaComponent(0.18 * (1 - inkThinning)).setStroke()
             smoothPath.lineWidth = 33.0
             smoothPath.stroke()
 
-            highlighterColor.withAlphaComponent(0.42).setStroke()
-            smoothPath.lineWidth = 24.0
+            // Once the words are marked, the ink only shows the way of the pen: a wide band would seem to take the next line too.
+            highlighterColor.withAlphaComponent(0.42 + 0.3 * inkThinning).setStroke()
+            smoothPath.lineWidth = 24.0 - 19.0 * inkThinning
             smoothPath.stroke()
 
             NSColor.white.withAlphaComponent(0.86).setStroke()
@@ -2039,47 +2181,42 @@ private final class BrushStrokeDrawingView: NSView {
         label.draw(at: CGPoint(x: pill.minX + 8, y: pill.minY + 3), withAttributes: attrs)
     }
 
-    private func drawOCRPreview(in ctx: CGContext, _ p: OCRPreview) {
-        let fade: CGFloat = p.isTrimming ? 0.35 : 1 // the boxes are stale until the trimmed stroke is read again
-        let boxes = p.rects.map { $0.insetBy(dx: -3, dy: -2) }
+    private static func markBox(_ rect: CGRect) -> CGRect { rect.insetBy(dx: -3, dy: -2) }
 
+    /// Text marked like with a highlighter pen.
+    private func drawMarkedText(_ rects: [CGRect], alpha: CGFloat) {
+        for rect in rects {
+            let path = NSBezierPath(roundedRect: Self.markBox(rect), xRadius: 3, yRadius: 3)
+            highlighterColor.withAlphaComponent(0.3 * alpha).setFill()
+            path.fill()
+            highlighterColor.withAlphaComponent(0.9 * alpha).setStroke()
+            path.lineWidth = 1.2
+            path.stroke()
+        }
+    }
+
+    private func drawOCRPreview(in ctx: CGContext, _ rects: [CGRect]) {
         // 1. Dim everything except the text that was read.
         ctx.saveGState()
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.3).cgColor)
         ctx.fill(bounds)
         ctx.setBlendMode(.clear)
-        boxes.forEach { ctx.fill($0) }
+        rects.forEach { ctx.fill(Self.markBox($0)) }
         ctx.restoreGState()
+        drawMarkedText(rects, alpha: 1)
 
-        // 2. Mark the read text like a highlighter pen.
-        for box in boxes {
-            let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
-            highlighterColor.withAlphaComponent(0.2 * fade).setFill()
-            path.fill()
-            highlighterColor.withAlphaComponent(0.9 * fade).setStroke()
-            path.lineWidth = 1.2
-            path.stroke()
-        }
-
-        // 3. The stroke: the whole of it as a faint dashed guide, the part in use solid, its two ends as drag handles.
-        let guide = buildSmoothBezierPath(from: p.stroke)
-        guide.lineWidth = 1.5
-        guide.setLineDash([4, 4], count: 2, phase: 0)
-        NSColor.white.withAlphaComponent(0.45).setStroke()
-        guide.stroke()
-        let inUse = buildSmoothBezierPath(from: Array(p.stroke[p.range]))
-        inUse.lineWidth = 2.5
-        highlighterColor.withAlphaComponent(0.85).setStroke()
-        inUse.stroke()
-        if p.stroke.count > 6 {
-            for c in [p.stroke[p.range.lowerBound], p.stroke[p.range.upperBound]] {
-                let r: CGFloat = 6.5
-                let dot = NSBezierPath(ovalIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                NSColor.white.setFill()
-                dot.fill()
-                NSColor(srgbRed: 0.32, green: 0.75, blue: 1.0, alpha: 1).setStroke()
-                dot.lineWidth = 2
-                dot.stroke()
+        // 2. A bar with a knob at both ends, like a text selection.
+        if let first = rects.first, let last = rects.last {
+            let r = Self.knobRadius
+            let a = Self.markBox(first), b = Self.markBox(last)
+            for (x, box, knobY) in [(a.minX, a, a.maxY + r), (b.maxX, b, b.minY - r)] {
+                NSColor(srgbRed: 0.2, green: 0.55, blue: 1.0, alpha: 1).setFill()
+                NSBezierPath(rect: CGRect(x: x - 1.25, y: box.minY, width: 2.5, height: box.height)).fill()
+                let knob = NSBezierPath(ovalIn: CGRect(x: x - r, y: knobY - r, width: r * 2, height: r * 2))
+                knob.fill()
+                NSColor.white.setStroke()
+                knob.lineWidth = 1.5
+                knob.stroke()
             }
         }
         drawReadyHintPill(in: ctx)
@@ -2121,8 +2258,8 @@ private final class BrushStrokeDrawingView: NSView {
         switch (isWindowPickMode, invocationMode) {
         case _ where ocrPreview != nil:
             hint = L(
-                "✦ Drag endpoints to trim  ·  Draw again to replace  ·  Click outside or Esc when done",
-                "✦ 拖动两端圆点微调范围  ·  重新涂抹可替换  ·  点击空白处或按 Esc 完成"
+                "✦ Drag either end to adjust  ·  Draw again to replace  ·  Click outside or Esc when done",
+                "✦ 拖动两端逐字调整  ·  重新涂抹可替换  ·  点击空白处或按 Esc 完成"
             )
         case (true, _):
             hint = L(
