@@ -73,6 +73,8 @@ public final class CloudSyncManager: ObservableObject {
     private let backupsDirectoryURL: URL
 
     private var localState: CloudConfigLocalSyncState
+    /// Changes made on this Mac while a pass runs, nil otherwise. See `record`.
+    private var changesDuringPass: [(inout CloudConfigLocalSyncState) -> Void]?
     private var isStarted = false
     private var remoteWatchToken: UUID?
     private var settingsToggleSubscription: AnyCancellable?
@@ -270,8 +272,10 @@ public final class CloudSyncManager: ObservableObject {
         pendingSyncWork = nil
 
         // Serialize behind any in-flight sync pass so `localState` can NEVER be raced!
-        if let inFlight = activeSyncTask {
+        // In a loop, because a queued pass can start the moment this one ends.
+        while let inFlight = activeSyncTask {
             _ = await inFlight.value
+            if activeSyncTask == inFlight { activeSyncTask = nil }
         }
 
         refreshLocalSectionChangeTimestamps()
@@ -334,16 +338,17 @@ public final class CloudSyncManager: ObservableObject {
         switch res {
         case .success:
             // Clear remote baseline hashes so every enabled section pushes freshly into the new vault.
-            for key in localState.sections.keys {
-                localState.sections[key]?.lastSyncedRemoteHash = nil
-                localState.sections[key]?.lastSyncedBasePayload = nil
+            record { state in
+                for key in state.sections.keys {
+                    state.sections[key]?.lastSyncedRemoteHash = nil
+                    state.sections[key]?.lastSyncedBasePayload = nil
+                }
+                state.lastVaultID = nil
+                state.pluginSyncedHashes.removeAll()
+                state.apiKeySyncedHashes.removeAll()
+                state.dismissedRemotePlugins.removeAll()
             }
-            localState.lastVaultID = nil
-            localState.pluginSyncedHashes.removeAll()
-            localState.apiKeySyncedHashes.removeAll()
-            localState.dismissedRemotePlugins.removeAll()
             pendingPlugins = []
-            saveLocalState()
             vaultRevision &+= 1
             _ = await syncNowAndWait(forceRewriteEncryptionMode: true)
             return .success(())
@@ -376,17 +381,18 @@ public final class CloudSyncManager: ObservableObject {
 
         // Bump local modification timestamps so if sync remains ON, the user's deliberate rollback is treated as a fresh local edit.
         let now = Date()
-        localState.logicalClock += 1
         let newHashes = ConfigICloudSyncEngine.sectionHashes(for: settings.makeSnapshot())
-        for (cat, hash) in newHashes {
-            if var meta = localState.sections[cat.rawValue] {
-                if meta.lastLocalContentHash != hash {
-                    meta.localModifiedAt = now
-                    localState.sections[cat.rawValue] = meta
+        record { state in
+            state.logicalClock += 1
+            for (cat, hash) in newHashes {
+                if var meta = state.sections[cat.rawValue] {
+                    if meta.lastLocalContentHash != hash {
+                        meta.localModifiedAt = now
+                        state.sections[cat.rawValue] = meta
+                    }
                 }
             }
         }
-        saveLocalState()
 
         var recoverable: [PluginDefinition] = []
         for (_, raw) in snap.removedPluginSources.sorted(by: { $0.key < $1.key }) {
@@ -413,14 +419,23 @@ public final class CloudSyncManager: ObservableObject {
     }
 
     public func dismissPendingPlugins() {
-        for item in pendingPlugins {
-            localState.dismissedRemotePlugins[item.id] = item.sourceSHA256
+        let dismissed = pendingPlugins
+        record { state in
+            for item in dismissed { state.dismissedRemotePlugins[item.id] = item.sourceSHA256 }
         }
         pendingPlugins = []
-        saveLocalState()
     }
 
     // MARK: - Local Mutation Tracking
+
+    /// Changes `localState` for something done on this Mac. A pass works on a copy and puts its result in place of
+    /// `localState`, so what changed meanwhile is made once more on that result. Without it a deletion was forgotten, and
+    /// a deleted API key came back from iCloud. (Section timestamps need no such care: the next hash comparison finds them.)
+    private func record(_ change: @escaping (inout CloudConfigLocalSyncState) -> Void) {
+        change(&localState)
+        changesDuringPass?.append(change)
+        saveLocalState()
+    }
 
     private func handleLocalSettingsMutated() {
         guard settings.iCloudSyncEnabled else { return }
@@ -438,22 +453,25 @@ public final class CloudSyncManager: ObservableObject {
     private func handleLocalPluginSaved(_ plugin: PluginDefinition) {
         let now = Date()
         let sha = ConfigICloudSyncEngine.pluginSourceHash(plugin.rawSource)
-        localState.pluginTimestamps[plugin.id] = now
-        localState.pluginTombstones.removeValue(forKey: plugin.id)
-        localState.dismissedRemotePlugins.removeValue(forKey: plugin.id)
+        record { state in
+            state.pluginTimestamps[plugin.id] = now
+            state.pluginTombstones.removeValue(forKey: plugin.id)
+            state.dismissedRemotePlugins.removeValue(forKey: plugin.id)
+        }
         pendingPlugins.removeAll { $0.id == plugin.id && $0.sourceSHA256 == sha }
-        saveLocalState()
         if settings.iCloudSyncEnabled && settings.iCloudSyncPlugins {
             scheduleSync(immediate: false)
         }
     }
 
     private func handleLocalPluginDeleted(_ pluginID: String) {
-        localState.pluginTombstones[pluginID] = Date()
-        localState.pluginTimestamps.removeValue(forKey: pluginID)
-        localState.pluginSyncedHashes.removeValue(forKey: pluginID)
+        let now = Date()
+        record { state in
+            state.pluginTombstones[pluginID] = now
+            state.pluginTimestamps.removeValue(forKey: pluginID)
+            state.pluginSyncedHashes.removeValue(forKey: pluginID)
+        }
         pendingPlugins.removeAll { $0.id == pluginID }
-        saveLocalState()
         if settings.iCloudSyncEnabled && settings.iCloudSyncPlugins {
             scheduleSync(immediate: false)
         }
@@ -463,15 +481,16 @@ public final class CloudSyncManager: ObservableObject {
         let cleanID = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanID.isEmpty else { return }
         let now = Date()
-        if isDeleted {
-            localState.apiKeyTombstones[cleanID] = now
-            localState.apiKeyTimestamps.removeValue(forKey: cleanID)
-            localState.apiKeySyncedHashes.removeValue(forKey: cleanID)
-        } else {
-            localState.apiKeyTimestamps[cleanID] = now
-            localState.apiKeyTombstones.removeValue(forKey: cleanID)
+        record { state in
+            if isDeleted {
+                state.apiKeyTombstones[cleanID] = now
+                state.apiKeyTimestamps.removeValue(forKey: cleanID)
+                state.apiKeySyncedHashes.removeValue(forKey: cleanID)
+            } else {
+                state.apiKeyTimestamps[cleanID] = now
+                state.apiKeyTombstones.removeValue(forKey: cleanID)
+            }
         }
-        saveLocalState()
         if settings.iCloudSyncEnabled && currentScope.apiKeys {
             scheduleSync(immediate: false)
         }
@@ -613,11 +632,14 @@ public final class CloudSyncManager: ObservableObject {
         var shouldRetryDownload = false
         if scope.hasAnyConfigCategory || forceRewriteEncryptionMode {
             let ctx = buildConfigSyncContext()
+            changesDuringPass = []
             let res = await ConfigICloudSyncEngine.performSync(
                 using: vaultEngine,
                 context: ctx,
                 forceRewriteEncryptionMode: forceRewriteEncryptionMode
             )
+            let changes = changesDuringPass ?? []
+            changesDuringPass = nil
             guard settings.iCloudSyncEnabled else {
                 syncState = .disabled
                 return .disabled
@@ -629,6 +651,7 @@ public final class CloudSyncManager: ObservableObject {
                     if pulled.hasPendingDownloads { shouldRetryDownload = true }
                     applyPulledConfig(pulled, updating: &updatedState)
                 }
+                for change in changes { change(&updatedState) }
                 localState = updatedState
                 saveLocalState()
             }
