@@ -43,6 +43,10 @@ export function detect(text) {
     const label = m[3] ? t(`${DAYS[m[3]]} to ${DAYS[m[4]]} at ${at}`, `${DAYS[m[3]]}至${DAYS[m[4]]} ${at}`) : t(`Every day at ${at}`, `每天 ${at}`)
     return { label, value: label, icon: 'clock' }
   }
+  if ((m = /^(\d+(?:\.\d+)?)\s?(kg|lb)$/.exec(s))) {
+    const value = m[2] === 'lb' ? `${+(m[1] * .45359237).toFixed(2)} ${t('kg', '千克')}` : `${+(m[1] / .45359237).toFixed(2)} lb`
+    return { label: `= ${value}`, value, icon: 'ruler' }
+  }
   const sum = calculate(s)
   if (sum !== null) return { label: `= ${sum.toLocaleString('en-US', { maximumFractionDigits: 6 })}`, value: String(sum), icon: 'calculator' }
   if (/^[[{]/.test(s)) try { return { label: t('Format JSON', '格式化 JSON'), show: JSON.stringify(JSON.parse(s), null, 2), code: true, icon: 'code' } } catch { /* not JSON */ }
@@ -80,9 +84,9 @@ function stream(node, text) {
 
 /**
  * Makes a panel's buttons work. `text()` is what they act on, `translation()` a known answer `{ from, to, source, text }`,
- * `swap(card)` puts another panel in this one's place, `close()` removes it, `acts` adds the buttons of one kind of card and gets `bubble` to answer with.
+ * `found` is what the third button stands for, `swap(card)` puts another panel in this one's place, `close()` removes it, `acts` adds the buttons of one kind of card and gets `bubble` to answer with.
  */
-function wire(root, { text, translation, swap, close, acts: more = {} }) {
+function wire(root, { text, translation, swap, close, found, acts: more = {} }) {
   const settle = () => { $('.bubble', root)?.remove(); root.querySelectorAll('[aria-expanded]').forEach(b => b.removeAttribute('aria-expanded')) }
   const bubble = (from, ...content) => {
     settle()
@@ -134,7 +138,6 @@ function wire(root, { text, translation, swap, close, acts: more = {} }) {
       bubble(b, t('Reading aloud. Click again to stop.', '正在朗读，再点一次停止。'))
     },
     smart: b => {
-      const found = detect(text())
       if (found.show) bubble(b, found.code ? el('pre', { textContent: found.show }) : found.show)
       else if (found.href) location.href = found.href
       else copy(b, found.value)
@@ -152,8 +155,7 @@ function wire(root, { text, translation, swap, close, acts: more = {} }) {
 }
 
 /** Puts what was recognized in the bar's third place, where the app puts it. */
-function suggest(bar, text) {
-  const found = detect(text)
+function suggest(bar, found) {
   if (!found) return
   const b = el('button', { type: 'button' })
   b.dataset.act = 'smart'
@@ -173,6 +175,12 @@ function popup(host) {
     box.hidden = false
     const o = host === document.body ? { left: -scrollX, top: -scrollY, width: innerWidth, y: 0 } : { ...host.getBoundingClientRect().toJSON(), y: host.getBoundingClientRect().top }
     const { width, height } = box.getBoundingClientRect(), x = host === document.body ? rect.left : rect.left - o.left
+    if (host.matches('.hero') && !content.matches('.bar')) {
+      const title = $('h1', host).getBoundingClientRect(), left = title.right - o.left + 40, beside = left + width + 20 < o.width
+      box.style.left = `${beside ? left : Math.max(20, (o.width - width) / 2)}px`
+      box.style.top = `${beside ? title.top - o.top : host.clientHeight - height - 72}px`
+      return
+    }
     const above = content.matches('.bar') && rect.top - height - 10 > o.y + 6
     box.style.left = `${Math.max(10, Math.min(o.width - width - 10, x + rect.width / 2 - width / 2)) + (host === document.body ? scrollX : 0)}px`
     box.style.top = `${(above ? rect.top - height - 10 : rect.bottom + 10) - o.top}px`
@@ -180,12 +188,12 @@ function popup(host) {
   const show = (text, rect, { from = null, line = null } = {}) => {
     hide()
     anchor = from; from?.setAttribute('aria-expanded', 'true')
-    const bar = panel('bar')
+    const bar = panel('bar'), found = from?.dataset.says ? { label: from.dataset.label, show: from.dataset.says, icon: from.dataset.icon } : detect(text)
     wire(bar, {
-      text: () => text, close: hide, swap: card => put(card, rect),
+      text: () => text, close: hide, found, swap: card => put(card, rect),
       translation: () => line && { from: line.dataset.from, to: line.dataset.to, source: line.textContent, text: line.dataset.translation }
     })
-    suggest(bar, text)
+    suggest(bar, found)
     put(bar, rect)
     return bar
   }
@@ -200,11 +208,13 @@ if ($('#bar')) {
     const bar = floating.show(b.textContent, b.getBoundingClientRect(), { from: b })
     if (e.detail === 0) $('.slot button', bar).focus()
   })
-  document.addEventListener('pointerdown', e => { if (!floating.box.contains(e.target)) floating.hide() })
+  let fresh = false // a press that selects nothing must not bring back the bar of an older selection
+  document.addEventListener('selectionchange', () => { fresh = true })
+  document.addEventListener('pointerdown', e => { fresh = false; if (!floating.box.contains(e.target)) floating.hide() })
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { const back = floating.anchor(); floating.hide(); back?.focus() } })
   document.addEventListener('pointerup', e => setTimeout(() => {
     const s = getSelection(), text = s.toString().trim()
-    if (!text || e.target.closest?.('.pop, .glass, [data-brush]') || !$('main').contains(s.anchorNode)) return
+    if (!fresh || !text || e.target.closest?.('.pop, .glass, [data-brush]') || !$('main').contains(s.anchorNode)) return
     const line = s.anchorNode.parentElement.closest('[data-line]')
     floating.show(text, s.getRangeAt(0).getBoundingClientRect(), { line: line?.contains(s.focusNode) ? line : null })
   }))
@@ -231,10 +241,18 @@ for (const desk of document.querySelectorAll('[data-select]')) {
     const start = range.getBoundingClientRect(), r = desk.getBoundingClientRect()
     cursor.style.transform = at(r.left + r.width * .62, r.top + r.height * .8)
     cursor.classList.add('on')
-    await move(start.left, start.top + start.height * .6, 900); if (over()) return
-    await wait(calm ? 0 : 200)
-    const n = node.length
-    for (let i = calm ? n : 1; i <= n; i += zh ? 2 : 1) {
+    const n = node.length, title = line.matches('.picked')
+    if (title) { // selected by its own animation, which the pointer follows
+      const { left, right, bottom } = line.getBoundingClientRect()
+      line.classList.add('still'); line.getBoundingClientRect(); line.classList.remove('still') // from the start again
+      cursor.style.transform = at(left, bottom - 24)
+      await wait(calm ? 0 : 500); if (over()) return
+      await move(right, bottom - 24, 700); if (over()) return
+    } else {
+      await move(start.left, start.top + start.height * .6, 900); if (over()) return
+      await wait(calm ? 0 : 200)
+    }
+    if (!title) for (let i = calm ? n : 1; i <= n; i += zh ? 2 : 1) {
       if (over()) return
       range.setEnd(node, Math.min(n, i))
       const last = [...range.getClientRects()].at(-1)
@@ -242,7 +260,7 @@ for (const desk of document.querySelectorAll('[data-select]')) {
       mark(range)
       await wait(calm ? 0 : 26)
     }
-    range.setEnd(node, n); mark(range)
+    range.setEnd(node, n); if (!title) mark(range)
     await wait(calm ? 0 : 250); if (over()) return
     const bar = pop.show(node.data, range.getBoundingClientRect(), { line })
     const b = $('[data-act=translate]', bar), to = b.getBoundingClientRect()
@@ -258,6 +276,10 @@ for (const desk of document.querySelectorAll('[data-select]')) {
   $('[data-replay]', desk).addEventListener('click', play)
   new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); if (!calm) play() } }, { threshold: .5 }).observe(desk)
 }
+
+// The scenes start when they come into view; CSS does the rest.
+const films = $('.scenes .desk')
+if (films) new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); films.classList.add('on') } }, { threshold: .4 }).observe(films)
 
 // MARK: - Screenshot card and redaction
 
@@ -362,14 +384,18 @@ export function isLoop(points) {
 }
 
 /** The words under a stroke, line by line. `lines` are `[word, x, y, width, height]` in thousandths of the picture. */
-export function wordsUnder(points, lines) {
-  return lines.map(line => {
-    const [, , top, , tall] = line[0], near = points.filter(([, y]) => y > top - tall * .25 && y < top + tall * 1.25)
-    if (near.length < 2) return ''
-    const left = Math.min(...near.map(p => p[0])), right = Math.max(...near.map(p => p[0]))
-    return line.filter(([, x, , w]) => Math.min(right, x + w) - Math.max(left, x) > Math.min(w * .35, 20)).map(([word]) => word).join(' ')
-  }).filter(Boolean).join('\n')
-}
+const linesUnder = (points, lines) => lines.map(line => {
+  const [, , top, , tall] = line[0], near = points.filter(([, y]) => y > top - tall * .25 && y < top + tall * 1.25)
+  if (near.length < 2) return []
+  const left = Math.min(...near.map(p => p[0])), right = Math.max(...near.map(p => p[0]))
+  return line.filter(([, x, , w]) => Math.min(right, x + w) - Math.max(left, x) > Math.min(w * .35, 20))
+}).filter(line => line.length)
+export const wordsUnder = (points, lines) => linesUnder(points, lines).map(line => line.map(([word]) => word).join(' ')).join('\n')
+/** One box `[x, y, width, height]` for the words taken from each line. */
+export const marksUnder = (points, lines) => linesUnder(points, lines).map(line => {
+  const [, left] = line[0], [, right, , last] = line.at(-1), tops = line.map(w => w[2])
+  return [left, Math.min(...tops), right + last - left, Math.max(...line.map(w => w[2] + w[4])) - Math.min(...tops)]
+})
 
 const POSTER = zh ? {
   'RANGER NATURALIST SERVICE': '护林员自然讲解服务', HEADQUARTERS: '总部', 'LOOMIS MEMORIAL': '卢米斯纪念馆', 'AT MANZANITA LAKE': '位于曼萨尼塔湖', LECTURES: '讲座', HIKES: '徒步',
@@ -395,6 +421,11 @@ if (stage) {
     const loop = isLoop(points)
     pen.globalAlpha = alpha
     pen.lineCap = pen.lineJoin = 'round'
+    const a = area(), taken = loop ? [] : marksUnder(points.map(([x, y]) => [(x - a.x) / a.w * 1000, (y - a.y) / a.h * 1000]), lines)
+    for (const [x, y, w, h] of taken) {
+      pen.beginPath(); pen.roundRect(a.x + x * a.w / 1000 - 3, a.y + y * a.h / 1000 - 2, w * a.w / 1000 + 6, h * a.h / 1000 + 4, 3)
+      Object.assign(pen, { fillStyle: 'rgb(255 230 0 / .3)', strokeStyle: 'rgb(255 230 0 / .9)', lineWidth: 1.2 }); pen.fill(); pen.stroke()
+    }
     if (loop) {
       const { x, y, w, h } = bounds(), frame = [x - 3, y - 3, w + 6, h + 6, 12]
       pen.beginPath(); pen.rect(0, 0, canvas.width, canvas.height); pen.roundRect(...frame)
@@ -404,7 +435,7 @@ if (stage) {
     }
     pen.beginPath()
     points.forEach(([x, y], i) => i ? pen.lineTo(x, y) : pen.moveTo(x, y))
-    for (const [color, size] of loop ? [['rgb(61 184 255 / .28)', 10], ['rgb(107 158 255 / .85)', 3.2], ['rgb(255 255 255 / .92)', 1.3]] : [['rgb(255 230 0 / .18)', 33], ['rgb(255 230 0 / .42)', 24], ['rgb(255 255 255 / .86)', 2]]) { pen.strokeStyle = color; pen.lineWidth = size; pen.stroke() }
+    for (const [color, size] of loop ? [['rgb(61 184 255 / .28)', 10], ['rgb(107 158 255 / .85)', 3.2], ['rgb(255 255 255 / .92)', 1.3]] : taken.length ? [['rgb(255 230 0 / .72)', 5], ['rgb(255 255 255 / .86)', 2]] : [['rgb(255 230 0 / .18)', 33], ['rgb(255 230 0 / .42)', 24], ['rgb(255 255 255 / .86)', 2]]) { pen.strokeStyle = color; pen.lineWidth = size; pen.stroke() }
     if (tip) for (const [color, size] of [['rgb(115 214 255 / .28)', 11], ['rgb(255 255 255 / .96)', 3.8]]) { pen.beginPath(); pen.arc(...points.at(-1), size, 0, 7); pen.fillStyle = color; pen.fill() }
     pen.globalAlpha = 1
   }
@@ -504,6 +535,31 @@ if (stage) {
     await play('shot')
     if (!touched) hint.classList.add('on')
   }, { threshold: .55 }).observe(stage)
+}
+
+// MARK: - The sentence of services, which swaps one every few seconds
+
+const sentence = $('.sentence')
+if (sentence && !calm) {
+  const pace = { duration: 550, easing: 'cubic-bezier(.3, .7, .1, 1)' }
+  let menus = [...sentence.querySelectorAll('select')], turn = 0, seen = false
+  const swap = menu => {
+    const width = menu.getBoundingClientRect().width, height = sentence.offsetHeight, old = menu.selectedIndex, was = menu.value
+    // The next one that needs no new line, so that nothing below moves.
+    do menu.selectedIndex = (menu.selectedIndex + 1) % menu.length; while (menu.selectedIndex !== old && sentence.offsetHeight > height)
+    if (menu.selectedIndex === old) return
+    const out = el('span', { textContent: was }), next = el('span', { textContent: menu.value }), roll = el('span', { className: 'roll', ariaHidden: 'true' }, out, next)
+    const wide = [{ width: `${width}px` }, { width: `${menu.getBoundingClientRect().width}px` }]
+    Object.assign(roll.style, { left: `${menu.offsetLeft}px`, top: `${menu.offsetTop}px`, height: `${menu.offsetHeight}px`, width: wide[1].width })
+    sentence.append(roll)
+    roll.animate(wide, pace)
+    out.animate([{}, { transform: 'translateY(-100%)', opacity: 0 }], { ...pace, fill: 'forwards' })
+    next.animate([{ transform: 'translateY(100%)', opacity: 0 }, {}], pace)
+    menu.animate(wide.map(w => ({ ...w, color: 'transparent' })), pace).finished.finally(() => roll.remove())
+  }
+  new IntersectionObserver(([entry]) => { seen = entry.isIntersecting }, { threshold: .5 }).observe(sentence)
+  sentence.addEventListener('change', e => { menus = menus.filter(m => m !== e.target) }) // the visitor's choice stays
+  setInterval(() => { if (seen && !document.hidden && menus.length && !$('select:is(:hover, :focus)', sentence)) swap(menus[turn++ % menus.length]) }, 2400)
 }
 
 // MARK: - Plugin directory

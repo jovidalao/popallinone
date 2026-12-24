@@ -64,7 +64,7 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
 <main id="main">${body}</main>
 <footer class="bottom">
   <div class="bottom-main">
-    <p>${wordmark}<br>${t('Free and open source under GPL-3.0.', '免费开源，GPL-3.0 许可。')}</p>
+    <p>${wordmark}<br>${t('Free and open source under GPL-3.0.', '免费开源，GPL-3.0 协议。')}</p>
     <ul>
       <li><a href="${path('/download')}">${t('Install', '下载与安装')}</a></li>
       <li><a href="${path('/plugins')}">${t('Plugins', '插件商店')}</a></li>
@@ -406,7 +406,7 @@ export function privacy(ctx) {
     <p>${t('PopAllInOne has no accounts, no analytics and no server of its own that receives your selections. The code is public, so you can check every statement here.', 'PopAllInOne 没有账号系统，没有统计分析，也没有接收你所选内容的自有服务器。代码是公开的，下面每一条都可以查证。')}</p>
     <h2>${t('What stays on your Mac', '留在你 Mac 上的内容')}</h2>
     ${list([
-      t('Reading selections, recognizing content such as links, colors and dates, and text transformations.', '读取所选文字，识别链接、颜色、日期等内容，以及文本变换。'),
+      t('Reading selections, recognizing content such as links, colors and dates, and text transformations.', '读取所选文字，识别链接、颜色、日期等内容，以及文本转换。'),
       t('Text recognition with Apple Vision and automatic screenshot redaction.', '使用 Apple Vision 提取文字，以及截图自动打码。'),
       t('History, encrypted with AES-256-GCM. You choose how long it is kept.', '历史记录，使用 AES-256-GCM 加密，保留时长由你决定。'),
       t('API keys, stored in the macOS Keychain.', 'API 密钥，保存在 macOS 钥匙串。')
@@ -415,6 +415,7 @@ export function privacy(ctx) {
     ${list([
       t('When you click an action that uses an online service, the selection goes from your Mac straight to that service: for example Google Translate, DeepL, your search engine, or the AI provider you set up. Their privacy policies apply.', '点击需要在线服务的动作时，所选内容会从你的 Mac 直接发送到该服务，例如 Google 翻译、DeepL、你的搜索引擎或你配置的 AI 服务，并适用它们各自的隐私政策。'),
       t('If you turn on iCloud sync, history is end-to-end encrypted before it is uploaded to your own iCloud.', '开启 iCloud 同步后，历史记录会先端到端加密，再上传到你自己的 iCloud。'),
+      t('If you allow automatic updates, the app asks GitHub whether there is a new version. Nothing about you is sent with the request.', '你同意自动更新后，App 会向 GitHub 查询有没有新版本，请求里不附带任何关于你的信息。'),
       t('Plugins do what their page and the install window say. Scripts run in a sandbox without network access unless they declare it.', '插件的行为会在插件页面和安装窗口中列明。脚本在沙盒中运行，未声明联网权限就无法联网。'),
       t('Local AI agents get nothing unless you turn this on, and what they receive is redacted first.', '本机 AI 智能体默认拿不到任何内容；开启后，发给它们的内容也会先脱敏。')
     ])}

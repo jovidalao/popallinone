@@ -170,7 +170,9 @@ test('no em dash in site copy', () => {
 
 test('the brush on the site tells a circle from a highlight and picks up whole words', async () => {
   Object.assign(globalThis, { matchMedia: () => ({ matches: false }), document: { documentElement: { lang: 'en' }, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} } })
-  const { isLoop, wordsUnder } = await import('../public/site.js')
+  const { isLoop, wordsUnder, marksUnder, detect } = await import('../public/site.js')
+  assert.equal(detect('23 kg').label, '= 50.71 lb')
+  assert.equal(detect('50 lb').label, '= 22.68 kg')
   const circle = Array.from({ length: 60 }, (_, i) => [200 + 90 * Math.cos(i / 9.5), 200 + 60 * Math.sin(i / 9.5)])
   assert.ok(isLoop(circle))
   assert.ok(!isLoop(circle.slice(0, 25)), 'half a circle')
@@ -179,6 +181,7 @@ test('the brush on the site tells a circle from a highlight and picks up whole w
   const lines = [[['MOTOR', 673, 420, 95, 33], ['CARAVANS', 771, 420, 153, 33]], [['HIKES', 673, 372, 93, 32]]]
   assert.equal(wordsUnder([[680, 436], [720, 437], [760, 436]], lines), 'MOTOR')
   assert.equal(wordsUnder([[680, 436], [900, 437]], lines), 'MOTOR CARAVANS')
+  assert.deepEqual(marksUnder([[680, 436], [900, 437]], lines), [[673, 420, 251, 33]])
   assert.equal(wordsUnder([[680, 386], [760, 388], [900, 436], [680, 437]], lines), 'MOTOR CARAVANS\nHIKES')
   assert.equal(wordsUnder([[100, 100], [200, 100]], lines), '')
 })
