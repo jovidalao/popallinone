@@ -312,13 +312,17 @@ public enum CapsuleTooltipPlacement {
     case bottom
 }
 
-/// Per-app options from the capsule's own `•••` menu, mildest first.
+/// Per-app options from the capsule's own `•••` menu.
 public enum CapsuleQuietOption: Equatable {
     case pause15Minutes
     /// Stops auto-popup in this app; the summon shortcut still works.
     case disableHere
     /// The same for the website the selection is on, or back on.
     case toggleWebsite(String)
+    /// The bar goes back to its usual place here.
+    case resetPlace
+    /// Every app gets the place the user gave the bar here.
+    case usePlaceEverywhere
 }
 
 public struct CapsuleActionBarView: View {
@@ -350,6 +354,10 @@ public struct CapsuleActionBarView: View {
     public let sourceWebsite: () -> CapsuleKeyboardNavState.Website?
     /// Line operations (join / sort / dedupe) are only offered for multi-line text.
     public let isMultilineText: Bool
+    /// Set where `•••` is also the handle that moves the bar: called with the window's frame before the drag.
+    public let onMoved: ((CGRect) -> Void)?
+    /// Asked when the menu opens: whose place the bar has here, nil for the usual one.
+    public let placeKey: () -> String?
 
     /// Window-like corners instead of a pill: outer radius = button radius + inset, so both curves stay concentric.
     static let barInset: CGFloat = 3
@@ -385,8 +393,12 @@ public struct CapsuleActionBarView: View {
         disableSourceAppTitle: String? = nil,
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
         sourceWebsite: @escaping () -> CapsuleKeyboardNavState.Website? = { nil },
-        isMultilineText: Bool = true
+        isMultilineText: Bool = true,
+        onMoved: ((CGRect) -> Void)? = nil,
+        placeKey: @escaping () -> String? = { nil }
     ) {
+        self.onMoved = onMoved
+        self.placeKey = placeKey
         self.sourceWebsite = sourceWebsite
         self.isMultilineText = isMultilineText
         self.actions = actions
@@ -502,6 +514,7 @@ public struct CapsuleActionBarView: View {
             if !overflowActions.isEmpty || (disableSourceAppTitle != nil && onDisableForSourceApp != nil) {
                 OverflowCapsuleButton(
                     appearance: appearance,
+                    onMoved: onMoved,
                     onTap: {
                         var entries: [NativeFloatingMenuHelper.MenuEntry] = []
                         if let statsSummary, let onCopyWordCountStats {
@@ -540,6 +553,17 @@ public struct CapsuleActionBarView: View {
                         }
                         if let appTitle = disableSourceAppTitle, let onQuiet = onDisableForSourceApp {
                             if !entries.isEmpty { entries.append(.separator) }
+                            if let key = placeKey() {
+                                if key != AppSettings.everywhere {
+                                    entries.append(.init(title: L("Use This Position in All Apps", "所有 App 都用这个位置"), symbol: "square.on.square") {
+                                        onQuiet(.usePlaceEverywhere)
+                                    })
+                                }
+                                entries.append(.init(title: L("Reset Bar Position", "动作栏恢复默认位置"), symbol: "arrow.uturn.backward") {
+                                    onQuiet(.resetPlace)
+                                })
+                                entries.append(.separator)
+                            }
                             entries.append(.init(title: L("Pause Auto-Popup for 15 Minutes", "暂停自动弹出 15 分钟"), symbol: "pause.circle") {
                                 onQuiet(.pause15Minutes)
                             })
@@ -560,7 +584,7 @@ public struct CapsuleActionBarView: View {
                         NativeFloatingMenuHelper.shared.presentEntries(entries)
                     }
                 )
-                .popHoverTip(L("More Actions", "更多动作"), appearance: appearance, above: tooltipPlacement == .top)
+                .popHoverTip(onMoved == nil ? L("More Actions", "更多动作") : L("More Actions · Drag to move the bar", "更多动作 · 按住可拖动位置"), appearance: appearance, above: tooltipPlacement == .top)
             }
 
             if let wordCountBadge, !wordCountBadge.isEmpty {
@@ -722,6 +746,7 @@ func textTransformMenuEntries(isMultiline: Bool, onPick: @escaping (TextTransfor
 
 private struct OverflowCapsuleButton: View {
     let appearance: AppearancePreset
+    var onMoved: ((CGRect) -> Void)?
     let onTap: () -> Void
     @State private var isHovered = false
 
@@ -737,6 +762,40 @@ private struct OverflowCapsuleButton: View {
         .buttonStyle(PopTactileButtonStyle(hoverShape: nil))
         .accessibilityLabel(L("More Actions", "更多动作"))
         .onHover { isHovered = $0 }
+        .overlay { if let onMoved { WindowHandle(onClick: onTap, onMoved: onMoved) } }
+    }
+}
+
+/// Moves its window with the pointer; a press that goes nowhere is a click. The button below stays for VoiceOver.
+private struct WindowHandle: NSViewRepresentable {
+    let onClick: () -> Void
+    let onMoved: (CGRect) -> Void
+
+    final class HandleView: NSView {
+        var onClick: () -> Void = {}
+        var onMoved: (CGRect) -> Void = { _ in }
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            let start = window.frame, grip = NSEvent.mouseLocation
+            var isDrag = false
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                let point = NSEvent.mouseLocation, dx = point.x - grip.x, dy = point.y - grip.y
+                // A hand that is not quite still while clicking must not move the bar for good.
+                isDrag = isDrag || hypot(dx, dy) > 5
+                if isDrag { window.setFrame(start.offsetBy(dx: dx, dy: dy), display: true) }
+                if next.type == .leftMouseUp { break }
+            }
+            if isDrag { onMoved(start) } else { onClick() }
+        }
+    }
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onClick = onClick
+        view.onMoved = onMoved
     }
 }
 
@@ -897,6 +956,8 @@ public struct SelectionAndOCRPopupView: View {
     public let onTriggerTextTransform: (TextTransformOperation) -> Void
     public let onCopyWordCountStats: () -> Void
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
+    /// The user dragged the bar; called with its window's frame from before.
+    public let onMoved: ((CGRect) -> Void)?
     /// Toggles brush-OCR accumulation; returns the new excerpt count (nil = off).
     public let onToggleAccumulate: (String) -> Int?
     public let onClose: () -> Void
@@ -933,8 +994,10 @@ public struct SelectionAndOCRPopupView: View {
         onCopyWordCountStats: @escaping () -> Void,
         onToggleAccumulate: @escaping (String) -> Int? = { _ in nil },
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
+        onMoved: ((CGRect) -> Void)? = nil,
         onClose: @escaping () -> Void = {}
     ) {
+        self.onMoved = onMoved
         self.onClose = onClose
         self.payload = payload
         self.actions = actions
@@ -994,7 +1057,7 @@ public struct SelectionAndOCRPopupView: View {
                 }
             }
         }
-        .padding(10)
+        .padding(BarPlacement.margin)
         .environment(\.locale, settings.effectiveLocale)
         .onChange(of: keyboardNavState.allActions) { onRequestPanelResize() }
     }
@@ -1025,7 +1088,9 @@ public struct SelectionAndOCRPopupView: View {
             disableSourceAppTitle: isSelection ? payload.sourceAppName : nil,
             onDisableForSourceApp: isSelection ? onDisableForSourceApp : nil,
             sourceWebsite: { [keyboardNavState] in keyboardNavState.sourceWebsite },
-            isMultilineText: (payload.text ?? "").contains("\n")
+            isMultilineText: (payload.text ?? "").contains("\n"),
+            onMoved: isSelection ? onMoved : nil,
+            placeKey: { [keyboardNavState, settings] in settings.barPlacement(for: keyboardNavState.places).key }
         )
     }
 
@@ -1250,6 +1315,9 @@ public final class CapsuleKeyboardNavState: ObservableObject {
     }
     /// The page the selection is on, once it has been read.
     public var sourceWebsite: Website?
+    public var sourceBundleID: String?
+    /// Where the selection is, for the place of the bar: the website before its browser.
+    var places: [String] { [sourceWebsite.map { AppRule.websitePrefix + $0.host }, sourceBundleID].compactMap { $0 } }
 
     public init(highlightedIndex: Int? = nil) {
         self.highlightedIndex = highlightedIndex

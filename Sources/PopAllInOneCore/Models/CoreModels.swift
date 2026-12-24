@@ -387,7 +387,7 @@ public struct AppRule: Codable, Identifiable, Equatable {
     // MARK: Websites
 
     /// A website is a rule like an app's, under an ID no app has, so it is saved, synced, backed up and listed with them.
-    private static let websitePrefix = "website:"
+    static let websitePrefix = "website:"
 
     public static func website(_ host: String) -> AppRule {
         let host = normalizedHost(host)
