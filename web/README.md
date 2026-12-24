@@ -22,6 +22,7 @@ In development you are signed in as the maintainer. `AS=alice npm run dev` signs
 | `publish.js` | Publishes the plugins in `../Plugins` as official ones |
 | `home.js`, `views.js`, `html.js` | Pages. `html` escapes every value |
 | `public/` | Styles, scripts, fonts, images |
+| `tools/` | The development server, `build-assets.py` (fonts and icons taken from the app) and [the pictures of the site](tools/media/README.md) |
 
 `GET /plugins.json` lists every plugin. `GET /plugins/feed.xml` is the feed.
 

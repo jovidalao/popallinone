@@ -12,22 +12,11 @@ public struct AIRouteMenuItem: Identifiable {
     public let symbolName: String
     public let trustBadge: AITrustBadge
     /// What this send carries (e.g. "文字 120 字 · 截图 1 张"); same for every route built for one payload.
-    public let material: String
+    public var material: String = ""
     /// The answer comes back to us (API, headless CLI), so it can fill a panel or replace the selection. False when another app or a terminal takes over.
-    public let answersHere: Bool
+    public var answersHere: Bool = false
     /// An AI app on this Mac, as opposed to its website.
-    public let isInstalledApp: Bool
-
-    public init(id: String, title: String, subtitle: String, symbolName: String, trustBadge: AITrustBadge, material: String = "", answersHere: Bool = false, isInstalledApp: Bool = false) {
-        self.id = id
-        self.title = title
-        self.subtitle = subtitle
-        self.symbolName = symbolName
-        self.trustBadge = trustBadge
-        self.material = material
-        self.answersHere = answersHere
-        self.isInstalledApp = isInstalledApp
-    }
+    public var isInstalledApp: Bool = false
 }
 
 // MARK: - Native NSMenu Presenter Helper (Immune to Non-Activating NSPanel Dismissal!)
@@ -151,10 +140,6 @@ public final class NativeFloatingMenuHelper: NSObject {
             menu.addItem(mi)
         }
         return menu
-    }
-
-    public func presentMenu(items: [(title: String, subtitle: String?, symbol: String?, action: () -> Void)]) {
-        presentEntries(items.map { MenuEntry(title: $0.title, subtitle: $0.subtitle, symbol: $0.symbol, action: $0.action) })
     }
 
     @objc private func handleMenuSelection(_ sender: NSMenuItem) {
@@ -329,35 +314,35 @@ public struct CapsuleActionBarView: View {
     public let actions: [ActionDescriptor]
     public let maxPrimaryCount: Int
     public let appearance: AppearancePreset
-    public let tooltipPlacement: CapsuleTooltipPlacement
-    public let embeddedInCard: Bool
+    public var tooltipPlacement: CapsuleTooltipPlacement = .top
+    public var embeddedInCard: Bool = false
     public let aiRoutes: [AIRouteMenuItem]
-    public let aiOperations: AIOperationMenu
-    public let searchEngines: [SearchEngineConfig]
-    public let noteTargets: [NoteTargetConfig]
-    public let activeNoteTargetName: String?
-    public let activeSearchEngineName: String?
-    public let wordCountBadge: String?
+    public var aiOperations: AIOperationMenu = AIOperationMenu()
+    public var searchEngines: [SearchEngineConfig] = []
+    public var noteTargets: [NoteTargetConfig] = []
+    public var activeNoteTargetName: String?
+    public var activeSearchEngineName: String?
+    public var wordCountBadge: String?
     /// Full stats line shown at the top of the `•••` menu (inline badge only appears for longer selections).
-    public let statsSummary: String?
-    public let showKeyboardIndexBadges: Bool
-    public let highlightedIndex: Int?
+    public var statsSummary: String?
+    public var showKeyboardIndexBadges: Bool = false
+    public var highlightedIndex: Int?
     public let onTriggerAction: (ActionDescriptor) -> Void
     public let onTriggerAIRoute: (AIRouteMenuItem) -> Void
-    public let onTriggerSearchEngine: (SearchEngineConfig) -> Void
-    public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
-    public let onTriggerTextTransform: (TextTransformOperation) -> Void
-    public let onCopyWordCountStats: (() -> Void)?
-    public let disableSourceAppTitle: String?
-    public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
+    public var onTriggerSearchEngine: (SearchEngineConfig) -> Void = { _ in }
+    public var onTriggerNoteTarget: (NoteTargetConfig) -> Void = { _ in }
+    public var onTriggerTextTransform: (TextTransformOperation) -> Void = { _ in }
+    public var onCopyWordCountStats: (() -> Void)?
+    public var disableSourceAppTitle: String?
+    public var onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
     /// Asked when the menu opens: the address is read after the capsule is up.
-    public let sourceWebsite: () -> CapsuleKeyboardNavState.Website?
+    public var sourceWebsite: () -> CapsuleKeyboardNavState.Website? = { nil }
     /// Line operations (join / sort / dedupe) are only offered for multi-line text.
-    public let isMultilineText: Bool
+    public var isMultilineText: Bool = true
     /// Set where `•••` is also the handle that moves the bar: called with the window's frame before the drag.
-    public let onMoved: ((CGRect) -> Void)?
+    public var onMoved: ((CGRect) -> Void)?
     /// Asked when the menu opens: whose place the bar has here, nil for the usual one.
-    public let placeKey: () -> String?
+    public var placeKey: () -> String? = { nil }
 
     /// Window-like corners instead of a pill: outer radius = button radius + inset, so both curves stay concentric.
     static let barInset: CGFloat = 3
@@ -367,64 +352,6 @@ public struct CapsuleActionBarView: View {
     static let iconSize: CGFloat = 15
     static let buttonHPadding: CGFloat = 9
     static var buttonShape: RoundedRectangle { RoundedRectangle(cornerRadius: buttonRadius, style: .continuous) }
-
-    public init(
-        actions: [ActionDescriptor],
-        maxPrimaryCount: Int,
-        appearance: AppearancePreset,
-        tooltipPlacement: CapsuleTooltipPlacement = .top,
-        embeddedInCard: Bool = false,
-        aiRoutes: [AIRouteMenuItem],
-        aiOperations: AIOperationMenu = AIOperationMenu(),
-        searchEngines: [SearchEngineConfig] = [],
-        noteTargets: [NoteTargetConfig] = [],
-        activeNoteTargetName: String? = nil,
-        activeSearchEngineName: String? = nil,
-        wordCountBadge: String? = nil,
-        statsSummary: String? = nil,
-        showKeyboardIndexBadges: Bool = false,
-        highlightedIndex: Int? = nil,
-        onTriggerAction: @escaping (ActionDescriptor) -> Void,
-        onTriggerAIRoute: @escaping (AIRouteMenuItem) -> Void,
-        onTriggerSearchEngine: @escaping (SearchEngineConfig) -> Void = { _ in },
-        onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in },
-        onTriggerTextTransform: @escaping (TextTransformOperation) -> Void = { _ in },
-        onCopyWordCountStats: (() -> Void)? = nil,
-        disableSourceAppTitle: String? = nil,
-        onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
-        sourceWebsite: @escaping () -> CapsuleKeyboardNavState.Website? = { nil },
-        isMultilineText: Bool = true,
-        onMoved: ((CGRect) -> Void)? = nil,
-        placeKey: @escaping () -> String? = { nil }
-    ) {
-        self.onMoved = onMoved
-        self.placeKey = placeKey
-        self.sourceWebsite = sourceWebsite
-        self.isMultilineText = isMultilineText
-        self.actions = actions
-        self.maxPrimaryCount = maxPrimaryCount
-        self.appearance = appearance
-        self.tooltipPlacement = tooltipPlacement
-        self.embeddedInCard = embeddedInCard
-        self.aiRoutes = aiRoutes
-        self.aiOperations = aiOperations
-        self.searchEngines = searchEngines
-        self.noteTargets = noteTargets
-        self.activeNoteTargetName = activeNoteTargetName
-        self.activeSearchEngineName = activeSearchEngineName
-        self.wordCountBadge = wordCountBadge
-        self.statsSummary = statsSummary
-        self.showKeyboardIndexBadges = showKeyboardIndexBadges
-        self.highlightedIndex = highlightedIndex
-        self.onTriggerAction = onTriggerAction
-        self.onTriggerAIRoute = onTriggerAIRoute
-        self.onTriggerSearchEngine = onTriggerSearchEngine
-        self.onTriggerNoteTarget = onTriggerNoteTarget
-        self.onTriggerTextTransform = onTriggerTextTransform
-        self.onCopyWordCountStats = onCopyWordCountStats
-        self.disableSourceAppTitle = disableSourceAppTitle
-        self.onDisableForSourceApp = onDisableForSourceApp
-    }
 
     private var primaryActions: [ActionDescriptor] {
         ActionDescriptor.primarySplit(actions, maxPrimaryCount: maxPrimaryCount).primary
@@ -962,14 +889,10 @@ public struct SelectionAndOCRPopupView: View {
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
     /// The user dragged the bar; called with its window's frame from before.
     public let onMoved: ((CGRect) -> Void)?
-    /// Toggles brush-OCR accumulation; returns the new excerpt count (nil = off).
-    public let onToggleAccumulate: (String) -> Int?
     public let onClose: () -> Void
 
     @State private var editableOCRText: String
     @State private var isEditingOCR: Bool = false
-    @State private var didCopyPreview: Bool = false
-    @State private var accumulatedCount: Int?
     @FocusState private var isEditorFocused: Bool
 
     private static let ocrFont = NSFont.systemFont(ofSize: 13)
@@ -985,7 +908,6 @@ public struct SelectionAndOCRPopupView: View {
         showKeyboardHints: Bool,
         keyboardNavState: CapsuleKeyboardNavState,
         settings: AppSettings,
-        accumulatedCount: Int? = nil,
         onUpdateOCRText: @escaping (String) -> Void,
         onSwitchOCRToImageMode: @escaping () -> Void,
         onRequestPanelKeyFocus: @escaping () -> Void,
@@ -996,7 +918,6 @@ public struct SelectionAndOCRPopupView: View {
         onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in },
         onTriggerTextTransform: @escaping (TextTransformOperation) -> Void,
         onCopyWordCountStats: @escaping () -> Void,
-        onToggleAccumulate: @escaping (String) -> Int? = { _ in nil },
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
         onMoved: ((CGRect) -> Void)? = nil,
         onClose: @escaping () -> Void = {}
@@ -1023,9 +944,7 @@ public struct SelectionAndOCRPopupView: View {
         self.onTriggerTextTransform = onTriggerTextTransform
         self.onCopyWordCountStats = onCopyWordCountStats
         self.onDisableForSourceApp = onDisableForSourceApp
-        self.onToggleAccumulate = onToggleAccumulate
         self._editableOCRText = State(initialValue: payload.text ?? "")
-        self._accumulatedCount = State(initialValue: accumulatedCount)
     }
 
     private var isOCR: Bool { payload.source == .brushOCR }
@@ -1098,7 +1017,7 @@ public struct SelectionAndOCRPopupView: View {
         )
     }
 
-    /// Short codes shrink the card to 330pt (default bar plus a 6-character smart label), paragraphs grow to 360pt (measured, not guessed).
+    /// The width the text wants: 330pt for short codes, up to 360pt for paragraphs (measured, not guessed). A longer bar widens the card.
     private var cardWidth: CGFloat {
         let sample = String(editableOCRText.prefix(2000)) as NSString
         let longestLine = sample.size(withAttributes: [.font: Self.ocrFont]).width
@@ -1119,19 +1038,14 @@ public struct SelectionAndOCRPopupView: View {
 
     private var ocrCard: some View {
         let fg = popForegroundColor(for: settings.appearancePreset)
-        let width = cardWidth
-        let textWidth = width - 24
+        let textWidth = cardWidth - 24
         let height = bodyHeight(width: textWidth)
 
         return VStack(alignment: .leading, spacing: 0) {
+            // Only what this card adds; everything for text in general is on the bar below, the same one a selection gets.
             HStack(spacing: 6) {
-                if let accumulatedCount {
-                    Text(L("Appending · \(accumulatedCount) clips", "累加中 · \(accumulatedCount) 段"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.popAccent)
-                }
                 if settings.activeOCRProvider.kind != .appleVision {
-                    Text("· \(settings.activeOCRProvider.kind.shortLabel)")
+                    Text(settings.activeOCRProvider.kind.shortLabel)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.popAccent.opacity(0.85))
                 }
@@ -1142,30 +1056,10 @@ public struct SelectionAndOCRPopupView: View {
                     headerButton("check", help: L("Done Editing (⌘↩)", "完成修改（⌘↩）"), tint: .popAccent) { finishEditing() }
                         .keyboardShortcut(.return, modifiers: .command)
                 } else {
-                    headerButton("special.join_lines_copy", help: L("Join Line Breaks (PDF columns / OCR unwrap)", "合并断行（PDF 双栏 / OCR 去换行）"), tint: fg.opacity(0.75)) {
-                        editableOCRText = TextTransformations.joinWrappedLines(editableOCRText)
-                        onUpdateOCRText(editableOCRText)
-                        onRequestPanelResize()
-                    }
-                    headerButton(
-                        "layers-plus",
-                        help: accumulatedCount == nil
-                            ? L("Append Mode: subsequent highlights append to this card", "累加：之后每次涂抹都追加到这张卡")
-                            : L("Stop Appending", "停止累加"),
-                        tint: accumulatedCount == nil ? fg.opacity(0.75) : .accentColor
-                    ) {
-                        accumulatedCount = onToggleAccumulate(editableOCRText)
-                    }
-                    headerButton(didCopyPreview ? "check" : "copy", help: L("Copy All Recognized Text", "复制全部识别文本"), tint: didCopyPreview ? .green : fg.opacity(0.75)) {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(editableOCRText, forType: .string)
-                        didCopyPreview = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { didCopyPreview = false }
-                    }
-                    if payload.fallbackImageURL != nil {
-                        headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
-                    }
+                    headerButton("pencil", help: L("Edit Recognized Text", "修改识别文字"), tint: fg.opacity(0.75)) { beginEditing() }
+                }
+                if payload.fallbackImageURL != nil {
+                    headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
                 }
                 PopCloseButton(label: L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), action: onClose)
                     .popHoverTip(L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), appearance: settings.appearancePreset)
@@ -1201,7 +1095,8 @@ public struct SelectionAndOCRPopupView: View {
                     .popHoverTip(L("Click to edit recognized text directly", "可直接在这里改正识别错字"), appearance: settings.appearancePreset)
                 }
             }
-            .frame(width: textWidth, height: height)
+            .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity)
+            .frame(height: height)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
@@ -1214,7 +1109,8 @@ public struct SelectionAndOCRPopupView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .frame(width: width)
+        // As wide as the text wants or the bar needs, so the bar's labels are never cut off.
+        .fixedSize(horizontal: true, vertical: false)
         .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.lg))
     }
 

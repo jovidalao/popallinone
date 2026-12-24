@@ -82,10 +82,6 @@ public final class AppCoordinator: ObservableObject {
     var popupTraces: (pid_t, CGPoint, [CGRect]) async -> (windows: [CGRect], controls: [CGRect]?) = { await AXService.shared.popupTraces(pid: $0, at: $1, areas: $2) }
     private var barWatch: Task<Void, Never>?
     private var barSlide: Task<Void, Never>?
-    private struct OCRAccumulation { var text: String; var count: Int }
-    /// Frame to restore while the top image card is collapsed into an edge tab.
-    /// Non-nil while 「累加」 is on: brush OCR excerpts collected into one card.
-    private var ocrAccumulation: OCRAccumulation?
     private var capsuleKeyboardMonitor: Any?
 
     // Multi-screenshot persistent stack for Top Image Card (closes strictly on explicit ✕)
@@ -186,13 +182,8 @@ public final class AppCoordinator: ObservableObject {
         hotKeys.onPressed = { [weak self] action in
             self?.handleShortcut(action)
         }
-        hotKeys.onReleased = { [weak self] action in
-            if let mode = action.brushMode {
-                self?.brushController.handleHotKeyReleased(mode: mode)
-            }
-        }
 
-        // Exclude ONLY our floating overlays/panels/stickers from ScreenCaptureKit — keep OnboardingWindow visible for guided practice!
+        // Only our floating overlays, panels and pinned images stay out of screenshots; ordinary windows can be captured.
         brushController.excludedOverlayWindowIDsProvider = { [weak self] in
             var ids = PinnedImageManager.shared.activeWindowIDs
             if let self {
@@ -818,12 +809,6 @@ public final class AppCoordinator: ObservableObject {
         if !isReplay {
             recentCaptures.record(payload)
         }
-        var payload = payload
-        // 「累加」 mode: each new brush OCR excerpt is appended to the same card (TextSniper Additive Clipboard).
-        if payload.source == .brushOCR, !isReplay, let acc = ocrAccumulation, let new = payload.text, !new.isEmpty {
-            ocrAccumulation = OCRAccumulation(text: acc.text + "\n\n" + new, count: acc.count + 1)
-            payload.text = ocrAccumulation?.text
-        }
 
         if payload.primaryKind == .image, let imgURL = payload.imageURL, let nsImage = image ?? recentCaptures.loadNSImage(at: imgURL) {
             lastDiagnostic = SelectionDiagnosticRecord(
@@ -861,10 +846,6 @@ public final class AppCoordinator: ObservableObject {
     /// The user trimmed or redrew the highlighter stroke on the overlay: the new text replaces the old excerpt.
     private func replaceBrushOCRCapture(_ old: CapturePayload, with new: CapturePayload) {
         recentCaptures.deleteItem(id: old.id)
-        // 「累加」 already appended the old excerpt; take it back off so the new one is appended in its place.
-        if let acc = ocrAccumulation, let oldText = old.text, acc.text.hasSuffix("\n\n" + oldText) {
-            ocrAccumulation = OCRAccumulation(text: String(acc.text.dropLast(oldText.count + 2)), count: acc.count - 1)
-        }
         presentCapturedPayload(new)
     }
 
@@ -981,16 +962,10 @@ public final class AppCoordinator: ObservableObject {
             showKeyboardHints: enableKeyboardNavigation,
             keyboardNavState: capsuleKeyNavState,
             settings: settings,
-            accumulatedCount: payload.source == .brushOCR ? ocrAccumulation?.count : nil,
             onUpdateOCRText: { [weak self] edited in
                 self?.currentTransientPayload?.text = edited
                 self?.currentPrecomputedStatistics = nil
-                if self?.ocrAccumulation != nil {
-                    // The card shows A+B+…; history keeps each excerpt as its own record, so don't overwrite the last one.
-                    self?.ocrAccumulation?.text = edited
-                } else {
-                    self?.recentCaptures.updateText(for: payload.id, newText: edited)
-                }
+                self?.recentCaptures.updateText(for: payload.id, newText: edited)
             },
             onSwitchOCRToImageMode: { [weak self] in
                 guard let self,
@@ -1079,9 +1054,6 @@ public final class AppCoordinator: ObservableObject {
                         ToastHUDController.shared.show(message: report, symbol: "number.circle.fill", duration: 3.0)
                     }
                 }
-            },
-            onToggleAccumulate: { [weak self] currentText in
-                self?.toggleOCRAccumulation(currentText: currentText)
             },
             onDisableForSourceApp: { [weak self, weak panel] option in
                 guard let self else { return }
@@ -1376,17 +1348,6 @@ public final class AppCoordinator: ObservableObject {
             }
         }
         return true
-    }
-
-    private func toggleOCRAccumulation(currentText: String) -> Int? {
-        ocrAccumulation = ocrAccumulation == nil ? OCRAccumulation(text: currentText, count: 1) : nil
-        ToastHUDController.shared.show(
-            message: ocrAccumulation == nil
-                ? L("Stopped appending", "已停止累加")
-                : L("Append mode on: highlight more text with Screen Brush to append here", "累加已开启：继续用画笔涂抹，结果会追加到这张卡"),
-            symbol: "plus.square.on.square"
-        )
-        return ocrAccumulation?.count
     }
 
     // MARK: - Navigable Persistent Top Image Stack (Closes strictly on ✕)
@@ -1749,8 +1710,7 @@ public final class AppCoordinator: ObservableObject {
                 title: folder.title,
                 icon: .sfSymbol(folder.symbol),
                 category: .folder,
-                supportedKinds: [.text, .image],
-                hasSubmenu: true
+                supportedKinds: [.text, .image]
             ))
         }
         return sortActionsByUserOrder(list, using: s)
@@ -1788,249 +1748,68 @@ public final class AppCoordinator: ObservableObject {
         }
 
         // Build scored local contextual candidates combining Content Semantics + Source App + Editability + Language + Usage
-        struct ScoredCandidate {
-            let action: ActionDescriptor
-            let score: Int
+        var candidates: [(action: ActionDescriptor, score: Int)] = []
+        func offer(_ id: String, _ title: String, _ icon: ActionIcon, for kind: PayloadKind = .text, swatch: String? = nil, score: Int) {
+            candidates.append((ActionDescriptor(
+                id: id, title: title, icon: icon, category: .builtin, supportedKinds: [kind], isContextualSpecial: true, swatchColorHex: swatch
+            ), score))
         }
-        var candidates: [ScoredCandidate] = []
 
         if payload.primaryKind == .text {
             if PluginParser.looksLikePluginSnippet(payload.text) {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.install_plugin",
-                        title: L("Install Plugin", "安装此插件"),
-                        icon: .sfSymbol("plus.circle.fill"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 100
-                ))
+                offer("special.install_plugin", L("Install Plugin", "安装此插件"), .sfSymbol("plus.circle.fill"), score: 100)
             }
             if let color = smart.color {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.color",
-                        title: color.hexString,
-                        icon: .sfSymbol("paintpalette"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true,
-                        hasSubmenu: true,
-                        swatchColorHex: color.hexString
-                    ),
-                    score: appCategory == .designOrMedia ? 99 : 98
-                ))
+                offer("special.color", color.hexString, .sfSymbol("paintpalette"), swatch: color.hexString, score: appCategory == .designOrMedia ? 99 : 98)
             }
             if let mathRes = smart.mathFormattedResult {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.math",
-                        title: "= \(mathRes)",
-                        icon: .sfSymbol("equal.square"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 97
-                ))
+                offer("special.math", "= \(mathRes)", .sfSymbol("equal.square"), score: 97)
             }
             if smart.url != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.open_url",
-                        title: L("Open Link", "打开链接"),
-                        icon: .sfSymbol("safari"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 96
-                ))
+                offer("special.open_url", L("Open Link", "打开链接"), .sfSymbol("safari"), score: 96)
             }
             if !smart.links.isEmpty {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.open_links",
-                        title: L("Open \(smart.links.count) Links", "打开 \(smart.links.count) 个链接"),
-                        icon: .sfSymbol("safari"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 89
-                ))
+                offer("special.open_links", L("Open \(smart.links.count) Links", "打开 \(smart.links.count) 个链接"), .sfSymbol("safari"), score: 89)
             }
             if smart.existingLocalFileURL != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.reveal_file",
-                        title: L("Reveal in Finder", "在访达中显示"),
-                        icon: .sfSymbol("folder"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 95
-                ))
+                offer("special.reveal_file", L("Reveal in Finder", "在访达中显示"), .sfSymbol("folder"), score: 95)
             }
             if smart.decodedJWTMarkdown != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.decode_jwt",
-                        title: L("Decode JWT", "解析 JWT"),
-                        icon: .sfSymbol("key.horizontal"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 94
-                ))
+                offer("special.decode_jwt", L("Decode JWT", "解析 JWT"), .sfSymbol("key.horizontal"), score: 94)
             }
             if smart.prettyJSON != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.format_json",
-                        title: L("Format JSON", "格式化 JSON"),
-                        icon: .sfSymbol("curlybraces"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 93
-                ))
+                offer("special.format_json", L("Format JSON", "格式化 JSON"), .sfSymbol("curlybraces"), score: 93)
             }
             if let tsText = smart.timestampFormatted {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.timestamp",
-                        title: tsText,
-                        icon: .sfSymbol("clock"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 92
-                ))
+                offer("special.timestamp", tsText, .sfSymbol("clock"), score: 92)
             }
             if let cronDesc = smart.cronDescription {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.cron",
-                        title: cronDesc,
-                        icon: .sfSymbol("clock"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 91
-                ))
+                offer("special.cron", cronDesc, .sfSymbol("clock"), score: 91)
             }
             if smart.decodedURLText != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.decode_url",
-                        title: L("URL Decode", "URL 解码"),
-                        icon: .sfSymbol("lock.open"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 90
-                ))
+                offer("special.decode_url", L("URL Decode", "URL 解码"), .sfSymbol("lock.open"), score: 90)
             }
             if smart.decodedBase64 != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.decode_base64",
-                        title: L("Base64 Decode", "Base64 解码"),
-                        icon: .sfSymbol("lock.open"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 90
-                ))
+                offer("special.decode_base64", L("Base64 Decode", "Base64 解码"), .sfSymbol("lock.open"), score: 90)
             }
             if smart.email != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.compose_email",
-                        title: L("Compose Email", "写邮件"),
-                        icon: .sfSymbol("envelope"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 89
-                ))
+                offer("special.compose_email", L("Compose Email", "写邮件"), .sfSymbol("envelope"), score: 89)
             }
             if smart.phoneNumber != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.call_phone",
-                        title: L("Call", "呼叫电话"),
-                        icon: .sfSymbol("phone"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 88
-                ))
+                offer("special.call_phone", L("Call", "呼叫电话"), .sfSymbol("phone"), score: 88)
             }
             if let entity = smart.entity {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: entity.actionID,
-                        title: entity.title,
-                        icon: .sfSymbol(entity.icon),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 88
-                ))
+                offer(entity.actionID, entity.title, .sfSymbol(entity.icon), score: 88)
             }
             for (i, guess) in smart.spellingGuesses.enumerated() {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.spelling.\(i)",
-                        title: guess,
-                        icon: .kubai("spell-check"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 88 - i // the best guess on the bar, the others first in •••
-                ))
+                offer("special.spelling.\(i)", guess, .kubai("spell-check"), score: 88 - i) // the best guess on the bar, the others first in •••
             }
             if smart.cleanShellCommand != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.copy_clean_command",
-                        title: L("Copy Command", "去 $ 复制"),
-                        icon: .sfSymbol("terminal"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 87
-                ))
+                offer("special.copy_clean_command", L("Copy Command", "去 $ 复制"), .sfSymbol("terminal"), score: 87)
             }
             if let ident = smart.identifierTransform,
                (appCategory == .ideOrCodeEditor || payload.isEditable) {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.toggle_identifier_case",
-                        title: ident.title,
-                        icon: .sfSymbol("textformat"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: appCategory == .ideOrCodeEditor ? 87 : 80
-                ))
+                offer("special.toggle_identifier_case", ident.title, .sfSymbol("textformat"), score: appCategory == .ideOrCodeEditor ? 87 : 80)
             }
 
             // Plugins extend semantic recognition: one limited to specific content (eligibility already checked it) is a deterministic hit.
@@ -2038,7 +1817,7 @@ public final class AppCoordinator: ObservableObject {
             for action in eligible where specificPluginIDs.contains(action.id) {
                 var hit = action
                 hit.isContextualSpecial = true
-                candidates.append(ScoredCandidate(action: hit, score: 87))
+                candidates.append((hit, 87))
             }
 
             // AI recognition sits below every deterministic hit (≥ 87) and above the soft heuristics below; appended
@@ -2048,55 +1827,35 @@ public final class AppCoordinator: ObservableObject {
                 for (rank, id) in aiPicks.prefix(2).enumerated() {
                     guard var pick = pool[id] else { continue }
                     pick.isContextualSpecial = true
-                    candidates.append(ScoredCandidate(action: pick, score: Self.aiPickScore - rank))
+                    candidates.append((pick, Self.aiPickScore - rank))
                 }
             }
 
             if !payload.isEditable, !smart.isCodeOrError, TextTransformations.looksHardWrapped(String((payload.text ?? "").prefix(4000))) {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.join_lines_copy",
-                        title: L("Copy Joined Lines", "合并断行复制"),
-                        icon: .sfSymbol("text.justify.leading"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: (appCategory == .browserOrReader || payload.source == .brushOCR) ? 86 : 81
-                ))
+                offer("special.join_lines_copy", L("Copy Joined Lines", "合并断行复制"), .sfSymbol("text.justify.leading"), score: (appCategory == .browserOrReader || payload.source == .brushOCR) ? 86 : 81)
             }
 
             // App + Content + Language + Editability Promotions of Built-In / Prompt Actions (Zero AI Latency!)
             if smart.singleLookupWord != nil, var lookup = eligibleByID["builtin.lookup"] {
                 lookup.isContextualSpecial = true
-                candidates.append(ScoredCandidate(action: lookup, score: smart.isForeignToSystemLocale ? 85 : 83))
+                candidates.append((lookup, smart.isForeignToSystemLocale ? 85 : 83))
             }
             if smart.isForeignToSystemLocale, var translate = eligibleByID["builtin.translate"] {
                 translate.isContextualSpecial = true
-                candidates.append(ScoredCandidate(action: translate, score: 84))
+                candidates.append((translate, 84))
             }
             if payload.isEditable {
                 if smart.needsPanguSpacing {
-                    candidates.append(ScoredCandidate(
-                        action: ActionDescriptor(
-                            id: "special.pangu_spacing",
-                            title: L("Add CJK Spacing", "中英加空格"),
-                            icon: .sfSymbol("textformat"),
-                            category: .builtin,
-                            supportedKinds: [.text],
-                            isContextualSpecial: true
-                        ),
-                        score: 83
-                    ))
+                    offer("special.pangu_spacing", L("Add CJK Spacing", "中英加空格"), .sfSymbol("textformat"), score: 83)
                 }
                 let textLen = payload.text?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0
                 if textLen >= 10, !smart.isCodeOrError, var polish = eligibleByID["prompt.polish"] {
                     polish.isContextualSpecial = true
                     let appBoost = (appCategory == .chatOrMail || appCategory == .notesOrWriting) ? 4 : 0
-                    candidates.append(ScoredCandidate(action: polish, score: 79 + appBoost))
+                    candidates.append((polish, 79 + appBoost))
                 } else if var cut = eligibleByID["builtin.cut"] {
                     cut.isContextualSpecial = false
-                    candidates.append(ScoredCandidate(action: cut, score: 74))
+                    candidates.append((cut, 74))
                 }
             } else {
                 // Read-only context: reading excerpts in Browser / PDF / Chat / OCR suggest 收藏 unless already inside the target note app!
@@ -2107,30 +1866,20 @@ public final class AppCoordinator: ObservableObject {
                    var saveNote = eligibleByID["builtin.save_to_note"] {
                     saveNote.isContextualSpecial = true
                     let appBoost = (appCategory == .browserOrReader || appCategory == .chatOrMail || payload.source == .brushOCR) ? 4 : 0
-                    candidates.append(ScoredCandidate(action: saveNote, score: 78 + appBoost))
+                    candidates.append((saveNote, 78 + appBoost))
                 }
                 if appCategory == .terminal, var search = eligibleByID["builtin.search"] {
                     search.isContextualSpecial = false
-                    candidates.append(ScoredCandidate(action: search, score: 75))
+                    candidates.append((search, 75))
                 }
             }
         } else if payload.primaryKind == .image {
             if payload.detectedQRCode != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.qr_code",
-                        title: L("Read QR Code", "识别二维码"),
-                        icon: .sfSymbol("qrcode.viewfinder"),
-                        category: .builtin,
-                        supportedKinds: [.image],
-                        isContextualSpecial: true
-                    ),
-                    score: 99
-                ))
+                offer("special.qr_code", L("Read QR Code", "识别二维码"), .sfSymbol("qrcode.viewfinder"), for: .image, score: 99)
             }
             if var saveNote = eligibleByID["builtin.save_to_note"] {
                 saveNote.isContextualSpecial = false
-                candidates.append(ScoredCandidate(action: saveNote, score: 76))
+                candidates.append((saveNote, 76))
             }
         }
 
@@ -2655,16 +2404,7 @@ public final class AppCoordinator: ObservableObject {
 
         case "builtin.copy":
             if let text = payload.text {
-                let pb = NSPasteboard.general
-                // PopClip power-user shortcut: Shift+Click Copy appends to existing clipboard, NEVER leaking concealed password-manager entries!
-                let isShiftAppend = NSEvent.modifierFlags.contains(.shift)
-                let isConcealedClipboard = pb.types?.contains(PasteboardMarkers.concealed) == true
-                if isShiftAppend, !isConcealedClipboard, let existing = pb.string(forType: .string), !existing.isEmpty {
-                    let combined = existing + "\n" + text
-                    pb.clearContents()
-                    pb.setString(combined, forType: .string)
-                    ToastHUDController.shared.show(message: L("Appended to clipboard (⇧-click)", "已追加复制到剪贴板（⇧ 点击）"))
-                } else if !NSEvent.modifierFlags.contains(.option), let token = formattedCopySource(of: payload) {
+                if !NSEvent.modifierFlags.contains(.option), let token = formattedCopySource(of: payload) {
                     Task { @MainActor in
                         let isFormatted = await AXService.shared.copyKeepingFormat(text, from: token)
                         ToastHUDController.shared.show(message: isFormatted == true ? L("Copied with formatting", "已复制（保留格式）") : L("Copied text", "已复制文本"))
@@ -2817,7 +2557,7 @@ public final class AppCoordinator: ObservableObject {
 
         case "builtin.save_image":
             if let url = payload.imageURL {
-                saveImageWithPanel(from: url)
+                CaptureHistoryActions.savePNG(from: url, takenAt: Date(), store: recentCaptures)
             }
             return
 
@@ -3349,18 +3089,6 @@ public final class AppCoordinator: ObservableObject {
         default: return false
         }
         return true
-    }
-
-    public func presentPreviewTranslation(payload: CapturePayload) {
-        dismissTranslationPanel()
-        let vm = TranslationSessionViewModel(payload: payload, settings: settings)
-        vm.setPreviewResult(
-            translated: "PopAllInOne is a native macOS productivity tool featuring Liquid Glass aesthetics, single-stroke desktop brush OCR, and customizable service providers.",
-            detectedCode: "zh-Hans"
-        )
-        self.activeTranslationVM = vm
-        self.lastTranslationAnchorPayload = payload
-        presentTranslationPanel(vm: vm, near: payload)
     }
 
     private func presentTranslationPanel(vm: TranslationSessionViewModel, near payload: CapturePayload) {
@@ -3895,44 +3623,6 @@ public final class AppCoordinator: ObservableObject {
         presentStreamingPanel(vm: vm, near: payload)
     }
 
-    public func presentPreviewStreamingMarkdown(payload: CapturePayload) {
-        let vm = StreamingSessionViewModel(channelTitle: "Claude Code CLI", trustBadge: .isolatedPureQA, payload: payload)
-        vm.runnerClosure = { _, onChunk in
-            onChunk(L("Follow-up received. This is a simulated streaming response.", "收到追问，这是模拟流式回复。"))
-        }
-        vm.setStaticResult(L(
-            """
-            ### Key Benefits of NSEvent Global Monitoring
-
-            - **No Input Monitoring permission required**: Mouse drag and click events work immediately on launch and are never silently disabled by WindowServer.
-            - **Zero cursor lag**: Never blocks the HID event dispatch pipeline.
-
-            ```swift
-            let monitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-            ) { event in
-                // Read pointer coordinates and modifier flags synchronously
-            }
-            ```
-            """,
-            """
-            ### NSEvent 全局监听的核心优势
-
-            - **无需输入监控权限**：鼠标拖拽与点击事件在应用启动瞬间即生效，不会被 WindowServer 静默禁用。
-            - **零系统鼠标卡顿**：不会阻塞 HID 事件派发管线。
-
-            ```swift
-            let monitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-            ) { event in
-                // 同步读取坐标与修饰键状态
-            }
-            ```
-            """
-        ))
-        presentStreamingPanel(vm: vm, near: payload)
-    }
-
     private func composePrompt(payload: CapturePayload, template: String?) -> String {
         let content = payload.text ?? ""
         if let template, !template.isEmpty {
@@ -3965,28 +3655,6 @@ public final class AppCoordinator: ObservableObject {
                 : L("User Request", "用户请求")
             return "[\(tag)]\n\(msg.text)"
         }.joined(separator: "\n\n")
-    }
-
-    private func saveImageWithPanel(from sourceURL: URL) {
-        let savePanel = NSSavePanel()
-        savePanel.allowedContentTypes = [.png]
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        savePanel.nameFieldStringValue = "PopAllInOne_\(formatter.string(from: Date())).png"
-        NSApp.activate(ignoringOtherApps: true)
-        let decryptKey = recentCaptures.imageDecryptionKey(for: sourceURL)
-        savePanel.begin { response in
-            guard response == .OK, let dest = savePanel.url else { return }
-            try? FileManager.default.removeItem(at: dest)
-            if let pngBytes = try? CaptureImageCodec.readPNGData(at: sourceURL, key: decryptKey) {
-                try? pngBytes.write(to: dest, options: .atomic)
-            } else {
-                try? FileManager.default.copyItem(at: sourceURL, to: dest)
-            }
-            Task { @MainActor in
-                ToastHUDController.shared.show(message: L("Image saved", "图片已保存"))
-            }
-        }
     }
 }
 

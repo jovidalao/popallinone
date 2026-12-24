@@ -2,19 +2,12 @@
 # /// script
 # dependencies = ["fonttools", "brotli", "pillow"]
 # ///
-"""Regenerates web/icons.json, the web fonts and the icon images from the app's own resources. Run after those change."""
-import json, pathlib, subprocess
+"""Regenerates the web fonts and the icon images from the app's own resources. Run after those change."""
+import pathlib, subprocess
 from PIL import Image
 
 root = pathlib.Path(__file__).resolve().parents[2]
 web = root / "web"
-
-icons = {}
-for icon in json.loads((root / "Vendor/kubai-icons-swift/Sources/KubaiIcons/Resources/line.json").read_text()):
-    # The two weights the site draws, with what decides how a layer in front clears the ones behind (see icon() in html.js).
-    icons[icon["name"]] = {weight: [{k: part[k] for k in ("d", "k", "part", "tf", "sc", "gap", "occ", "cut", "cutD") if k in part}
-                                    for part in icon["w"][weight]["o"] if not part.get("ghost")] for weight in ("1.5", "2")}
-(web / "icons.json").write_text(json.dumps(icons, separators=(",", ":")))
 
 fonts = root / "Sources/PopAllInOneCore/WordmarkFonts"
 for name in ("PlusJakartaSans", "Caveat"):

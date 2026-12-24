@@ -195,40 +195,16 @@ public struct OCRProviderConfig: Codable, Identifiable, Equatable {
 
     /// Whether the provider has the minimum settings it needs to run; unconfigured providers cannot be enabled, made default or used.
     public func isConfigured(apiProviders: [APIProviderConfig], activeAPIProviderID: String) -> Bool {
-        switch kind {
-        case .appleVision:
-            return true
-        case .visionAI:
-            let apiID = linkedAPIProviderID.isEmpty ? activeAPIProviderID : linkedAPIProviderID
-            guard let api = apiProviders.first(where: { $0.id == apiID && $0.supportsVision }) else { return false }
-            return api.isConfigured
-        case .baiduOCR:
-            return isHTTPURLString(endpointURL)
-                && KeychainStore.hasAPIKey(for: id)
-                && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil
-        case .customHTTP:
-            guard isHTTPURLString(endpointURL) else { return false }
-            let usesKey = (headersJSON + bodyTemplate).contains("{{api_key}}")
-            return !usesKey || (KeychainStore.hasAPIKey(for: id) && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil)
-        case .customCLI:
-            return !cliCommandTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && resolvedCLIExecutablePath != nil
-        }
+        unconfiguredReason(apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID) == nil
     }
 
     public var displayName: String {
-        switch id {
-        case "ocr.apple_vision" where name == "Apple Vision（系统本地离线）" || name == "Apple Vision (Built-in Offline)":
-            return L("Apple Vision (Built-in Offline)", "Apple Vision（系统本地离线）")
-        case "ocr.vision_llm" where name == "多模态 AI 识字（复用已配置 AI 模型）" || name == "Vision AI OCR (Uses Configured AI Model)":
-            return L("Vision AI OCR (Uses Configured AI Model)", "多模态 AI 识字（复用已配置 AI 模型）")
-        case "ocr.baidu_accurate" where name == "百度高精度 OCR" || name == "Baidu Accurate OCR":
-            return L("Baidu Accurate OCR", "百度高精度 OCR")
-        case "ocr.tesseract_cli" where name == "Tesseract 本地 CLI" || name == "Tesseract Local CLI":
-            return L("Tesseract Local CLI", "Tesseract 本地 CLI")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "ocr.apple_vision": ("Apple Vision (Built-in Offline)", "Apple Vision（系统本地离线）"),
+            "ocr.vision_llm": ("Vision AI OCR (Uses Configured AI Model)", "多模态 AI 识字（复用已配置 AI 模型）"),
+            "ocr.baidu_accurate": ("Baidu Accurate OCR", "百度高精度 OCR"),
+            "ocr.tesseract_cli": ("Tesseract Local CLI", "Tesseract 本地 CLI")
+        ])
     }
 
     public func unconfiguredReason(apiProviders: [APIProviderConfig], activeAPIProviderID: String) -> String? {
@@ -473,16 +449,7 @@ public enum OCRServiceRouter {
         req.httpMethod = provider.httpMethod.isEmpty ? "POST" : provider.httpMethod
         req.timeoutInterval = 25
 
-        let trimmedHeaders = provider.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedHeaders.isEmpty {
-            guard let hData = trimmedHeaders.data(using: .utf8),
-                  let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: String] else {
-                throw NSError(domain: "PopAllInOne.OCR", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Invalid headers JSON. Provide a key-value object (e.g. {\"Authorization\": \"Bearer {{api_key}}\"}).", "请求头 JSON 格式有误，请填有效的键值对对象（如 {\"Authorization\": \"Bearer {{api_key}}\"}）")])
-            }
-            for (k, v) in hDict {
-                req.setValue(v.replacingOccurrences(of: "{{api_key}}", with: apiKey), forHTTPHeaderField: k)
-            }
-        }
+        try req.setHeaders(json: provider.headersJSON, apiKey: apiKey, domain: "PopAllInOne.OCR")
         if req.value(forHTTPHeaderField: "Content-Type") == nil {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -498,18 +465,7 @@ public enum OCRServiceRouter {
             throw NSError(domain: "PopAllInOne.OCR", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: L("\(provider.displayName) failed (HTTP \(http.statusCode)): \(preview)", "\(provider.displayName) 失败 (HTTP \(http.statusCode))：\(preview)")])
         }
 
-        if let json = try? JSONSerialization.jsonObject(with: data) {
-            if let extracted = JSONPathExtractor.extractString(from: json, path: provider.responseJSONPath) {
-                return extracted.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            let path = provider.responseJSONPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !path.isEmpty {
-                let keys = (json as? [String: Any])?.keys.sorted().prefix(6).joined(separator: ", ") ?? ""
-                let hint = keys.isEmpty ? "" : L(" (top-level keys: \(keys))", "（顶层字段：\(keys)）")
-                throw NSError(domain: "PopAllInOne.OCR", code: 422, userInfo: [NSLocalizedDescriptionKey: L("JSON path \"\(path)\" not found in response\(hint).", "响应中未找到 JSON 路径「\(path)」\(hint)")])
-            }
-        }
-        return (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return try textInResponse(data, path: provider.responseJSONPath, domain: "PopAllInOne.OCR").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Generates a crisp, high-contrast test image for one-click OCR verification in Settings.
@@ -863,46 +819,16 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
 
     /// Whether the engine has the minimum settings it needs to run; unconfigured engines cannot be enabled, made default or used.
     public func isConfigured(preferredAIRoute: PreferredAIDefaultRoute, cliConfigs: [CLIToolConfig], apiProviders: [APIProviderConfig], activeAPIProviderID: String) -> Bool {
-        switch kind {
-        case .googleWeb:
-            return isHTTPURLString(endpointURL)
-        case .apple:
-            return AppleTranslation.isSupported
-        case .deepL:
-            return isHTTPURLString(endpointURL)
-                && KeychainStore.hasAPIKey(for: id)
-                && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil
-        case .customHTTP:
-            guard isHTTPURLString(endpointURL) else { return false }
-            let usesKey = (headersJSON + bodyTemplate).contains("{{api_key}}")
-            return !usesKey || (KeychainStore.hasAPIKey(for: id) && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil)
-        case .aiChannel:
-            if linkedAPIProviderID != nil { return linkedAPI(in: apiProviders)?.isConfigured ?? false }
-            switch preferredAIRoute {
-            case .directAPI:
-                guard let api = apiProviders.first(where: { $0.id == activeAPIProviderID }) else { return false }
-                return api.isConfigured
-            case .autoCLI:
-                return cliConfigs.contains(where: { $0.isEnabled && LoginShellPathResolver.shared.resolveExecutable($0.executableNameOrPath) != nil })
-            case .desktopApp:
-                return false
-            }
-        }
+        unconfiguredReason(preferredAIRoute: preferredAIRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID) == nil
     }
 
     public var displayName: String {
-        switch id {
-        case "trans.google" where name == "Google 翻译" || name == "Google Translate":
-            return L("Google Translate", "Google 翻译")
-        case "trans.ai" where name == "AI 大模型翻译" || name == "AI Model Translation":
-            return L("AI Model Translation", "AI 大模型翻译")
-        case "trans.apple" where name == "Apple 翻译" || name == "Apple Translation":
-            return L("Apple Translation", "Apple 翻译")
-        case "trans.hymt3" where name == "Hy-MT3 本地翻译" || name == "Hy-MT3 (Local)":
-            return L("Hy-MT3 (Local)", "Hy-MT3 本地翻译")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "trans.google": ("Google Translate", "Google 翻译"),
+            "trans.ai": ("AI Model Translation", "AI 大模型翻译"),
+            "trans.apple": ("Apple Translation", "Apple 翻译"),
+            "trans.hymt3": ("Hy-MT3 (Local)", "Hy-MT3 本地翻译")
+        ])
     }
 
     public func unconfiguredReason(preferredAIRoute: PreferredAIDefaultRoute, cliConfigs: [CLIToolConfig], apiProviders: [APIProviderConfig], activeAPIProviderID: String) -> String? {
@@ -1126,10 +1052,9 @@ public enum TranslationServiceRouter {
 
     /// The `translate_a/single?client=gtx` endpoint now answers 429 + a captcha page; the Chrome dictionary endpoint still serves.
     static let googleEndpoint = "https://clients5.google.com/translate_a/t"
-    static let legacyGoogleEndpoint = "https://translate.googleapis.com/translate_a/single"
 
     private static func translateViaGoogleGTX(text: String, source: TranslationLanguage, target: TranslationLanguage, baseURL: String) async throws -> String {
-        let base = (baseURL.isEmpty || baseURL == legacyGoogleEndpoint) ? googleEndpoint : baseURL
+        let base = baseURL.isEmpty ? googleEndpoint : baseURL
         var comps = URLComponents(string: base)
         comps?.queryItems = [
             URLQueryItem(name: "client", value: base == googleEndpoint ? "dict-chrome-ex" : "gtx"),
@@ -1218,16 +1143,7 @@ public enum TranslationServiceRouter {
         req.httpMethod = "POST"
         req.timeoutInterval = 20
 
-        let trimmedHeaders = provider.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedHeaders.isEmpty {
-            guard let hData = trimmedHeaders.data(using: .utf8),
-                  let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: String] else {
-                throw NSError(domain: "PopAllInOne.Translate", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Invalid headers JSON. Provide a valid key-value object.", "请求头 JSON 格式有误，需为有效的键值对对象")])
-            }
-            for (k, v) in hDict {
-                req.setValue(v.replacingOccurrences(of: "{{api_key}}", with: apiKey), forHTTPHeaderField: k)
-            }
-        }
+        try req.setHeaders(json: provider.headersJSON, apiKey: apiKey, domain: "PopAllInOne.Translate")
         if req.value(forHTTPHeaderField: "Content-Type") == nil {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -1245,18 +1161,7 @@ public enum TranslationServiceRouter {
             let preview = String(data: data.prefix(300), encoding: .utf8) ?? ""
             throw NSError(domain: "PopAllInOne.Translate", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: L("\(provider.displayName) request failed (HTTP \(http.statusCode)): \(preview)", "\(provider.displayName) 请求失败 (HTTP \(http.statusCode))：\(preview)")])
         }
-        if let json = try? JSONSerialization.jsonObject(with: data) {
-            if let extracted = JSONPathExtractor.extractString(from: json, path: provider.responseJSONPath) {
-                return extracted
-            }
-            let path = provider.responseJSONPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !path.isEmpty {
-                let keys = (json as? [String: Any])?.keys.sorted().prefix(6).joined(separator: ", ") ?? ""
-                let hint = keys.isEmpty ? "" : L(" (top-level keys: \(keys))", "（顶层字段：\(keys)）")
-                throw NSError(domain: "PopAllInOne.Translate", code: 422, userInfo: [NSLocalizedDescriptionKey: L("JSON path \"\(path)\" not found in response\(hint).", "响应中未找到 JSON 路径「\(path)」\(hint)")])
-            }
-        }
-        return String(data: data, encoding: .utf8) ?? ""
+        return try textInResponse(data, path: provider.responseJSONPath, domain: "PopAllInOne.Translate")
     }
 
     private static func translateViaAI(
@@ -1315,15 +1220,6 @@ public enum TranslationServiceRouter {
         case .desktopApp:
             throw NSError(domain: "PopAllInOne.Translate", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Preferred AI channel is set to Desktop App, which cannot answer in the background. Set the AI channel to CLI / Direct API, or translate with another engine.", "当前 AI 首选策略为「桌面客户端」，无法在后台作答；请将 AI 策略改为 CLI / 直连 API，翻译也可改用其他引擎")])
         }
-    }
-
-    private static func jsonEscapeFragment(_ s: String) -> String {
-        guard let encoded = try? JSONEncoder().encode(s),
-              let str = String(data: encoded, encoding: .utf8),
-              str.count >= 2 else {
-            return s.replacingOccurrences(of: "\"", with: "\\\"")
-        }
-        return String(str.dropFirst().dropLast())
     }
 }
 
@@ -1455,49 +1351,25 @@ public struct SearchEngineConfig: Codable, Identifiable, Equatable, Sendable {
     public var isAPI: Bool { kind.isAPI }
 
     /// Whether this engine has the minimum settings needed to run.
-    public var isConfigured: Bool {
-        switch kind {
-        case .webURL:
-            return (urlTemplate.contains("{{query}}") || urlTemplate.contains("***"))
-                && buildURL(for: "test").map { isHTTPURLString($0.absoluteString) } == true
-        case .firecrawl, .tavily, .exa, .braveAPI, .serper:
-            guard isHTTPURLString(urlTemplate) else { return false }
-            if !requiresAPIKey { return true }
-            return KeychainStore.hasAPIKey(for: id)
-                && KeychainStore.boundHostMismatch(for: id, destination: urlTemplate) == nil
-        case .customHTTP:
-            let sampleURL = urlTemplate.replacingOccurrences(of: "{{query}}", with: "test").replacingOccurrences(of: "{{api_key}}", with: "k")
-            guard isHTTPURLString(sampleURL) else { return false }
-            let needsKey = requiresAPIKey || (urlTemplate + headersJSON + bodyTemplate).contains("{{api_key}}")
-            if !needsKey { return true }
-            return KeychainStore.hasAPIKey(for: id)
-                && KeychainStore.boundHostMismatch(for: id, destination: sampleURL) == nil
-        }
-    }
+    public var isConfigured: Bool { unconfiguredReason == nil }
 
     public var displayName: String {
-        switch id {
-        case "search.xiaohongshu" where name == "小红书" || name == "Xiaohongshu (RED)":
-            return L("Xiaohongshu (RED)", "小红书")
-        case "search.bilibili" where name == "哔哩哔哩" || name == "Bilibili":
-            return L("Bilibili", "哔哩哔哩")
-        case "search.baidu" where name == "百度搜索" || name == "Baidu":
-            return L("Baidu", "百度搜索")
-        case "search.bing" where name == "Bing 必应" || name == "Bing":
-            return L("Bing", "Bing 必应")
-        case "search.wikipedia" where name == "维基百科" || name == "Wikipedia":
-            return L("Wikipedia", "维基百科")
-        case "search.scholar" where name == "Google 学术" || name == "Google Scholar":
-            return L("Google Scholar", "Google 学术")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "search.xiaohongshu": ("Xiaohongshu (RED)", "小红书"),
+            "search.bilibili": ("Bilibili", "哔哩哔哩"),
+            "search.baidu": ("Baidu", "百度搜索"),
+            "search.bing": ("Bing", "Bing 必应"),
+            "search.wikipedia": ("Wikipedia", "维基百科"),
+            "search.scholar": ("Google Scholar", "Google 学术")
+        ])
     }
 
     public var unconfiguredReason: String? {
         switch kind {
         case .webURL:
-            return isConfigured ? nil : L("URL template must start with http:// or https:// and contain {{query}}.", "URL 模板需以 http:// 或 https:// 开头，并包含 {{query}}")
+            let works = (urlTemplate.contains("{{query}}") || urlTemplate.contains("***"))
+                && buildURL(for: "test").map { isHTTPURLString($0.absoluteString) } == true
+            return works ? nil : L("URL template must start with http:// or https:// and contain {{query}}.", "URL 模板需以 http:// 或 https:// 开头，并包含 {{query}}")
         case .firecrawl, .tavily, .exa, .braveAPI, .serper:
             if !isHTTPURLString(urlTemplate) { return L("Enter an endpoint URL starting with http:// or https://.", "请填写以 http:// 或 https:// 开头的接口地址") }
             if requiresAPIKey {
@@ -1619,26 +1491,13 @@ public struct SearchResultItem: Equatable, Sendable {
     public let title: String
     public let url: String
     public let snippet: String
-
-    public init(title: String, url: String, snippet: String) {
-        self.title = title
-        self.url = url
-        self.snippet = snippet
-    }
 }
 
 public struct SearchAPIResponse: Equatable, Sendable {
     public let query: String
     public let providerName: String
-    public let summaryAnswer: String?
+    public var summaryAnswer: String?
     public let items: [SearchResultItem]
-
-    public init(query: String, providerName: String, summaryAnswer: String? = nil, items: [SearchResultItem]) {
-        self.query = query
-        self.providerName = providerName
-        self.summaryAnswer = summaryAnswer
-        self.items = items
-    }
 
     public var markdownDocument: String {
         var sections: [String] = []
@@ -1707,15 +1566,21 @@ public enum SearchServiceRouter {
         case .webURL:
             throw NSError(domain: "PopAllInOne.Search", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Not a Search API engine.", "非搜索 API 引擎")])
         case .firecrawl:
-            return try await runFirecrawl(query: cleaned, limit: limit, apiKey: apiKey, engine: engine)
+            let data = try await post(["query": cleaned, "limit": limit], key: ("Authorization", "Bearer "), timeout: 25, apiKey: apiKey, engine: engine)
+            return try parseFirecrawlResponse(data, query: cleaned, providerName: engine.name)
         case .tavily:
-            return try await runTavily(query: cleaned, limit: limit, apiKey: apiKey, engine: engine)
+            let body: [String: Any] = ["query": cleaned, "search_depth": "basic", "max_results": limit, "include_answer": true]
+            let data = try await post(body, key: ("Authorization", "Bearer "), timeout: 20, apiKey: apiKey, engine: engine)
+            return try parseTavilyResponse(data, query: cleaned, providerName: engine.name)
         case .exa:
-            return try await runExa(query: cleaned, limit: limit, apiKey: apiKey, engine: engine)
+            let body: [String: Any] = ["query": cleaned, "type": "auto", "numResults": limit, "contents": ["highlights": true]]
+            let data = try await post(body, key: ("x-api-key", ""), timeout: 20, apiKey: apiKey, engine: engine)
+            return try parseExaResponse(data, query: cleaned, providerName: engine.name)
         case .braveAPI:
             return try await runBrave(query: cleaned, limit: limit, apiKey: apiKey, engine: engine)
         case .serper:
-            return try await runSerper(query: cleaned, limit: limit, apiKey: apiKey, engine: engine)
+            let data = try await post(["q": cleaned, "num": limit], key: ("X-API-KEY", ""), timeout: 18, apiKey: apiKey, engine: engine)
+            return try parseSerperResponse(data, query: cleaned, providerName: engine.name)
         case .customHTTP:
             return try await runCustomHTTP(query: cleaned, apiKey: apiKey, engine: engine)
         }
@@ -1769,47 +1634,16 @@ public enum SearchServiceRouter {
         return data
     }
 
-    private static func runFirecrawl(query: String, limit: Int, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
+    private static func post(
+        _ body: [String: Any], key: (header: String, prefix: String), timeout: TimeInterval, apiKey: String, engine: SearchEngineConfig
+    ) async throws -> Data {
         guard let url = URL(string: engine.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 25)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "limit": limit])
-        let data = try await performJSONRequest(req, providerName: engine.name)
-        return try parseFirecrawlResponse(data, query: query, providerName: engine.name)
-    }
-
-    private static func runTavily(query: String, limit: Int, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
-        guard let url = URL(string: engine.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "query": query,
-            "search_depth": "basic",
-            "max_results": limit,
-            "include_answer": true
-        ])
-        let data = try await performJSONRequest(req, providerName: engine.name)
-        return try parseTavilyResponse(data, query: query, providerName: engine.name)
-    }
-
-    private static func runExa(query: String, limit: Int, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
-        guard let url = URL(string: engine.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !apiKey.isEmpty { req.setValue(apiKey, forHTTPHeaderField: "x-api-key") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "query": query,
-            "type": "auto",
-            "numResults": limit,
-            "contents": ["highlights": true]
-        ])
-        let data = try await performJSONRequest(req, providerName: engine.name)
-        return try parseExaResponse(data, query: query, providerName: engine.name)
+        if !apiKey.isEmpty { req.setValue(key.prefix + apiKey, forHTTPHeaderField: key.header) }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await performJSONRequest(req, providerName: engine.name)
     }
 
     private static func runBrave(query: String, limit: Int, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
@@ -1828,17 +1662,6 @@ public enum SearchServiceRouter {
         return try parseBraveResponse(data, query: query, providerName: engine.name)
     }
 
-    private static func runSerper(query: String, limit: Int, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
-        guard let url = URL(string: engine.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 18)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !apiKey.isEmpty { req.setValue(apiKey, forHTTPHeaderField: "X-API-KEY") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["q": query, "num": limit])
-        let data = try await performJSONRequest(req, providerName: engine.name)
-        return try parseSerperResponse(data, query: query, providerName: engine.name)
-    }
-
     private static func runCustomHTTP(query: String, apiKey: String, engine: SearchEngineConfig) async throws -> SearchAPIResponse {
         let queryAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? query
@@ -1853,21 +1676,12 @@ public enum SearchServiceRouter {
         let trimmedBody = engine.bodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
         req.httpMethod = trimmedBody.isEmpty ? "GET" : "POST"
 
-        let trimmedHeaders = engine.headersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedHeaders.isEmpty {
-            guard let hData = trimmedHeaders.data(using: .utf8),
-                  let hDict = try? JSONSerialization.jsonObject(with: hData) as? [String: String] else {
-                throw NSError(domain: "PopAllInOne.Search", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Invalid headers JSON. Provide a valid key-value object.", "请求头 JSON 格式有误，需为有效的键值对对象")])
-            }
-            for (k, v) in hDict {
-                req.setValue(v.replacingOccurrences(of: "{{api_key}}", with: apiKey), forHTTPHeaderField: k)
-            }
-        }
+        try req.setHeaders(json: engine.headersJSON, apiKey: apiKey, domain: "PopAllInOne.Search")
         if !trimmedBody.isEmpty {
             if req.value(forHTTPHeaderField: "Content-Type") == nil {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
-            let escapedQuery = jsonEscapeQuery(query)
+            let escapedQuery = jsonEscapeFragment(query)
             let body = trimmedBody
                 .replacingOccurrences(of: "{{query}}", with: escapedQuery)
                 .replacingOccurrences(of: "{{api_key}}", with: apiKey)
@@ -1879,110 +1693,69 @@ public enum SearchServiceRouter {
 
     // MARK: - Response Parsers (Unit-Testable)
 
+    private static func object(_ data: Data, from service: String) throws -> [String: Any] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by \(service).", "无法解析 \(service) 返回的 JSON")])
+        }
+        return root
+    }
+
+    /// A result without a title shows its address; one with neither is dropped.
+    private static func items(_ rows: Any?, _ read: ([String: Any]) -> (url: String?, title: String?, snippet: String?)) -> [SearchResultItem] {
+        (rows as? [[String: Any]] ?? []).compactMap { row in
+            let found = read(row), url = found.url ?? "", title = found.title ?? url
+            return title.isEmpty && url.isEmpty ? nil : SearchResultItem(title: title, url: url, snippet: found.snippet ?? "")
+        }
+    }
+
     /// Supports both Firecrawl v2 (`data.web[]`) and v1 (`data[]`).
     public static func parseFirecrawlResponse(_ data: Data, query: String, providerName: String = "Firecrawl Search") throws -> SearchAPIResponse {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by Firecrawl.", "无法解析 Firecrawl 返回的 JSON")])
-        }
+        let root = try object(data, from: "Firecrawl")
         if let ok = root["success"] as? Bool, !ok {
             let err = (root["error"] as? String) ?? L("Firecrawl returned a failure status.", "Firecrawl 返回失败状态")
             throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: err])
         }
-        let rawList: [[String: Any]]
-        if let dataObj = root["data"] as? [String: Any] {
-            let web = (dataObj["web"] as? [[String: Any]]) ?? []
-            let news = (dataObj["news"] as? [[String: Any]]) ?? []
-            rawList = !web.isEmpty ? web : news
-        } else if let arr = root["data"] as? [[String: Any]] {
-            rawList = arr
-        } else {
-            rawList = []
+        var rows = root["data"]
+        if let groups = rows as? [String: Any] {
+            rows = (groups["web"] as? [[String: Any]]).flatMap { $0.isEmpty ? nil : $0 } ?? groups["news"]
         }
-        let items: [SearchResultItem] = rawList.compactMap { entry in
-            let meta = entry["metadata"] as? [String: Any]
-            let url = (entry["url"] as? String) ?? (meta?["sourceURL"] as? String) ?? ""
-            let title = (entry["title"] as? String) ?? (meta?["title"] as? String) ?? url
-            let desc = (entry["description"] as? String)
-                ?? (meta?["description"] as? String)
-                ?? (entry["markdown"] as? String).map { String($0.prefix(260)) }
-                ?? ""
-            guard !title.isEmpty || !url.isEmpty else { return nil }
-            return SearchResultItem(title: title, url: url, snippet: desc)
-        }
-        return SearchAPIResponse(query: query, providerName: providerName, items: items)
+        return SearchAPIResponse(query: query, providerName: providerName, items: items(rows) { row in
+            let meta = row["metadata"] as? [String: Any]
+            return (row["url"] as? String ?? meta?["sourceURL"] as? String, row["title"] as? String ?? meta?["title"] as? String,
+                    row["description"] as? String ?? meta?["description"] as? String ?? (row["markdown"] as? String).map { String($0.prefix(260)) })
+        })
     }
 
     public static func parseTavilyResponse(_ data: Data, query: String, providerName: String = "Tavily Search") throws -> SearchAPIResponse {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by Tavily.", "无法解析 Tavily 返回的 JSON")])
-        }
-        let answer = root["answer"] as? String
-        let rawList = (root["results"] as? [[String: Any]]) ?? []
-        let items: [SearchResultItem] = rawList.compactMap { entry in
-            let url = (entry["url"] as? String) ?? ""
-            let title = (entry["title"] as? String) ?? url
-            let content = (entry["content"] as? String) ?? ""
-            guard !title.isEmpty || !url.isEmpty else { return nil }
-            return SearchResultItem(title: title, url: url, snippet: content)
-        }
-        return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: answer, items: items)
+        let root = try object(data, from: "Tavily")
+        return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: root["answer"] as? String, items: items(root["results"]) {
+            ($0["url"] as? String, $0["title"] as? String, $0["content"] as? String)
+        })
     }
 
     public static func parseExaResponse(_ data: Data, query: String, providerName: String = "Exa Search") throws -> SearchAPIResponse {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by Exa.", "无法解析 Exa 返回的 JSON")])
-        }
-        let rawList = (root["results"] as? [[String: Any]]) ?? []
-        let items: [SearchResultItem] = rawList.compactMap { entry in
-            let url = (entry["url"] as? String) ?? ""
-            let title = (entry["title"] as? String) ?? url
-            let highlights = (entry["highlights"] as? [String])?.joined(separator: " … ")
-            let snippet = (highlights?.isEmpty == false ? highlights : nil)
-                ?? (entry["summary"] as? String)
-                ?? (entry["text"] as? String).map { String($0.prefix(260)) }
-                ?? ""
-            guard !title.isEmpty || !url.isEmpty else { return nil }
-            return SearchResultItem(title: title, url: url, snippet: snippet)
-        }
-        return SearchAPIResponse(query: query, providerName: providerName, items: items)
+        let root = try object(data, from: "Exa")
+        return SearchAPIResponse(query: query, providerName: providerName, items: items(root["results"]) { row in
+            let highlights = (row["highlights"] as? [String])?.joined(separator: " … ")
+            return (row["url"] as? String, row["title"] as? String,
+                    (highlights?.isEmpty == false ? highlights : nil) ?? row["summary"] as? String ?? (row["text"] as? String).map { String($0.prefix(260)) })
+        })
     }
 
     public static func parseBraveResponse(_ data: Data, query: String, providerName: String = "Brave Search API") throws -> SearchAPIResponse {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by Brave Search.", "无法解析 Brave Search 返回的 JSON")])
-        }
-        let webObj = root["web"] as? [String: Any]
-        let rawList = (webObj?["results"] as? [[String: Any]]) ?? []
-        let items: [SearchResultItem] = rawList.compactMap { entry in
-            let url = (entry["url"] as? String) ?? ""
-            let title = (entry["title"] as? String) ?? url
-            let desc = (entry["description"] as? String)
-                ?? (entry["extra_snippets"] as? [String])?.first
-                ?? ""
-            guard !title.isEmpty || !url.isEmpty else { return nil }
-            return SearchResultItem(title: title, url: url, snippet: desc)
-        }
-        return SearchAPIResponse(query: query, providerName: providerName, items: items)
+        let root = try object(data, from: "Brave Search")
+        return SearchAPIResponse(query: query, providerName: providerName, items: items((root["web"] as? [String: Any])?["results"]) {
+            ($0["url"] as? String, $0["title"] as? String, $0["description"] as? String ?? ($0["extra_snippets"] as? [String])?.first)
+        })
     }
 
     public static func parseSerperResponse(_ data: Data, query: String, providerName: String = "Serper") throws -> SearchAPIResponse {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("Failed to parse JSON returned by Serper.", "无法解析 Serper 返回的 JSON")])
-        }
-        let answerBox = root["answerBox"] as? [String: Any]
-        let kg = root["knowledgeGraph"] as? [String: Any]
-        let answer = (answerBox?["answer"] as? String)
-            ?? (answerBox?["snippet"] as? String)
-            ?? (kg?["description"] as? String)
-        let rawList = (root["organic"] as? [[String: Any]]) ?? []
-        let items: [SearchResultItem] = rawList.compactMap { entry in
-            let url = (entry["link"] as? String) ?? (entry["url"] as? String) ?? ""
-            let title = (entry["title"] as? String) ?? url
-            let snippet = (entry["snippet"] as? String) ?? ""
-            guard !title.isEmpty || !url.isEmpty else { return nil }
-            return SearchResultItem(title: title, url: url, snippet: snippet)
-        }
-        return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: answer, items: items)
+        let root = try object(data, from: "Serper")
+        let box = root["answerBox"] as? [String: Any]
+        let answer = box?["answer"] as? String ?? box?["snippet"] as? String ?? (root["knowledgeGraph"] as? [String: Any])?["description"] as? String
+        return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: answer, items: items(root["organic"]) {
+            ($0["link"] as? String ?? $0["url"] as? String, $0["title"] as? String, $0["snippet"] as? String)
+        })
     }
 
     public static func parseCustomHTTPResponse(_ data: Data, query: String, path: String, providerName: String) throws -> SearchAPIResponse {
@@ -1991,28 +1764,16 @@ public enum SearchServiceRouter {
             return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: raw.isEmpty ? nil : raw, items: [])
         }
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let targetArr = lookupObjectArray(in: json, path: trimmedPath) {
-            let items: [SearchResultItem] = targetArr.compactMap { entry in
-                let url = (entry["url"] as? String) ?? (entry["link"] as? String) ?? (entry["href"] as? String) ?? ""
-                let title = (entry["title"] as? String) ?? (entry["name"] as? String) ?? url
-                let snippet = (entry["snippet"] as? String)
-                    ?? (entry["description"] as? String)
-                    ?? (entry["content"] as? String)
-                    ?? (entry["text"] as? String)
-                    ?? ""
-                guard !title.isEmpty || !url.isEmpty else { return nil }
-                return SearchResultItem(title: title, url: url, snippet: snippet)
-            }
-            return SearchAPIResponse(query: query, providerName: providerName, items: items)
+        if let rows = lookupObjectArray(in: json, path: trimmedPath) {
+            return SearchAPIResponse(query: query, providerName: providerName, items: items(rows) {
+                ($0["url"] as? String ?? $0["link"] as? String ?? $0["href"] as? String, $0["title"] as? String ?? $0["name"] as? String,
+                 $0["snippet"] as? String ?? $0["description"] as? String ?? $0["content"] as? String ?? $0["text"] as? String)
+            })
         }
         if let extracted = JSONPathExtractor.extractString(from: json, path: trimmedPath) {
             return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: extracted, items: [])
         }
-        if !trimmedPath.isEmpty {
-            let keys = (json as? [String: Any])?.keys.sorted().prefix(6).joined(separator: ", ") ?? ""
-            let hint = keys.isEmpty ? "" : L(" (top-level keys: \(keys))", "（顶层字段：\(keys)）")
-            throw NSError(domain: "PopAllInOne.Search", code: 422, userInfo: [NSLocalizedDescriptionKey: L("JSON path \"\(trimmedPath)\" not found in response\(hint).", "响应中未找到 JSON 路径「\(trimmedPath)」\(hint)")])
-        }
+        if !trimmedPath.isEmpty { throw missingPath(trimmedPath, in: json, domain: "PopAllInOne.Search") }
         let fallback = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return SearchAPIResponse(query: query, providerName: providerName, summaryAnswer: fallback, items: [])
     }
@@ -2030,14 +1791,6 @@ public enum SearchServiceRouter {
         return cursor as? [[String: Any]]
     }
 
-    private static func jsonEscapeQuery(_ s: String) -> String {
-        guard let encoded = try? JSONEncoder().encode(s),
-              let str = String(data: encoded, encoding: .utf8),
-              str.count >= 2 else {
-            return s.replacingOccurrences(of: "\"", with: "\\\"")
-        }
-        return String(str.dropFirst().dropLast())
-    }
 }
 
 // MARK: - 4. Custom Desktop App / Web AI Target Config
@@ -2133,30 +1886,13 @@ public struct TTSProviderConfig: Codable, Identifiable, Equatable {
         return entries.first { $0.count == 2 && $0[0].lowercased() == language }?[1] ?? entries.first { $0.count == 1 && !$0[0].isEmpty }?[0] ?? "alloy"
     }
 
-    public var isConfigured: Bool {
-        switch kind {
-        case .systemVoice:
-            return true
-        case .openAICompatible:
-            guard isHTTPURLString(endpointURL),
-                  !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return false
-            }
-            if !requiresAPIKey { return true }
-            return KeychainStore.hasAPIKey(for: id)
-                && KeychainStore.boundHostMismatch(for: id, destination: endpointURL) == nil
-        }
-    }
+    public var isConfigured: Bool { unconfiguredReason == nil }
 
     public var displayName: String {
-        switch id {
-        case "tts.system" where name == "macOS 系统语音" || name == "macOS System Voice":
-            return L("macOS System Voice", "macOS 系统语音")
-        case "tts.kokoro" where name == "Kokoro 本地语音" || name == "Kokoro (Local)":
-            return L("Kokoro (Local)", "Kokoro 本地语音")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "tts.system": ("macOS System Voice", "macOS 系统语音"),
+            "tts.kokoro": ("Kokoro (Local)", "Kokoro 本地语音")
+        ])
     }
 
     public var unconfiguredReason: String? {
@@ -2197,14 +1933,6 @@ public struct TTSProviderConfig: Codable, Identifiable, Equatable {
                 requiresAPIKey: false
             )
         ]
-    }
-}
-
-extension [TTSProviderConfig] {
-    /// OpenAI shuts every model of its speech endpoint down on 2027-01-06 and offers no other for it, so its old preset
-    /// goes, unless the user reads with it now. Another address behind the same entry stays.
-    func droppingRetiredOpenAIPreset(activeID: String) -> Self {
-        filter { $0.id != "tts.openai" || $0.id == activeID || URL(string: $0.endpointURL)?.host != "api.openai.com" }
     }
 }
 
@@ -2445,11 +2173,54 @@ private final class PlaybackDelegateBridge: NSObject, AVSpeechSynthesizerDelegat
 
 // MARK: - Thread-safe Chunk Collector Helper
 
+private extension URLRequest {
+    /// Headers typed in Settings as a JSON object; `{{api_key}}` becomes the key.
+    mutating func setHeaders(json: String, apiKey: String, domain: String) throws {
+        let json = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !json.isEmpty else { return }
+        guard let headers = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String] else {
+            throw NSError(domain: domain, code: 400, userInfo: [NSLocalizedDescriptionKey: L("Invalid headers JSON. Provide a key-value object (e.g. {\"Authorization\": \"Bearer {{api_key}}\"}).", "请求头 JSON 格式有误，请填有效的键值对对象（如 {\"Authorization\": \"Bearer {{api_key}}\"}）")])
+        }
+        for (name, value) in headers {
+            setValue(value.replacingOccurrences(of: "{{api_key}}", with: apiKey), forHTTPHeaderField: name)
+        }
+    }
+}
+
+/// The text at `path` of a JSON answer, or the whole answer when it is not JSON or no path was set.
+private func textInResponse(_ data: Data, path: String, domain: String) throws -> String {
+    if let json = try? JSONSerialization.jsonObject(with: data) {
+        if let found = JSONPathExtractor.extractString(from: json, path: path) { return found }
+        let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !path.isEmpty { throw missingPath(path, in: json, domain: domain) }
+    }
+    return String(data: data, encoding: .utf8) ?? ""
+}
+
+private func missingPath(_ path: String, in json: Any, domain: String) -> NSError {
+    let keys = (json as? [String: Any])?.keys.sorted().prefix(6).joined(separator: ", ") ?? ""
+    let hint = keys.isEmpty ? "" : L(" (top-level keys: \(keys))", "（顶层字段：\(keys)）")
+    return NSError(domain: domain, code: 422, userInfo: [NSLocalizedDescriptionKey: L("JSON path \"\(path)\" not found in response\(hint).", "响应中未找到 JSON 路径「\(path)」\(hint)")])
+}
+
+/// The text as it goes between the quotes of a JSON string.
+private func jsonEscapeFragment(_ s: String) -> String {
+    guard let encoded = try? JSONEncoder().encode(s),
+          let str = String(data: encoded, encoding: .utf8),
+          str.count >= 2 else {
+        return s.replacingOccurrences(of: "\"", with: "\\\"")
+    }
+    return String(str.dropFirst().dropLast())
+}
+
 final class ProviderStringCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = ""
+    private let limit: Int?
+    /// Takes no more chunks once it holds `limit` characters.
+    init(limit: Int? = nil) { self.limit = limit }
     func append(_ s: String) {
-        lock.withLock { storage += s }
+        lock.withLock { if limit.map({ storage.count < $0 }) ?? true { storage += s } }
     }
     var value: String {
         lock.withLock { storage }

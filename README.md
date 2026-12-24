@@ -19,8 +19,8 @@
 PopAllInOne is a native Mac app. Select text in any app, or mark something on screen with one stroke, and the action bar pops up beside the pointer: copy, translate, search, ask AI, read aloud, save a note, or run a plugin.
 
 - **It stays out of the way.** The action bar appears when you select and disappears when you do not need it. Hold ⌥ to keep it hidden, or press ⌥⌘P to open it from the keyboard.
-- **It recognizes what you selected.** Links, dates, colors, math, JSON, JWT, file paths, timestamps and more, all offline.
-- **It reads what you cannot select.** Press ⌥S to highlight text in a video or image, or circle an area to take a screenshot with private details covered.
+- **It recognizes what you selected.** Links, emails, colors, math, JSON, JWT, file paths, timestamps and more, all offline.
+- **It reads what you cannot select.** Press ⌥S to highlight text in a video or image, or circle an area for a screenshot card. Private details are found on your Mac and covered when you click to redact.
 - **It uses your services.** Bring your own translation, search, OCR, speech, notes and AI providers. Keys stay in the macOS Keychain.
 - **You can extend it.** A plugin is one readable text file that runs in a sandbox.
 - **It is yours.** Free, open source, no account, no analytics.
@@ -52,74 +52,44 @@ That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/Pl
 
 ## Everything it does
 
-- **Text Selection & Keyboard Summoning**:
-  - Works with drag selection, double-click word, triple-click paragraph, `Shift`-extend, double-press `⌘C`, and global keyboard summon (`⌥ ⌘ P`) with `1-9`, arrow keys, `/` type-to-filter, `↩`, and `Esc`.
-  - **Ask your own question** about the selection in an AI app on your Mac or the AI you connected; **proofread, polish or shorten in place** where the text can be edited; offline spelling fixes; copy with formatting or as plain text; a speech strip with pause and speed; quiet rules per app and per website.
-  - Built-in **Text Transformations** (case styles, `camelCase` / `snake_case` / `kebab-case`, CJK-Latin spacing, Simplified/Traditional Chinese conversion, blank-line cleanup, line sort/deduplicate, quotes and Markdown wrapping), `⇧`-click append copy, word/character count badge, and macOS Share sheet.
-- **Interface Localization (i18n)**:
-  - Full **English** (primary/fallback) and **Simplified Chinese (`zh-Hans`)** interface and plugin documentation, following macOS preferred language by default with an instant override in **Settings > General > Language**.
-- **12+ Offline Smart Content Detectors**:
-  - Instant local detection for **URLs & bare domains**, **emails**, **phone numbers**, **existing local paths** (Reveal in Finder), **colors** (`#HEX`, `rgb()`, `hsl()` swatch + format converter), **math expressions** (inline `= result`), **Unix timestamps & ISO dates**, **JSON** (pretty-print / replace), **JWT** (offline header/payload/expiry inspector), **Base64 & URL encoding**, **Cron expressions**, and **code snippets / stack traces**.
-  - On macOS 26+ also **dates** (add to Calendar), **addresses** (Maps), **flights**, **parcels** and **units** (converted to your region's).
-- **Single-Stroke Screen Brush & Redacted Screenshot Cards**:
-  - `⌥ S` Screen Brush (highlight or underline text for offline character-level OCR; circle any region for a pinned screenshot card, which can be translated in place), `⌥ ⇧ S` Circle Screenshot, `⌥ ⌘ S` Highlight Text (OCR).
-  - Persistent screenshot cards support multi-shot stacks, drag-and-drop export, desktop pinning, an **annotation window** (arrow, box, text, numbers, pixelation, solid mask), and one-click offline **Auto-Redact** via Apple Vision + `NSDataDetector` (fail-closed rendering; the card is out of reach while its image is being edited).
-- **Customizable AI & Service Providers (Keychain-backed)**:
-  - **OCR**: Apple Vision (isolated short-lived helper process; keeps table rows and columns on macOS 26+), Multimodal Vision AI, Baidu Cloud OCR, custom HTTP REST, and local CLI (`tesseract`, `paddleocr`).
-  - **Translation**: A window at the selection that translates between your first and second language, with an editable original, back-translation, other engines below the result, and safe in-place replacement. Google Translate, offline Apple Translation (macOS 26+), AI Translation (each engine can use its own model, such as local Hy-MT3), DeepL API, and custom HTTP REST.
-  - **Search**: Web URL templates + inline Search APIs (Firecrawl, Tavily, Exa, Brave, Serper, custom HTTP / SearXNG).
-  - **AI Connections**: Desktop AI apps (ChatGPT, Claude, Cursor, custom web AI), local CLI tools (`claude --restricted`, `codex exec -s read-only`, custom CLI), direct SSE APIs (OpenAI-compatible, Anthropic, Gemini, local Ollama, magpie gateway), and reusable Quick Prompts.
-  - **Speech (TTS) & Notes**: Offline macOS System Voices that follow the language of the text + OpenAI-compatible TTS (including local Kokoro); one-click capture and full-page web clipping (via [Defuddle](https://github.com/kepano/defuddle); keeps formulas, code and tables) to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
-- **Shortcuts**: translate, ask AI, save to notes, redact an image, or open Screen Brush from Apple's Shortcuts app.
-- **Plugins (`.paio`)**:
-  - One readable UTF-8 `.paio` file per plugin. Install via Finder double-click or drag-and-drop after reviewing full source and permissions.
-  - Script plugins run inside a macOS `sandbox-exec` profile with explicit `permissions` (`network`, `files`, `full`) and optional Ed25519 official review signatures. See the [Plugin Developer Guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md).
-- **Encrypted History & End-to-End Encrypted iCloud Sync**:
-  - Frame-level WAL history storage with AES-256-GCM local encryption by default, plus optional multi-Mac iCloud sync protected by PBKDF2 / recovery-key envelope encryption.
+- **Keyboard and text edits.** Open the bar with ⌥⌘P or double-press ⌘C, and disable auto-popup per app or website. Proofread, polish or shorten in place, fix spelling offline, copy with or without formatting, or transform text (case styles, CJK-Latin spacing, Simplified/Traditional Chinese, line cleanup, Markdown).
+- **Offline content detection.** Recognizes links, emails, phone numbers, local paths, colors, math, Unix timestamps, ISO dates, JSON, JWT, Base64, URL encoding, cron expressions and code snippets. On macOS 26 or later, it also detects dates, addresses, flights, parcels and units on your Mac.
+- **Screen Brush and screenshots.** Press ⌥S to highlight text for offline OCR (keeping tables on macOS 26+) or circle an area for a screenshot card; Circle Screenshot and Highlight Text can be given shortcuts in Settings. Cards can be pinned, stacked, translated in place or annotated, and locally found private details are covered when you click the redact button.
+- **Translation.** Translates between your first and second language beside the selection, with an editable original, back-translation, extra engines below the result and safe in-place replacement. Supports Google Translate, offline Apple Translation (macOS 26+), AI models (per-engine model choice, including local Hy-MT3), DeepL and custom HTTP APIs.
+- **AI, search, OCR and speech.** Ask desktop AI apps (ChatGPT, Claude, Cursor), local CLIs (`claude`, `codex`) or direct APIs (OpenAI-compatible, Anthropic, Gemini, Ollama) with reusable prompts, and search via web URLs or inline APIs (Firecrawl, Tavily, Exa, Brave, Serper, SearXNG). Swap OCR to Vision AI, Baidu OCR, HTTP or local CLIs (`tesseract`, `paddleocr`), and read aloud with offline macOS voices or OpenAI-compatible speech such as local Kokoro.
+- **Notes and web clipping.** Save selections to Apple Notes, Obsidian, Notion, Logseq, Bear or local Markdown files. When you select a web link, Apple Notes, Obsidian and Markdown files can save the whole page as an article (keeping formulas, code and tables via [Defuddle](https://github.com/kepano/defuddle)); Notion, Logseq and Bear save the selection or the link.
+- **History, sync and Shortcuts.** Press ⌥H to search past selections, OCR results and screenshots, encrypted locally with optional end-to-end encrypted iCloud sync. Translate, ask AI, save to notes, redact an image or open Screen Brush from Apple's Shortcuts app, with English and Simplified Chinese UI.
 
-## Connecting Local AI Coding Agents (`popagent`)
+## Connecting Local AI Coding Agents
 
-In **Settings > AI Agents**, turn on **Allow Local AI Agents to Connect**, choose which capabilities to share, and click **Install**. PopAllInOne installs a shared Agent Skill (`~/.agents/skills/popallinone/SKILL.md`, symlinked for Claude Code) discovered automatically by Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Cursor, GitHub Copilot, OpenCode, and Muse Code. Desktop MCP clients without terminal access can paste the stdio MCP config from the same page.
-
-You can also invoke the bundled helper directly:
+Local AI agents on your Mac can ask PopAllInOne for recent captures, request a screen selection, or inspect and draft plugins. In Settings > AI Agents, turn on Allow Local AI Agents to Connect, choose what to share, and click Install. PopAllInOne writes one shared Agent Skill to `~/.agents/skills/popallinone/SKILL.md` (and links `~/.claude/skills` for Claude Code), so any local agent that reads `~/.agents/skills` finds it automatically. Apps without a terminal, such as Claude Desktop, can copy the stdio MCP config from the same page, or you can call `popagent` directly:
 
 ```bash
 /Applications/PopAllInOne.app/Contents/MacOS/popagent help
 /Applications/PopAllInOne.app/Contents/MacOS/popagent history_search limit=1
 ```
 
-Security boundaries:
-
-- Exposes only two scopes: user screen content (history excerpts, screenshots, or interactive Screen Brush capture) and plugin management.
-- History and screenshots are off by default. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID and passport numbers, and bank cards and accounts (fail-closed on error).
-- Live screen capture (`request_capture`) always prompts the user to circle a region and click **Send**; silent screenshots are never supported.
-- Creating, updating, or deleting plugins always requires interactive user confirmation.
+- Only screen content and plugin management are exposed over a local socket with no network ports, and history text and screenshots are off by default. Every returned text snippet and screenshot is redacted on your Mac for API keys, passwords, verification codes, ID and passport numbers, and bank cards or accounts; if redaction fails, nothing is sent.
+- Live capture (`request_capture`) always asks you to circle an area and click Send, never silently. Adding, editing or deleting a plugin always requires confirmation in a dialog.
 
 ## URL Schemes (Raycast / Alfred / Shortcuts)
 
-- `open "popallinone://brush?mode=smart"` (modes: `smart`, `screenshot`, `ocr`)
-- `open "popallinone://settings?tab=0"` (`0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents)
-- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
-- `open "popallinone://repeatocr"` (re-run OCR on the previous screen region)
+| URL | Action |
+| --- | --- |
+| `popallinone://brush?mode=smart` | Open Screen Brush (`smart`, `screenshot`, or `ocr`) |
+| `popallinone://settings?tab=0` | Open Settings (`0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents, `9` About; `tab=2` also takes `sub=ocr`, `translation`, `search`, `ai`, `tts`, or `notes`) |
+| `popallinone://repeatocr` | Re-run OCR on the previous screen region |
+| `popallinone://history`, `popallinone://menubar`, `popallinone://onboarding` | Toggle History, toggle the menu bar popover, or open the welcome guide |
 
 ## Build from source
 
-```bash
-swift test
-```
-
-```bash
-./Scripts/bundle_app.sh && open dist/PopAllInOne.app
-```
-
-You need Xcode 26 or later and an Apple Development certificate, which a free Apple ID can create. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Run `swift test` to test, or `./Scripts/bundle_app.sh && open dist/PopAllInOne.app` to build and open the app. Requires Xcode 26 or later and an Apple Development certificate (a free Apple ID works). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Document | What is in it |
 | --- | --- |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to build, test, propose changes and release |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture, and why things are the way they are |
 | [AGENTS.md](AGENTS.md) | Rules that people and coding agents must not break |
-| [PLAN.md](PLAN.md) | What the product promises |
 | [PLUGIN_REVIEW.md](PLUGIN_REVIEW.md) | How plugins are reviewed, signed and removed |
 | [web/](web/README.md) | The website and plugin directory |
 | [SECURITY.md](SECURITY.md) | How to report a security problem |

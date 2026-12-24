@@ -12,7 +12,7 @@ FROM node:26-bookworm-slim
 COPY --from=paio /usr/local/bin/paio /usr/local/bin/paio
 WORKDIR /app
 COPY web/ ./
-COPY CHANGELOG.md CHANGELOG.zh-CN.md Sources/PopAllInOneCore/Plugins/PluginGuide.md Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md docs/
+COPY CHANGELOG.md CHANGELOG.zh-CN.md Sources/PopAllInOneCore/Plugins/PluginGuide.md Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md Vendor/kubai-icons-swift/Sources/KubaiIcons/Resources/line.json docs/
 COPY Plugins/ plugins/
 # The socket volume takes its owner from here.
 RUN mkdir -p /run/signer && chown node:node /run/signer

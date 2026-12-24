@@ -260,25 +260,6 @@ public final class AXService: @unchecked Sendable {
         return found
     }
 
-    /// Snapshots the focused window frame of `pid` so dragging or resizing a window can be detected cleanly.
-    public func captureFocusedWindowFrame(pid: pid_t) async -> CGRect? {
-        if let fast = Self.captureTopWindowFrameFast(pid: pid) {
-            return fast
-        }
-        guard pid > 0, AXIsProcessTrusted() else { return nil }
-        return await withCheckedContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let appElement = AXUIElementCreateApplication(pid)
-                AXUIElementSetMessagingTimeout(appElement, self.messagingTimeoutSeconds)
-                continuation.resume(returning: self.copyFocusedWindowFrame(appElement: appElement))
-            }
-        }
-    }
-
     // MARK: - Main Selection Extraction Pipeline
 
     public func extractSelection(
@@ -297,6 +278,9 @@ public final class AXService: @unchecked Sendable {
         let pid = app.processIdentifier
         if let expectedPID = originPID, expectedPID > 0, pid != expectedPID {
             return nil
+        }
+        if pid == getpid() {
+            return await ownWindowPayload(source: .mouseSelection, anchor: Self.fallbackSelectionRect(from: mouseDownAppKitLocation, to: mouseUpAppKitLocation))
         }
         let bundleID = app.bundleIdentifier
         let appName = app.localizedName
@@ -335,6 +319,9 @@ public final class AXService: @unchecked Sendable {
         }
         guard let app else { return nil }
         let pid = app.processIdentifier
+        if pid == getpid() {
+            return await ownWindowPayload(source: .keyboardSelection, anchor: CGRect(x: mouseLoc.x - 40, y: mouseLoc.y, width: 80, height: 22))
+        }
         let bundleID = app.bundleIdentifier
         let appName = app.localizedName
 
@@ -502,11 +489,8 @@ public final class AXService: @unchecked Sendable {
         // Check element at mouseDown AND mouseUp to reject scrollbar / slider / menu / window-button drags
         let cgDownPoint = Self.cgPointFromAppKitScreenPoint(mouseDownAppKitLocation)
         let cgMousePoint = Self.cgPointFromAppKitScreenPoint(mouseUpAppKitLocation)
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, messagingTimeoutSeconds)
-
         var downHitRef: AXUIElement?
-        if AXUIElementCopyElementAtPosition(systemWide, Float(cgDownPoint.x), Float(cgDownPoint.y), &downHitRef) == .success,
+        if copyElement(at: cgDownPoint, pid: pid, &downHitRef) == .success,
            let downHit = downHitRef {
             AXUIElementSetMessagingTimeout(downHit, messagingTimeoutSeconds)
             guard belongsToProcess(downHit, pid: pid) else { return nil }
@@ -523,7 +507,7 @@ public final class AXService: @unchecked Sendable {
         guard !expiredOrStale() else { return nil }
 
         var hitElementRef: AXUIElement?
-        if AXUIElementCopyElementAtPosition(systemWide, Float(cgMousePoint.x), Float(cgMousePoint.y), &hitElementRef) == .success,
+        if copyElement(at: cgMousePoint, pid: pid, &hitElementRef) == .success,
            let hitElement = hitElementRef {
             AXUIElementSetMessagingTimeout(hitElement, messagingTimeoutSeconds)
             let hitRole = copyStringAttribute(hitElement, kAXRoleAttribute) ?? ""
@@ -613,12 +597,12 @@ public final class AXService: @unchecked Sendable {
 
                 // Re-query hit elements AFTER AXManualAccessibility wakes the DOM tree (previously hitElement was only AXWindow!)
                 var postWakeUpHit: AXUIElement?
-                if AXUIElementCopyElementAtPosition(systemWide, Float(cgMousePoint.x), Float(cgMousePoint.y), &postWakeUpHit) == .success,
+                if copyElement(at: cgMousePoint, pid: pid, &postWakeUpHit) == .success,
                    let elem = postWakeUpHit {
                     AXUIElementSetMessagingTimeout(elem, messagingTimeoutSeconds)
                 }
                 var postWakeDownHit: AXUIElement?
-                if AXUIElementCopyElementAtPosition(systemWide, Float(cgDownPoint.x), Float(cgDownPoint.y), &postWakeDownHit) == .success,
+                if copyElement(at: cgDownPoint, pid: pid, &postWakeDownHit) == .success,
                    let elem = postWakeDownHit {
                     AXUIElementSetMessagingTimeout(elem, messagingTimeoutSeconds)
                 }
@@ -704,6 +688,48 @@ public final class AXService: @unchecked Sendable {
             sourceAppName: appName,
             anchorRectOnScreen: fallbackAnchor,
             screenFrame: screenFrame
+        )
+    }
+
+    // MARK: - Never Ask Our Own Process
+
+    /// AX answers a request to the calling process on the calling thread. From this queue that runs SwiftUI's accessibility
+    /// code off the main thread: it takes SwiftUI's update lock, and crashes or leaves the main thread waiting for good.
+    /// So where one of our windows is in the way, the app behind it is asked and not the whole system.
+    // ponytail: a window of ours that comes up between the list and the hit (~1 ms) is still asked. To close that, ask only
+    // app elements and find out from the list which app is on top; click-through overlays of other apps make that hard.
+    func copyElement(at cgPoint: CGPoint, pid: pid_t, _ hit: inout AXUIElement?) -> AXError {
+        guard pid != getpid() else { return .cannotComplete }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let target = Self.isOwnWindow(in: list, over: pid, at: cgPoint) ? AXUIElementCreateApplication(pid) : AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(target, messagingTimeoutSeconds)
+        return AXUIElementCopyElementAtPosition(target, Float(cgPoint.x), Float(cgPoint.y), &hit)
+    }
+
+    /// Whether one of our windows covers `cgPoint` in front of the window of `pid` there.
+    static func isOwnWindow(in list: [[String: Any]], over pid: pid_t, at cgPoint: CGPoint, ownPID: pid_t = getpid()) -> Bool {
+        for entry in list { // front to back
+            guard let owner = entry[kCGWindowOwnerPID as String] as? pid_t, owner == ownPID || owner == pid,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(cgPoint) else { continue }
+            return owner == ownPID
+        }
+        return false
+    }
+
+    /// The selection in our own key window. Without an origin token, so nothing asks our process through AX later either.
+    @MainActor
+    private func ownWindowPayload(source: CaptureSource, anchor: CGRect) -> CapturePayload? {
+        guard let text = readOwnWindowSelection() else { return nil }
+        let screen = Self.screenContaining(appKitPoint: anchor.origin) ?? NSScreen.main
+        return CapturePayload(
+            source: source,
+            text: text,
+            isEditable: false,
+            sourceBundleID: Bundle.main.bundleIdentifier,
+            sourceAppName: NSRunningApplication.current.localizedName,
+            anchorRectOnScreen: anchor,
+            screenFrame: screen?.frame ?? .zero
         )
     }
 

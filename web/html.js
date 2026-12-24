@@ -1,5 +1,11 @@
 // Small server-side rendering kit: escaping template tag, icons, line diff and Markdown.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+
+/** A repository file. In the image these sit in docs/ next to the server. */
+export const shared = path => {
+  const local = new URL(`docs/${path.split('/').at(-1)}`, import.meta.url)
+  return readFileSync(existsSync(local) ? local : new URL(`../${path}`, import.meta.url), 'utf8')
+}
 
 class Raw { constructor(s) { this.s = s } toString() { return this.s } }
 export const raw = s => new Raw(String(s))
@@ -17,11 +23,11 @@ export const safeURL = s => {
   try { const u = new URL(s); return u.protocol === 'https:' && !u.username ? u.href : null } catch { return null }
 }
 
-const icons = JSON.parse(readFileSync(new URL('icons.json', import.meta.url), 'utf8'))
+const icons = JSON.parse(shared('Vendor/kubai-icons-swift/Sources/KubaiIcons/Resources/line.json'))
 let masks = 0
 
 /**
- * A Kubai line icon, layered the way the app's icon library does it (LineScene.swift): a part in front clears a gap
+ * A Kubai line icon, layered the way the app does it (KubaiLineIcon.swift): a part in front clears a gap
  * around itself out of the parts behind it. `stroke` is on the icon's 24-unit grid.
  */
 export function icon(name, size = 18, stroke = 1.6) {

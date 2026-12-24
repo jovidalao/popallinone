@@ -49,23 +49,12 @@ struct GestureStage: View {
         }
     }
 
-    /// Positions are parts of the poster: the line "MOTOR CARAVANS", and the smoke over the volcano.
     private func brush(_ card: CGSize) -> some View {
-        let poster = OnboardingFlowView.poster
+        let poster = BrushMarks.poster
         let size = CGSize(width: card.width, height: card.width * poster.size.height / max(poster.size.width, 1))
-        let words = Path { p in
-            p.move(to: CGPoint(x: size.width * 0.685, y: size.height * 0.444))
-            p.addQuadCurve(to: CGPoint(x: size.width * 0.912, y: size.height * 0.436), control: CGPoint(x: size.width * 0.8, y: size.height * 0.426))
-        }
-        let loop = Path(ellipseIn: CGRect(x: size.width * 0.07, y: size.height * 0.30, width: size.width * 0.44, height: size.height * 0.30))
-            .rotation(.degrees(-4)).trim(from: 0, to: drawn)
-        let line = StrokeStyle(lineWidth: size.height * 0.052, lineCap: .round)
         return ZStack(alignment: .topLeading) {
             Image(nsImage: poster).resizable()
-            words.trim(from: 0, to: drawn).stroke(PopMarkedText.highlighter.opacity(0.55), style: line)
-            loop.stroke(Color(red: 0.24, green: 0.72, blue: 1).opacity(0.4), lineWidth: 9)
-            loop.stroke(Color(red: 0.42, green: 0.62, blue: 1), lineWidth: 3.6)
-            loop.stroke(Color.white.opacity(0.92), lineWidth: 1.4)
+            BrushMarks(size: size, words: drawn, loop: drawn)
         }
         .frame(width: size.width, height: size.height)
         .offset(y: -size.height * 0.27)

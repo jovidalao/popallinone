@@ -511,13 +511,6 @@ private enum PluginActionKindOption: String, CaseIterable, Identifiable {
         }
     }
 
-    var isScript: Bool {
-        switch self {
-        case .openURL, .aiPrompt: return false
-        case .shell, .python, .appleScript, .javaScript: return true
-        }
-    }
-
     var envHint: String {
         switch self {
         case .shell: return L("Read text: $POP_TEXT or stdin · Read image path: $POP_IMAGE_PATH or $1", "读取文本：$POP_TEXT 或 stdin；读取截图路径：$POP_IMAGE_PATH 或 $1")

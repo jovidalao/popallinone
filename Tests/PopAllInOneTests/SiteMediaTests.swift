@@ -31,11 +31,15 @@ final class SiteMediaTests: XCTestCase {
         }
     }
 
-    /// Screen Recording needs a restart, so the guide must reopen where it was, not at the start.
-    func testGuideResumesAfterRestart() {
-        XCTAssertEqual(OnboardingStep.resume(accessibility: false, screenRecording: true), .access)
-        XCTAssertEqual(OnboardingStep.resume(accessibility: true, screenRecording: false), .select)
-        XCTAssertEqual(OnboardingStep.resume(accessibility: true, screenRecording: true), .brush)
+    /// The guide's demos play in a loop: the pointer must end where it starts, and be on what it presses.
+    @MainActor
+    func testGuideDemosLoopWithoutAJump() {
+        let width = SelectDemo.width
+        XCTAssertEqual(SelectDemo.pointer(0, width: width), SelectDemo.pointer(SelectDemo.duration, width: width))
+        XCTAssertEqual(BrushDemo.pointer(0), BrushDemo.pointer(BrushDemo.duration))
+        let start = SelectDemo.pointer(1.4, width: width).x
+        XCTAssertEqual(SelectDemo.pointer(2.2, width: width).x - start, width, accuracy: 0.01, "all of the sentence is selected")
+        XCTAssertEqual([1.0, 2.5, 4.0].map { DemoTime.shown($0, 2, 3) }, [0, 1, 0])
     }
 
     /// The guide must name the list the way this version of System Settings does.
@@ -125,7 +129,7 @@ final class SiteMediaTests: XCTestCase {
                 imageSize: picture.map { CGSize(width: $0.width / 2, height: $0.height / 2) }, sourceBundleID: bundleID, sourceAppName: app, anchorRectOnScreen: .zero, screenFrame: .zero
             ))
         }
-        try panel(CaptureHistoryBrowserView(store: history, settings: settings, chrome: .floating).frame(width: 820, height: 520).padding(10), "history-\(lang)", margin: 36, wait: 2.5, to: out)
+        try panel(CaptureHistoryBrowserView(store: history, settings: settings).frame(width: 820, height: 520).padding(10), "history-\(lang)", margin: 36, wait: 2.5, to: out)
 
         let plugin = try PluginPackageIO.parse(Data(contentsOf: out.appendingPathComponent("clean-link.paio")))
         PluginReviewWindowController.shared.presentReview(for: plugin, source: .directory)
@@ -136,7 +140,7 @@ final class SiteMediaTests: XCTestCase {
         try window("settings-\(lang)", to: out) { $0.title == "PopAllInOne" }
 
         for step in OnboardingStep.allCases {
-            let guide = OnboardingWindowController.makeWindow(OnboardingFlowView(settings: settings, permissions: .shared, step: step, didSelect: true, onFinish: {}))
+            let guide = OnboardingWindowController.makeWindow(OnboardingFlowView(settings: settings, permissions: .shared, step: step, moment: DemoLoop<EmptyView>.best, onFinish: {}))
             guide.isReleasedWhenClosed = false
             guide.orderFrontRegardless()
             try window("guide-\(step.rawValue)-\(lang)", to: out) { $0 === guide }

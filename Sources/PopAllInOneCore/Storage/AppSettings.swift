@@ -16,7 +16,6 @@ public final class AppSettings: ObservableObject {
         public var suppressModifier: SuppressModifier = .option
         public var globalAllowSimulatedCopy: Bool = true
         public var appRules: [AppRule] = []
-        public var hasMigratedBuiltInAppRulesV1: Bool = true
 
         /// Key = `AppShortcutAction.rawValue`. Absent → action default; `nil` value → user cleared it.
         public var hotKeyOverrides: [String: HotKeyShortcut?] = [:]
@@ -44,7 +43,6 @@ public final class AppSettings: ObservableObject {
         public var appearancePreset: AppearancePreset = .system
         public var appLanguage: AppLanguage = .system
         public var maxPrimaryActions: Int = 5
-        public var hasMigratedToCompactSmartBarV2: Bool = true
         /// Hidden by default. Renamed from `showWordCountBadge` so earlier saved `true` values fall back to off.
         public var showsWordCountBadge: Bool = false
         public var smartDetection: SmartDetectionPreferences = SmartDetectionPreferences()
@@ -65,7 +63,6 @@ public final class AppSettings: ObservableObject {
 
         public var searchEngines: [SearchEngineConfig] = SearchEngineConfig.defaultEngines
         public var activeSearchEngineID: String = "search.google"
-        public var hasMigratedSearchEnginesV2: Bool = true
 
         public var ttsProviders: [TTSProviderConfig] = TTSProviderConfig.defaultProviders
         public var activeTTSProviderID: String = "tts.system"
@@ -87,7 +84,6 @@ public final class AppSettings: ObservableObject {
             "app.alma.desktop",
             "com.bot.pc.doubao"
         ]
-        public var hasAddedDoubaoV1: Bool = true
         public var customDesktopAITargets: [CustomDesktopAITargetConfig] = []
         /// 投喂桌面 AI 客户端时填好内容后自动回车发送（无预设 Prompt 时附带默认指令）
         public var desktopAIAutoSubmit: Bool = false
@@ -120,33 +116,11 @@ public final class AppSettings: ObservableObject {
             isSelectionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .isSelectionEnabled)) ?? d.isSelectionEnabled
             suppressModifier = (try? c.decodeIfPresent(SuppressModifier.self, forKey: .suppressModifier)) ?? d.suppressModifier
             globalAllowSimulatedCopy = (try? c.decodeIfPresent(Bool.self, forKey: .globalAllowSimulatedCopy)) ?? d.globalAllowSimulatedCopy
-            let migratedRules = (try? c.decodeIfPresent(Bool.self, forKey: .hasMigratedBuiltInAppRulesV1)) ?? false
-            var decodedRules = (try? c.decodeIfPresent([AppRule].self, forKey: .appRules)) ?? []
-            if !migratedRules {
-                // One-time cleanup: strip untouched pre-populated sensitive defaults now enforced directly in code.
-                let legacyDefaults = Dictionary(uniqueKeysWithValues: AppRule.defaultSensitiveAppRules.map { ($0.bundleIdentifier, $0) })
-                decodedRules.removeAll { rule in
-                    guard let shipped = legacyDefaults[rule.bundleIdentifier] else { return false }
-                    return rule.disableSelectionPopup == shipped.disableSelectionPopup
-                        && rule.disableSimulatedCopy == shipped.disableSimulatedCopy
-                        && rule.shortcutOnly == shipped.shortcutOnly
-                }
-            }
-            appRules = decodedRules
-            hasMigratedBuiltInAppRulesV1 = true
+            appRules = (try? c.decodeIfPresent([AppRule].self, forKey: .appRules)) ?? d.appRules
 
             if let overrides = try? c.decodeIfPresent([String: HotKeyShortcut?].self, forKey: .hotKeyOverrides) {
                 // Drops bindings of removed actions (e.g. the old screen color picker).
                 hotKeyOverrides = overrides.filter { AppShortcutAction(rawValue: $0.key) != nil }
-            } else if let legacy = try? decoder.container(keyedBy: LegacyHotKeyKeys.self) {
-                // Pre-registry settings stored two live hotkeys as fixed fields; keep any customized value.
-                for (key, action) in [(LegacyHotKeyKeys.smartBrushHotKey, AppShortcutAction.smartBrush),
-                                      (.keyboardTriggerHotKey, .keyboardSummon)] {
-                    if let old = try? legacy.decodeIfPresent(HotKeyShortcut.self, forKey: key),
-                       old != action.defaultShortcut {
-                        hotKeyOverrides.updateValue(old, forKey: action.rawValue)
-                    }
-                }
             }
             imageCardAnchor = (try? c.decodeIfPresent(ImageCardAnchor.self, forKey: .imageCardAnchor)) ?? d.imageCardAnchor
             autoCopyAfterOCR = (try? c.decodeIfPresent(Bool.self, forKey: .autoCopyAfterOCR)) ?? d.autoCopyAfterOCR
@@ -155,8 +129,7 @@ public final class AppSettings: ObservableObject {
             maxHistoryItems = (try? c.decodeIfPresent(Int.self, forKey: .maxHistoryItems)) ?? d.maxHistoryItems
             historyRetention = (try? c.decodeIfPresent(HistoryRetention.self, forKey: .historyRetention)) ?? d.historyRetention
             historyEncryptionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .historyEncryptionEnabled)) ?? d.historyEncryptionEnabled
-            let legacyHistorySync = (try? c.decodeIfPresent(Bool.self, forKey: .historyICloudSyncEnabled)) ?? d.historyICloudSyncEnabled
-            iCloudSyncEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled)) ?? legacyHistorySync
+            iCloudSyncEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEnabled)) ?? d.iCloudSyncEnabled
             iCloudSyncEncryptionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncEncryptionEnabled)) ?? historyEncryptionEnabled
             iCloudSyncAIConfig = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncAIConfig)) ?? d.iCloudSyncAIConfig
             iCloudSyncServiceProviders = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncServiceProviders)) ?? d.iCloudSyncServiceProviders
@@ -164,7 +137,7 @@ public final class AppSettings: ObservableObject {
             iCloudSyncPreferences = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncPreferences)) ?? d.iCloudSyncPreferences
             iCloudSyncShortcuts = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncShortcuts)) ?? d.iCloudSyncShortcuts
             iCloudSyncPlugins = (try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncPlugins)) ?? d.iCloudSyncPlugins
-            iCloudSyncHistory = ((try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncHistory)) ?? legacyHistorySync) && historyRetention.persistsAcrossLaunch
+            iCloudSyncHistory = ((try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncHistory)) ?? d.iCloudSyncHistory) && historyRetention.persistsAcrossLaunch
             iCloudSyncAPIKeys = ((try? c.decodeIfPresent(Bool.self, forKey: .iCloudSyncAPIKeys)) ?? d.iCloudSyncAPIKeys) && iCloudSyncEncryptionEnabled
             historyICloudSyncEnabled = iCloudSyncEnabled && iCloudSyncHistory
             historyICloudSyncImages = (try? c.decodeIfPresent(Bool.self, forKey: .historyICloudSyncImages)) ?? d.historyICloudSyncImages
@@ -172,14 +145,7 @@ public final class AppSettings: ObservableObject {
 
             appearancePreset = (try? c.decodeIfPresent(AppearancePreset.self, forKey: .appearancePreset)) ?? d.appearancePreset
             appLanguage = (try? c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage)) ?? d.appLanguage
-            let migratedV2 = (try? c.decodeIfPresent(Bool.self, forKey: .hasMigratedToCompactSmartBarV2)) ?? false
-            let decodedMaxPrimary = (try? c.decodeIfPresent(Int.self, forKey: .maxPrimaryActions)) ?? d.maxPrimaryActions
-            if !migratedV2 && decodedMaxPrimary == 7 {
-                maxPrimaryActions = 5
-            } else {
-                maxPrimaryActions = decodedMaxPrimary
-            }
-            hasMigratedToCompactSmartBarV2 = true
+            maxPrimaryActions = (try? c.decodeIfPresent(Int.self, forKey: .maxPrimaryActions)) ?? d.maxPrimaryActions
             showsWordCountBadge = (try? c.decodeIfPresent(Bool.self, forKey: .showsWordCountBadge)) ?? d.showsWordCountBadge
             smartDetection = (try? c.decodeIfPresent(SmartDetectionPreferences.self, forKey: .smartDetection)) ?? d.smartDetection
 
@@ -193,21 +159,8 @@ public final class AppSettings: ObservableObject {
             activeTranslationProviderID = (try? c.decodeIfPresent(String.self, forKey: .activeTranslationProviderID)) ?? d.activeTranslationProviderID
             defaultTranslationTarget = (try? c.decodeIfPresent(TranslationLanguage.self, forKey: .defaultTranslationTarget)) ?? d.defaultTranslationTarget
             secondTranslationLanguage = (try? c.decodeIfPresent(TranslationLanguage.self, forKey: .secondTranslationLanguage)) ?? d.secondTranslationLanguage
-            let migratedSearchV2 = (try? c.decodeIfPresent(Bool.self, forKey: .hasMigratedSearchEnginesV2)) ?? false
-            var decodedSearch = (try? c.decodeIfPresent([SearchEngineConfig].self, forKey: .searchEngines)) ?? d.searchEngines
-            var decodedActiveSearch = (try? c.decodeIfPresent(String.self, forKey: .activeSearchEngineID)) ?? d.activeSearchEngineID
-            if !migratedSearchV2 {
-                decodedSearch.removeAll { $0.id == "search.zhihu" }
-                if decodedActiveSearch == "search.zhihu" {
-                    decodedActiveSearch = "search.google"
-                }
-                for def in SearchEngineConfig.defaultEngines where !decodedSearch.contains(where: { $0.id == def.id }) {
-                    decodedSearch.append(def)
-                }
-            }
-            searchEngines = decodedSearch
-            activeSearchEngineID = decodedActiveSearch
-            hasMigratedSearchEnginesV2 = true
+            searchEngines = (try? c.decodeIfPresent([SearchEngineConfig].self, forKey: .searchEngines)) ?? d.searchEngines
+            activeSearchEngineID = (try? c.decodeIfPresent(String.self, forKey: .activeSearchEngineID)) ?? d.activeSearchEngineID
             ttsProviders = (try? c.decodeIfPresent([TTSProviderConfig].self, forKey: .ttsProviders)) ?? d.ttsProviders
             activeTTSProviderID = (try? c.decodeIfPresent(String.self, forKey: .activeTTSProviderID)) ?? d.activeTTSProviderID
             noteTargets = (try? c.decodeIfPresent([NoteTargetConfig].self, forKey: .noteTargets)) ?? d.noteTargets
@@ -218,10 +171,6 @@ public final class AppSettings: ObservableObject {
             preferredDesktopAIAppID = (try? c.decodeIfPresent(String.self, forKey: .preferredDesktopAIAppID)) ?? d.preferredDesktopAIAppID
             aiPromptOverrides = (try? c.decodeIfPresent([String: String].self, forKey: .aiPromptOverrides)) ?? d.aiPromptOverrides
             enabledDesktopAIAppBundleIDs = (try? c.decodeIfPresent([String].self, forKey: .enabledDesktopAIAppBundleIDs)) ?? d.enabledDesktopAIAppBundleIDs
-            // Known since this version; once only, so switching it off stays off.
-            if (try? c.decodeIfPresent(Bool.self, forKey: .hasAddedDoubaoV1)) != true, !enabledDesktopAIAppBundleIDs.contains("com.bot.pc.doubao") {
-                enabledDesktopAIAppBundleIDs.append("com.bot.pc.doubao")
-            }
             customDesktopAITargets = (try? c.decodeIfPresent([CustomDesktopAITargetConfig].self, forKey: .customDesktopAITargets)) ?? d.customDesktopAITargets
             desktopAIAutoSubmit = (try? c.decodeIfPresent(Bool.self, forKey: .desktopAIAutoSubmit)) ?? d.desktopAIAutoSubmit
             magpieRemovedByUser = (try? c.decodeIfPresent(Bool.self, forKey: .magpieRemovedByUser)) ?? d.magpieRemovedByUser
@@ -238,9 +187,6 @@ public final class AppSettings: ObservableObject {
             agentStarredOnly = (try? c.decodeIfPresent(Bool.self, forKey: .agentStarredOnly)) ?? d.agentStarredOnly
         }
 
-        private enum LegacyHotKeyKeys: String, CodingKey {
-            case smartBrushHotKey, keyboardTriggerHotKey
-        }
     }
 
     // MARK: - Published Properties
@@ -543,18 +489,14 @@ public final class AppSettings: ObservableObject {
         Self.canonicalizeAppleVisionOCR(&loadedOCR)
         self.ocrProviders = loadedOCR
         self.activeOCRProviderID = loaded.activeOCRProviderID
-        var loadedTrans = loaded.translationProviders.isEmpty ? TranslationProviderConfig.defaultProviders : loaded.translationProviders
-        for idx in loadedTrans.indices where loadedTrans[idx].kind == .googleWeb && loadedTrans[idx].endpointURL == TranslationServiceRouter.legacyGoogleEndpoint {
-            loadedTrans[idx].endpointURL = TranslationServiceRouter.googleEndpoint
-        }
+        let loadedTrans = loaded.translationProviders.isEmpty ? TranslationProviderConfig.defaultProviders : loaded.translationProviders
         self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: loadedTrans)
         self.activeTranslationProviderID = loaded.activeTranslationProviderID
         self.defaultTranslationTarget = loaded.defaultTranslationTarget
         self.secondTranslationLanguage = loaded.secondTranslationLanguage
         self.searchEngines = loaded.searchEngines.isEmpty ? SearchEngineConfig.defaultEngines : loaded.searchEngines
         self.activeSearchEngineID = loaded.activeSearchEngineID
-        let speech = loaded.ttsProviders.droppingRetiredOpenAIPreset(activeID: loaded.activeTTSProviderID)
-        self.ttsProviders = speech.isEmpty ? TTSProviderConfig.defaultProviders : speech
+        self.ttsProviders = loaded.ttsProviders.isEmpty ? TTSProviderConfig.defaultProviders : loaded.ttsProviders
         self.activeTTSProviderID = loaded.activeTTSProviderID
         self.noteTargets = loaded.noteTargets.isEmpty ? NoteTargetConfig.defaultTargets : loaded.noteTargets
         self.activeNoteTargetID = loaded.activeNoteTargetID
@@ -673,10 +615,6 @@ public final class AppSettings: ObservableObject {
             ?? SearchEngineConfig.defaultEngines[0]
     }
 
-    public func isTTSProviderUsable(_ provider: TTSProviderConfig) -> Bool {
-        provider.isConfigured
-    }
-
     public var activeTTSProvider: TTSProviderConfig {
         ttsProviders.first(where: { $0.id == activeTTSProviderID })
             ?? ttsProviders.first
@@ -720,7 +658,6 @@ public final class AppSettings: ObservableObject {
         snapshot.suppressModifier = suppressModifier
         snapshot.globalAllowSimulatedCopy = globalAllowSimulatedCopy
         snapshot.appRules = appRules
-        snapshot.hasMigratedBuiltInAppRulesV1 = true
         snapshot.hotKeyOverrides = hotKeyOverrides
         snapshot.imageCardAnchor = imageCardAnchor
         snapshot.autoCopyAfterOCR = autoCopyAfterOCR
@@ -744,7 +681,6 @@ public final class AppSettings: ObservableObject {
         snapshot.appearancePreset = appearancePreset
         snapshot.appLanguage = appLanguage
         snapshot.maxPrimaryActions = maxPrimaryActions
-        snapshot.hasMigratedToCompactSmartBarV2 = true
         snapshot.showsWordCountBadge = showsWordCountBadge
         snapshot.smartDetection = smartDetection
         snapshot.actionOrder = actionOrder
@@ -758,7 +694,6 @@ public final class AppSettings: ObservableObject {
         snapshot.secondTranslationLanguage = secondTranslationLanguage
         snapshot.searchEngines = searchEngines
         snapshot.activeSearchEngineID = activeSearchEngineID
-        snapshot.hasMigratedSearchEnginesV2 = true
         snapshot.ttsProviders = ttsProviders
         snapshot.activeTTSProviderID = activeTTSProviderID
         snapshot.noteTargets = noteTargets
@@ -1002,9 +937,6 @@ public final class AppSettings: ObservableObject {
         for var p in (loaded.translationProviders.isEmpty ? TranslationProviderConfig.defaultProviders : loaded.translationProviders) {
             let origID = canonicalID(p.id)
             p.id = origID
-            if p.kind == .googleWeb && p.endpointURL == TranslationServiceRouter.legacyGoogleEndpoint {
-                p.endpointURL = TranslationServiceRouter.googleEndpoint
-            }
             if mustIsolateID(p.id, category: "trans", importedDest: normalizeDestination(p.endpointURL)) {
                 guard let freshID = makeIsolatedID(base: p.id) else {
                     report.abortedDueToKeychainUnavailable = true

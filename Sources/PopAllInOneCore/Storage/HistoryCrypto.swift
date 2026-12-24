@@ -26,7 +26,6 @@ public enum HistoryEnvelopeError: LocalizedError, Equatable {
 /// Self-describing binary envelope used by local snapshots, backups, and iCloud records.
 /// - Encrypted format: `PAIOHIST` (8B) | version (1B) | flags (1B) | AES-GCM combined (AAD = 10B header)
 /// - Plaintext format: `PAIOPLN1` (8B) | version (1B) | flags (1B) | SHA-256 (32B) | payload
-/// Also reads legacy v0 AES-GCM blobs (raw `combined` without header) and legacy plaintext JSON (`{...}`).
 public enum HistoryEnvelope {
     static let encryptedMagic = Data("PAIOHIST".utf8) // 8 bytes
     static let plaintextMagic = Data("PAIOPLN1".utf8) // 8 bytes
@@ -37,7 +36,6 @@ public enum HistoryEnvelope {
     public struct OpenedPayload: Sendable {
         public let plaintext: Data
         public let wasEncrypted: Bool
-        public let wasLegacyFormat: Bool
     }
 
     /// Compresses when it actually shrinks the payload (LZFSE), then seals with AES-256-GCM or SHA-256 tag.
@@ -79,17 +77,10 @@ public enum HistoryEnvelope {
 
     /// Inspects the envelope header without decrypting.
     public static func looksEncrypted(_ data: Data) -> Bool {
-        if data.starts(with: encryptedMagic) { return true }
-        if data.starts(with: plaintextMagic) { return false }
-        // Legacy plaintext JSON starts with whitespace + '{'.
-        for byte in data.prefix(16) {
-            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
-            return byte != 0x7B // '{'
-        }
-        return false
+        data.starts(with: encryptedMagic)
     }
 
-    /// Opens a v1 envelope (encrypted or integrity-checked plaintext), a legacy v0 AES-GCM blob, or legacy raw JSON.
+    /// Opens an encrypted or an integrity-checked plaintext envelope; anything else is rejected.
     public static func open(_ data: Data, key: SymmetricKey?) throws -> OpenedPayload {
         guard !data.isEmpty else { throw HistoryEnvelopeError.corruptedFormat }
 
@@ -106,7 +97,7 @@ public enum HistoryEnvelope {
                 let box = try AES.GCM.SealedBox(combined: sealedBytes)
                 let body = try AES.GCM.open(box, using: key, authenticating: header)
                 let raw = try decompressIfNeeded(body, flags: flags)
-                return OpenedPayload(plaintext: raw, wasEncrypted: true, wasLegacyFormat: false)
+                return OpenedPayload(plaintext: raw, wasEncrypted: true)
             } catch {
                 throw HistoryEnvelopeError.wrongKeyOrTampered
             }
@@ -127,23 +118,10 @@ public enum HistoryEnvelope {
             let computed = Data(hasher.finalize())
             guard computed == storedDigest else { throw HistoryEnvelopeError.corruptedFormat }
             let raw = try decompressIfNeeded(body, flags: flags)
-            return OpenedPayload(plaintext: raw, wasEncrypted: false, wasLegacyFormat: false)
+            return OpenedPayload(plaintext: raw, wasEncrypted: false)
         }
 
-        // 3. Legacy plaintext JSON (pre-encryption builds)
-        if !looksEncrypted(data) {
-            return OpenedPayload(plaintext: data, wasEncrypted: false, wasLegacyFormat: true)
-        }
-
-        // 4. Legacy v0 AES-GCM combined blob (no magic header)
-        guard let key else { throw HistoryEnvelopeError.keyUnavailable }
-        do {
-            let box = try AES.GCM.SealedBox(combined: data)
-            let plain = try AES.GCM.open(box, using: key)
-            return OpenedPayload(plaintext: plain, wasEncrypted: true, wasLegacyFormat: true)
-        } catch {
-            throw HistoryEnvelopeError.wrongKeyOrTampered
-        }
+        throw HistoryEnvelopeError.corruptedFormat
     }
 
     private static func decompressIfNeeded(_ body: Data, flags: UInt8) throws -> Data {

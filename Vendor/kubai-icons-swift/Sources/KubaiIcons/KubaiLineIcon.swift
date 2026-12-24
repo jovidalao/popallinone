@@ -1,169 +1,136 @@
+import os
 import SwiftUI
 
-/// A line Kubai icon, drawn natively at any stroke width, that plays its motion.
-///
-///     KubaiLineIcon(.bell)                                  // plays when the pointer arrives
-///     KubaiLineIcon(.bell, isActive: ringing)               // plays when it turns true
-///     KubaiLineIcon(.bell, trigger: unreadCount)            // plays once per change
-///     KubaiLineIcon(.bell, strokeWidth: 1.5, variant: .lineDuo)
-///     KubaiLineIcon(.bell, progress: 0.3)                   // a still, 30% into its motion
-///
-/// A motion plays once and returns to rest; looping ones (the Wi-Fi bars, a spinning globe)
-/// repeat while the pointer stays or `isActive` is true, and stop at the end of a cycle.
-/// The icon is 24 points square unless `size` says otherwise; `size: nil` fills its frame.
-/// The light tone and fill of the line-duo and solid-tint variants mix `color` toward
-/// `background` (white, or black in dark mode, unless given).
+/// A Kubai line icon in one color, 24 points square unless `size` says otherwise. It never moves.
+/// Hidden from VoiceOver: the control around it carries the label.
 public struct KubaiLineIcon: View {
-    private enum Mode: Equatable {
-        case hover
-        case controlled(Bool)
-        case trigger(AnyHashable)
-        case still(Double)
-    }
-
-    private let icon: LineIcon?
-    private let mode: Mode
-    private let size: CGFloat?
-    private let strokeWidth: Double
-    private let variant: KubaiLineVariant
+    private let layers: [LineLayer]
+    private let size: CGFloat
+    private let strokeWidth: CGFloat
     private let color: Color
-    private let background: Color?
-    private let badge: KubaiBadgeColor
-    private let label: String?
 
-    @State private var playback = LinePlayback()
-    @State private var hovered = false
-    @State private var run = 0
-    @State private var animating = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.self) private var env
-
-    /// An icon that plays when the pointer arrives (Mac, iPad with a pointer), or, given
-    /// `isActive`, each time it turns true.
-    public init(_ name: KubaiLineName, isActive: Bool? = nil, size: CGFloat? = 24, strokeWidth: Double = 2,
-                variant: KubaiLineVariant = .outline, color: Color = .primary, background: Color? = nil,
-                badge: KubaiBadgeColor = .primary, label: String? = nil) {
-        self.init(name, mode: isActive.map(Mode.controlled) ?? .hover, size: size, strokeWidth: strokeWidth, variant: variant,
-                  color: color, background: background, badge: badge, label: label)
+    public init(_ name: String, size: CGFloat = 24, strokeWidth: CGFloat = 2, color: Color = .primary) {
+        layers = LineCatalog.layers(name) ?? []
+        self.size = size
+        self.strokeWidth = strokeWidth
+        self.color = color
     }
 
-    /// An icon that plays its motion once each time `trigger` changes.
-    public init<T: Hashable>(_ name: KubaiLineName, trigger: T, size: CGFloat? = 24, strokeWidth: Double = 2,
-                             variant: KubaiLineVariant = .outline, color: Color = .primary, background: Color? = nil,
-                             badge: KubaiBadgeColor = .primary, label: String? = nil) {
-        self.init(name, mode: .trigger(AnyHashable(trigger)), size: size, strokeWidth: strokeWidth, variant: variant,
-                  color: color, background: background, badge: badge, label: label)
-    }
+    /// Every icon name, as on icons.kubai.design.
+    public static var names: [String] { Array(LineCatalog.entries.keys) }
 
-    /// The icon held still `progress` of the way through its motion (0 at rest).
-    public init(_ name: KubaiLineName, progress: Double, size: CGFloat? = 24, strokeWidth: Double = 2,
-                variant: KubaiLineVariant = .outline, color: Color = .primary, background: Color? = nil,
-                badge: KubaiBadgeColor = .primary, label: String? = nil) {
-        self.init(name, mode: .still(progress), size: size, strokeWidth: strokeWidth, variant: variant,
-                  color: color, background: background, badge: badge, label: label)
-    }
+    public static func exists(_ name: String) -> Bool { LineCatalog.entries[name] != nil }
 
-    private init(_ name: KubaiLineName, mode: Mode, size: CGFloat?, strokeWidth: Double, variant: KubaiLineVariant,
-                 color: Color, background: Color?, badge: KubaiBadgeColor, label: String?) {
-        icon = LineCatalog.icon(name.rawValue)
-        self.mode = mode; self.size = size
-        // Any width above 0; anything else draws the regular one, as on the web.
-        self.strokeWidth = strokeWidth.isFinite && strokeWidth > 0 ? round3(strokeWidth) : 2
-        self.variant = variant; self.color = color; self.background = background; self.badge = badge; self.label = label
-    }
-
-    private static func now() -> Double { Date().timeIntervalSinceReferenceDate * 1000 }
-
-    private var active: Bool {
-        switch mode {
-        case .hover: return hovered
-        case .controlled(let on): return on
-        case .trigger, .still: return false
-        }
-    }
-
-    private var badgeColor: Color? {
-        switch badge {
-        case .primary: return nil
-        case .semantic: return icon?.tone.flatMap(Color.init(hex:))
-        case .custom(let c): return c
-        }
-    }
+    /// Whether the icon's data can be read. For tests: drawing an unreadable icon leaves an empty space.
+    public static func isReadable(_ name: String) -> Bool { LineCatalog.layers(name)?.isEmpty == false }
 
     public var body: some View {
-        let scene = icon?.scene(stroke: strokeWidth, variant: variant)
-        let motion = icon.flatMap { i in scene.map { LineMotion(i, scene: $0) } }
-        let bg = background ?? (colorScheme == .dark ? .black : .white)
-        let palette = LinePalette.derived(dark: color, background: bg, badge: badgeColor, in: env)
-        TimelineView(.animation(paused: !animating)) { tl in
-            Canvas { ctx, size in
-                guard let scene, let motion else { return }
-                let t: Double?
-                if case .still(let q) = mode { t = q > 0 ? min(1, q) * motion.span : nil }
-                else { t = playback.time(motion, at: tl.date.timeIntervalSinceReferenceDate * 1000) }
-                LineRenderer.draw(scene, motion: motion, poses: motion.poses(at: t), palette: palette, in: ctx, size: size)
-            }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(width: size, height: size)
-        .modifier(IconAccessibility(label: label))
-        .modifier(PointerHover { h in if case .hover = mode { hovered = h } })
-        .onChange(of: active) { _, on in
-            guard let motion else { return }
-            playback.hover(on, motion: motion, at: Self.now(), reduceMotion: reduceMotion)
-            run += 1
-        }
-        .onChange(of: mode) { old, new in
-            guard case .trigger = new, old != new, let motion else { return }
-            playback.play(motion, at: Self.now(), reduceMotion: reduceMotion)
-            run += 1
-        }
-        // Keeps the timeline running while the motion does.
-        .task(id: run) {
-            guard let motion, run > 0 else { return }
-            animating = true
-            while !Task.isCancelled && playback.isRunning(motion, at: Self.now()) {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            if !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(34))
-                animating = false
-            }
-        }
-    }
-}
-
-extension KubaiLineName {
-    /// The icon's category on icons.kubai.design.
-    public var category: String { LineCatalog.icon(rawValue)?.category ?? "" }
-    /// English search words.
-    public var tags: [String] { LineCatalog.icon(rawValue)?.tags ?? [] }
-}
-
-#if !os(tvOS) // no Slider on tvOS
-#Preview("Line: hover, tap or change the stroke") {
-    struct Grid: View {
-        @State private var stroke = 2.0
-        @State private var variant = KubaiLineVariant.outline
-        @State private var tapped: Set<KubaiLineName> = []
-        var body: some View {
-            VStack {
-                HStack {
-                    Picker("Variant", selection: $variant) { ForEach(KubaiLineVariant.allCases, id: \.self) { Text($0.rawValue) } }
-                    Slider(value: $stroke, in: 0.5...3, step: 0.25).frame(width: 160)
-                }.padding()
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 56))], spacing: 16) {
-                        ForEach(KubaiLineName.allCases, id: \.self) { name in
-                            KubaiLineIcon(name, isActive: tapped.contains(name) ? true : nil, size: 32, strokeWidth: stroke, variant: variant, color: .indigo)
-                                .onTapGesture { if tapped.contains(name) { tapped.remove(name) } else { tapped.insert(name) } }
-                        }
-                    }.padding()
+        Canvas { context, box in
+            context.scaleBy(x: box.width / 24, y: box.height / 24)
+            for (index, layer) in layers.enumerated() {
+                // A part in front clears a gap around itself out of the parts behind it.
+                let inFront = layers[(index + 1)...].filter { $0.part != layer.part && $0.clears }
+                if inFront.isEmpty {
+                    layer.draw(in: context, strokeWidth: strokeWidth, color: color)
+                } else {
+                    context.drawLayer { group in
+                        layer.draw(in: group, strokeWidth: strokeWidth, color: color)
+                        group.blendMode = .destinationOut
+                        for other in inFront { other.clear(in: group, strokeWidth: strokeWidth) }
+                    }
                 }
             }
         }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
-    return Grid()
 }
-#endif
+
+/// One part of an icon, as written in line.json. Coordinates are on the icon's 24-unit grid.
+struct LineLayer: Decodable, Sendable {
+    struct Cut: Decodable, Sendable {
+        let d: SVGPath
+        let w: CGFloat
+    }
+
+    let d: SVGPath
+    /// "solid" is filled; everything else is a stroke.
+    let k: String?
+    /// Layers of the same part never clear each other.
+    let part: String?
+    let tf: SVGTransform?
+    /// The scale in `tf`, which the stroke width is divided by.
+    let sc: CGFloat?
+    let cap: String?
+    /// Clears a gap around itself; `occ` clears its inside too.
+    let gap: Bool?
+    let occ: Bool?
+    /// Clears this stroke or this area instead.
+    let cut: Cut?
+    let cutD: SVGPath?
+
+    var clears: Bool { cutD != nil || cut != nil || gap == true || occ == true }
+    private var isSolid: Bool { k == "solid" }
+
+    func draw(in context: GraphicsContext, strokeWidth: CGFloat, color: Color) {
+        let context = transformed(context)
+        if isSolid {
+            context.fill(d.path, with: .color(color))
+        } else {
+            context.stroke(d.path, with: .color(color), style: StrokeStyle(lineWidth: strokeWidth / (sc ?? 1), lineCap: cap == "butt" ? .butt : .round, lineJoin: .round))
+        }
+    }
+
+    func clear(in context: GraphicsContext, strokeWidth: CGFloat) {
+        if let cutD {
+            transformed(context).fill(cutD.path, with: .color(.black))
+        } else if let cut {
+            context.stroke(cut.d.path, with: .color(.black), style: StrokeStyle(lineWidth: cut.w, lineCap: .round, lineJoin: .miter, miterLimit: 4))
+        } else {
+            let context = transformed(context), filled = isSolid || occ == true
+            let width = (isSolid ? 0 : strokeWidth) + strokeWidth + 1.5
+            if filled { context.fill(d.path, with: .color(.black)) }
+            context.stroke(d.path, with: .color(.black), style: StrokeStyle(lineWidth: width / (sc ?? 1), lineCap: filled ? .butt : .round, lineJoin: .round))
+        }
+    }
+
+    private func transformed(_ context: GraphicsContext) -> GraphicsContext {
+        var context = context
+        if let tf { context.concatenate(tf.value) }
+        return context
+    }
+}
+
+/// line.json stays memory-mapped and an icon is decoded the first time it is drawn (~0.1 ms).
+enum LineCatalog {
+    /// Where each icon's object is. The file has one icon per line: `"name":{"1.5":[…],"2":[…]},`
+    static let entries: [String: Data] = {
+        guard let url = Bundle.module.url(forResource: "line", withExtension: "json"),
+              let json = try? Data(contentsOf: url, options: .alwaysMapped) else {
+            assertionFailure("KubaiIcons: line.json is missing or unreadable")
+            return [:]
+        }
+        var entries: [String: Data] = [:]
+        for line in json.split(separator: UInt8(ascii: "\n")) where line.first == UInt8(ascii: "\"") {
+            guard let colon = line.firstIndex(of: UInt8(ascii: ":")), let end = line.lastIndex(of: UInt8(ascii: "}")) else { continue }
+            entries[String(decoding: line[line.startIndex..<colon].dropFirst().dropLast(), as: UTF8.self)] = line[(colon + 1)...end]
+        }
+        return entries
+    }()
+
+    private static let decoded = OSAllocatedUnfairLock<[String: [LineLayer]]>(initialState: [:])
+
+    static func layers(_ name: String) -> [LineLayer]? {
+        if let hit = decoded.withLock({ $0[name] }) { return hit }
+        guard let entry = entries[name] else { return nil }
+        do {
+            // "2" is the drawing for strokes near 2 units, the only ones the app uses. The website also uses "1.5".
+            let layers = try JSONDecoder().decode([String: [LineLayer]].self, from: entry)["2"]
+            decoded.withLock { $0[name] = layers }
+            return layers
+        } catch {
+            assertionFailure("KubaiIcons: \(name) in line.json: \(error)")
+            return nil
+        }
+    }
+}

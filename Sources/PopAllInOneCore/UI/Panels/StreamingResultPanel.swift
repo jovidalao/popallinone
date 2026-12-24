@@ -59,14 +59,6 @@ public final class StreamingSessionViewModel: ObservableObject {
         turns.last(where: { $0.role == "assistant" })?.text ?? ""
     }
 
-    public var fullConversationTranscript: String {
-        turns.compactMap { turn in
-            if turn.isInitialSystemPromptHidden { return nil }
-            let prefix = turn.role == "user" ? L("Q:", "问：") : L("A:", "答：")
-            return "\(prefix)\n\(turn.text)"
-        }.joined(separator: "\n\n---\n\n")
-    }
-
     public var visibleTurns: [StreamingConversationTurn] {
         turns.filter { !$0.isInitialSystemPromptHidden }
     }
@@ -83,11 +75,6 @@ public final class StreamingSessionViewModel: ObservableObject {
             StreamingConversationTurn(role: "assistant", text: "")
         ]
         runCurrentConversation()
-    }
-
-    public func sendFollowUp(_ text: String) {
-        followUpInput = text
-        sendFollowUp()
     }
 
     public func sendFollowUp() {

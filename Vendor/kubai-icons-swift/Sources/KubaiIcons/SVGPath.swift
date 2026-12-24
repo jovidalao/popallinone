@@ -1,85 +1,55 @@
-import Foundation
 import SwiftUI
 
-/// SVG path data parsed once into a SwiftUI Path, with its length (for drawing a stroke part
-/// of the way, as pathLength="1" with a dash does on the web).
-struct SVGPath: Sendable {
+/// SVG path data, parsed once into a SwiftUI Path.
+struct SVGPath: Decodable, Sendable {
     let path: Path
-    let length: CGFloat
-    /// The path data as written, for the line motion's fallback centre.
-    let d: String
 
-    init(_ d: String) {
-        self.d = d
-        var parser = SVGPathParser(d)
-        let segs = parser.parse()
-        var p = Path(), len: CGFloat = 0, cur = CGPoint.zero, start = CGPoint.zero
-        for s in segs {
-            switch s {
-            case .move(let q):
-                p.move(to: q); cur = q; start = q
-            case .line(let q):
-                p.addLine(to: q); len += hypot(q.x - cur.x, q.y - cur.y); cur = q
-            case .cubic(let c1, let c2, let q):
-                p.addCurve(to: q, control1: c1, control2: c2); len += SVGPath.cubicLength(cur, c1, c2, q); cur = q
-            case .close:
-                p.closeSubpath(); len += hypot(start.x - cur.x, start.y - cur.y); cur = start
+    init(from decoder: Decoder) throws {
+        var parser = SVGPathParser(try decoder.singleValueContainer().decode(String.self))
+        var path = Path()
+        for segment in parser.parse() {
+            switch segment {
+            case .move(let to): path.move(to: to)
+            case .line(let to): path.addLine(to: to)
+            case .cubic(let c1, let c2, let to): path.addCurve(to: to, control1: c1, control2: c2)
+            case .close: path.closeSubpath()
             }
         }
-        path = p
-        length = len
-    }
-
-    /// The middle of the points the path data names (end and control points; an arc's end
-    /// point only), as line-motion.js's pathCenter() finds it.
-    var pointsCentre: CGPoint? {
-        let args: [Character: Int] = ["m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "t": 2, "a": 7, "z": 0]
-        let re = try! NSRegularExpression(pattern: "[a-z]|-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?", options: .caseInsensitive)
-        let tok = re.matches(in: d, range: NSRange(d.startIndex..., in: d)).map { String(d[Range($0.range, in: d)!]) }
-        var x0 = CGFloat.infinity, y0 = CGFloat.infinity, x1 = -CGFloat.infinity, y1 = -CGFloat.infinity
-        func add(_ px: CGFloat, _ py: CGFloat) { x0 = min(x0, px); x1 = max(x1, px); y0 = min(y0, py); y1 = max(y1, py) }
-        var cmd = "", i = 0, x: CGFloat = 0, y: CGFloat = 0, sx: CGFloat = 0, sy: CGFloat = 0
-        while i < tok.count {
-            if tok[i].first!.isLetter && tok[i].count == 1 && tok[i].lowercased() != "e" {
-                cmd = tok[i]; i += 1
-                if cmd.lowercased() == "z" { x = sx; y = sy; continue }
-            }
-            guard let c = cmd.lowercased().first, let n = args[c], n > 0 else { break }
-            let rel = cmd != cmd.uppercased()
-            let a = tok[i..<min(tok.count, i + n)].map { CGFloat(Double($0) ?? 0) }
-            i += n
-            guard a.count == n else { break }
-            if c == "h" { x = rel ? x + a[0] : a[0]; add(x, y) }
-            else if c == "v" { y = rel ? y + a[0] : a[0]; add(x, y) }
-            else if c == "a" { x = rel ? x + a[5] : a[5]; y = rel ? y + a[6] : a[6]; add(x, y) }
-            else {
-                var j = 0
-                while j < n {
-                    let px = rel ? x + a[j] : a[j], py = rel ? y + a[j + 1] : a[j + 1]
-                    add(px, py)
-                    if j == n - 2 { x = px; y = py }
-                    j += 2
-                }
-                if c == "m" { sx = x; sy = y; cmd = rel ? "l" : "L" }
-            }
-        }
-        return x0 <= x1 ? CGPoint(x: round3(Double((x0 + x1) / 2)), y: round3(Double((y0 + y1) / 2))) : nil
+        self.path = path
     }
 }
 
-extension SVGPath {
-    static func cubicLength(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint) -> CGFloat {
-    let n = 24
-    var len: CGFloat = 0, prev = p0
-    for i in 1...n {
-        let t = CGFloat(i) / CGFloat(n), u = 1 - t
-        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-        let q = CGPoint(x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y)
-        len += hypot(q.x - prev.x, q.y - prev.y)
-        prev = q
+/// SVG transform lists: translate, scale, rotate (about a point) and matrix, applied as SVG
+/// does, the first outermost.
+struct SVGTransform: Decodable, Sendable {
+    let value: CGAffineTransform
+
+    init(from decoder: Decoder) throws {
+        value = Self.parse(try decoder.singleValueContainer().decode(String.self))
     }
-    return len
-}
+
+    private static func parse(_ s: String) -> CGAffineTransform {
+        var t = CGAffineTransform.identity
+        let re = try! NSRegularExpression(pattern: "(matrix|translate|scale|rotate)\\s*\\(([^)]*)\\)")
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+            let name = String(s[Range(m.range(at: 1), in: s)!])
+            let v = s[Range(m.range(at: 2), in: s)!].split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }.map { CGFloat($0) }
+            switch name {
+            case "matrix" where v.count == 6:
+                t = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(t)
+            case "translate":
+                t = t.translatedBy(x: v.first ?? 0, y: v.count > 1 ? v[1] : 0)
+            case "scale":
+                t = t.scaledBy(x: v.first ?? 1, y: v.count > 1 ? v[1] : (v.first ?? 1))
+            case "rotate":
+                let a = (v.first ?? 0) * .pi / 180
+                if v.count == 3 { t = t.translatedBy(x: v[1], y: v[2]).rotated(by: a).translatedBy(x: -v[1], y: -v[2]) }
+                else { t = t.rotated(by: a) }
+            default: break
+            }
+        }
+        return t
+    }
 }
 
 enum PathSeg {

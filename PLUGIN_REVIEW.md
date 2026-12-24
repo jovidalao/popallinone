@@ -12,7 +12,7 @@ A reviewed plugin ends with one signature line (`--- signature <base64>`). The a
 
 1. **Automatic checks.** The author pastes or drops the file at [popallin.one/plugins/submit](https://popallin.one/plugins/submit) and sees the result while typing. The server runs the same `paio check` as the app. A file with an error never enters the queue.
 2. **Ownership and version.** The first author to have an `id` accepted owns it. An update must raise the version. Names and ids that look like PopAllInOne itself are reserved.
-3. **Queue.** `/admin` lists submissions, simple ones first. Each has a level: *low risk* for links and AI prompts, *script* for scripts without permissions, *needs care* for anything that asks for a permission or that the checker flagged, such as a new permission or address in an update.
+3. **Queue.** `/admin` lists submissions, simple ones first. Each has a level: *low risk* for links and AI prompts, *script* for scripts without permissions, *needs close review* for anything that asks for a permission or that the checker flagged, such as a new permission or address in an update.
 4. **Reading.** The review page shows what the plugin can do, what to look at, the author's record, and the source or the line-by-line changes. Every item of the checklist must be ticked before the button works.
 5. **Decision.** *Sign and publish* sends the file to the signer and lists it. *Ask for changes* and *Reject* need a reason, which the author sees under My plugins.
 
@@ -31,7 +31,7 @@ The automatic check finds format problems and known patterns. It does not unders
 - AI prompts contain nothing that tries to get secrets out of the user's text or tools.
 - In an update, the changes match the stated reason.
 
-Then try it: use *Download to test* on the review page, open the file in the app and run it in the Test dock with normal text, nothing, very long text, and text with quotes, backticks and `$(...)`. `permissions: full` has no sandbox, so test those only in a virtual machine or a separate macOS user.
+Then try it: use *Download to test* on the review page, open the file in the app and run it with *Test* in the plugin editor, using normal text, nothing, very long text, and text with quotes, backticks and `$(...)`. `permissions: full` has no sandbox, so test those only in a virtual machine or a separate macOS user.
 
 ## Removing a plugin
 
@@ -47,10 +47,12 @@ Keep one offline copy of the key. Never put it in the repository, in CI or in a 
 
 **If the key may have leaked:**
 
-1. Stop the signer: `docker compose stop signer`.
+1. Stop the signer: `ROOT=~/popallinone docker compose -f web/compose.yml stop signer`.
 2. Create a new key with `swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
 3. Release the app. Older versions reject files signed with the new key, so release first.
-4. Put the new key on the server, start the signer and publish the listed plugins again.
+4. Put the new key on the server, start the signer and publish the listed plugins again. Until then the app rejects the listed plugins as signed with an unknown key.
+
+**To change the key without a leak**, add the new public key next to the old one, release the app, publish the listed plugins again with the new key, and remove the old key in a later release.
 
 ## Official plugins
 

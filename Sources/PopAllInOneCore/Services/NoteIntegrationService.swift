@@ -93,55 +93,25 @@ public struct NoteTargetConfig: Codable, Identifiable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var kind: NoteTargetKind
-    public var isEnabled: Bool
+    public var isEnabled: Bool = true
 
     // Apple Notes options
-    public var appleNotesFolderName: String
-    public var appleNotesMode: AppleNotesCaptureMode
+    public var appleNotesFolderName: String = ""
+    public var appleNotesMode: AppleNotesCaptureMode = .appendDailyDigest
 
     // Obsidian / Logseq / Local Markdown options
-    public var obsidianWriteMode: ObsidianWriteMode
-    public var obsidianVaultName: String
-    public var localDirectoryPath: String
-    public var relativeNotePathTemplate: String
+    public var obsidianWriteMode: ObsidianWriteMode = .localVaultFile
+    public var obsidianVaultName: String = ""
+    public var localDirectoryPath: String = ""
+    public var relativeNotePathTemplate: String = "Daily/{{date}}.md"
 
     // Notion options (Integration Token stored strictly in KeychainStore under `id`!)
-    public var notionTargetMode: NotionTargetMode
+    public var notionTargetMode: NotionTargetMode = .pageAppend
     /// Accepts either a 32-hex Notion Page/Database ID or a full https://www.notion.so/... link.
-    public var notionTargetIDOrURL: String
+    public var notionTargetIDOrURL: String = ""
 
     // Bear / Tagging options
-    public var defaultTag: String
-
-    public init(
-        id: String,
-        name: String,
-        kind: NoteTargetKind,
-        isEnabled: Bool = true,
-        appleNotesFolderName: String = "",
-        appleNotesMode: AppleNotesCaptureMode = .appendDailyDigest,
-        obsidianWriteMode: ObsidianWriteMode = .localVaultFile,
-        obsidianVaultName: String = "",
-        localDirectoryPath: String = "",
-        relativeNotePathTemplate: String = "Daily/{{date}}.md",
-        notionTargetMode: NotionTargetMode = .pageAppend,
-        notionTargetIDOrURL: String = "",
-        defaultTag: String = "popallinone"
-    ) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.isEnabled = isEnabled
-        self.appleNotesFolderName = appleNotesFolderName
-        self.appleNotesMode = appleNotesMode
-        self.obsidianWriteMode = obsidianWriteMode
-        self.obsidianVaultName = obsidianVaultName
-        self.localDirectoryPath = localDirectoryPath
-        self.relativeNotePathTemplate = relativeNotePathTemplate
-        self.notionTargetMode = notionTargetMode
-        self.notionTargetIDOrURL = notionTargetIDOrURL
-        self.defaultTag = defaultTag
-    }
+    public var defaultTag: String = "popallinone"
 
     /// Canonical credential destination fingerprint for Keychain isolation on backup import.
     public var credentialDestinationFingerprint: String {
@@ -155,18 +125,7 @@ public struct NoteTargetConfig: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var isAppInstalled: Bool {
-        switch kind {
-        case .appleNotes, .localMarkdown:
-            return true
-        case .obsidian:
-            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian") != nil
-        case .notion:
-            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "notion.id") != nil
-        case .logseq:
-            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.logseq.logseq") != nil
-        case .bear:
-            return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.shinyfrog.bear") != nil
-        }
+        kind == .appleNotes || kind.associatedBundleIDs.allSatisfy { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
     }
 
     private var hasExistingLocalDirectory: Bool {
@@ -179,16 +138,11 @@ public struct NoteTargetConfig: Codable, Identifiable, Equatable, Sendable {
 
     /// Localized display name for built-in default note targets while preserving custom user-renamed labels.
     public var displayName: String {
-        switch id {
-        case "note.apple_notes" where name == "Apple 备忘录" || name == "Apple Notes":
-            return L("Apple Notes", "Apple 备忘录")
-        case "note.bear" where name == "Bear 熊掌记" || name == "Bear":
-            return L("Bear", "Bear 熊掌记")
-        case "note.local_md" where name == "本地 Markdown" || name == "Local Markdown":
-            return L("Local Markdown", "本地 Markdown")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "note.apple_notes": ("Apple Notes", "Apple 备忘录"),
+            "note.bear": ("Bear", "Bear 熊掌记"),
+            "note.local_md": ("Local Markdown", "本地 Markdown")
+        ])
     }
 
     /// Honest readiness state for Settings pills, overview cards, and inline editors.
@@ -977,7 +931,7 @@ public enum NoteIntegrationService {
 
     // MARK: - 5. Path-Traversal-Hardened Local Vault / Markdown Appender
 
-    /// Renders and validates a relative path template for live preview in Settings (no disk access).
+    /// Renders and validates a relative path template (no disk access). Settings previews with it, and saving relies on it.
     public static func previewRelativePath(template: String, date: Date = Date()) -> Result<String, NoteIntegrationError> {
         let rendered = renderRelativeTemplate(template, date: date, stripExtension: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1009,28 +963,8 @@ public enum NoteIntegrationService {
         let expandedBase = (trimmedBase as NSString).expandingTildeInPath
         let baseURL = URL(fileURLWithPath: expandedBase, isDirectory: true).standardizedFileURL
 
-        let renderedRel = renderRelativeTemplate(relativeTemplate, date: date, stripExtension: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !renderedRel.isEmpty, !renderedRel.hasPrefix("/"), !renderedRel.hasPrefix("~") else {
-            throw NoteIntegrationError.unsafeRelativePath(L("absolute paths are not allowed", "禁止使用绝对路径"))
-        }
-
-        let rawComponents = renderedRel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard !rawComponents.isEmpty else {
-            throw NoteIntegrationError.unsafeRelativePath(L("path cannot be empty", "路径不能为空"))
-        }
-        for comp in rawComponents {
-            if comp.isEmpty || comp == "." || comp == ".." || comp.hasPrefix(".") || comp.contains("\\") {
-                throw NoteIntegrationError.unsafeRelativePath(L("'..' and hidden folders or files are not allowed", "禁止包含 .. 或隐藏目录/隐藏文件"))
-            }
-        }
-
-        let finalURL = baseURL.appendingPathComponent(renderedRel, isDirectory: false).standardizedFileURL
-        let ext = finalURL.pathExtension.lowercased()
-        guard ext == "md" || ext == "markdown" || ext == "txt" else {
-            throw NoteIntegrationError.unsafeRelativePath(L("file extension must be .md or .txt", "目标文件后缀必须为 .md 或 .txt"))
-        }
-
+        let relative = try previewRelativePath(template: relativeTemplate, date: date).get()
+        let finalURL = baseURL.appendingPathComponent(relative, isDirectory: false).standardizedFileURL
         let basePrefix = baseURL.path.hasSuffix("/") ? baseURL.path : (baseURL.path + "/")
         guard finalURL.path.hasPrefix(basePrefix) else {
             throw NoteIntegrationError.unsafeRelativePath(L("path escapes vault root folder", "路径越出知识库根目录"))

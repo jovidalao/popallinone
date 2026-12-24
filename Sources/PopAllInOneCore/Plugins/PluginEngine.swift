@@ -316,7 +316,7 @@ extension PluginRunner {
     }
 }
 
-// MARK: - Developer Guide (one document for the in-app page, the AI prompt and the repository)
+// MARK: - Developer Guide (one document for the in-app page and the repository)
 
 public enum PluginDeveloperGuide {
     public static let englishMarkdown: String = {
@@ -336,35 +336,5 @@ public enum PluginDeveloperGuide {
             return chineseMarkdown
         }
         return englishMarkdown
-    }
-
-    public static func buildExternalAIPrompt(userRequirement: String = "") -> String {
-        let requirement = userRequirement.trimmingCharacters(in: .whitespacesAndNewlines)
-        if PopLocalization.isChinese {
-            return """
-            请按照下方格式文档，为 macOS 工具 PopAllInOne 编写一个插件。
-            只输出一个以 `\(PluginParser.header)` 开头的代码块，不要使用文档中未定义的字段。
-            能用 open 或 ai 实现时不要写脚本；使用脚本时仅声明必需的 permissions。
-
-            插件需求：
-            \(requirement.isEmpty ? "（在此填写需求，比如：用必应词典查询选中的单词）" : requirement)
-
-            ---
-
-            \(markdown)
-            """
-        }
-        return """
-        Write a plugin for the macOS utility PopAllInOne following the specification below.
-        Output a single code block starting with `\(PluginParser.header)` and do not invent undocumented fields.
-        Prefer `open` or `ai` whenever possible; if a script is required, declare only the minimum necessary `permissions`.
-
-        What I want the plugin to do:
-        \(requirement.isEmpty ? "(Describe your goal here, e.g. look up the selected word on Cambridge Dictionary)" : requirement)
-
-        ---
-
-        \(markdown)
-        """
     }
 }

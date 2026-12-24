@@ -11,15 +11,6 @@ public enum PopRadius {
     public static let xl: CGFloat = 16
 }
 
-public enum PopSpacing {
-    public static let xxs: CGFloat = 4
-    public static let xs: CGFloat = 8
-    public static let sm: CGFloat = 12
-    public static let md: CGFloat = 16
-    public static let lg: CGFloat = 20
-    public static let xl: CGFloat = 24
-}
-
 /// Named motion tokens bound to specific interaction frequencies: what is seen most often is the shortest.
 public enum PopMotion {
     /// A window or page coming up. Most of it is there after a third of the time.
@@ -35,6 +26,8 @@ public enum PopMotion {
     @MainActor public static var surfaceReveal: Animation? {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.18)
     }
+    /// A whole page sliding past, in the welcome guide. No bounce: it carries text.
+    static let pageTurn = Animation.smooth(duration: 0.55)
     /// Subtle exit for transient HUDs.
     public static let subtleExit = Animation.easeIn(duration: 0.13)
 }
@@ -160,7 +153,8 @@ public struct PopTactileButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         Group {
             if let hoverShape {
-                configuration.label.popHoverHighlight(hoverShape)
+                // Without a content shape only the drawn pixels answer, not the empty margin around an icon.
+                configuration.label.contentShape(hoverShape).popHoverHighlight(hoverShape)
             } else {
                 configuration.label
             }
@@ -233,14 +227,8 @@ private struct PopFilledButton: View {
 /// outside the label, so swapping it in never moves the layout.
 public struct PopInlineButtonStyle: ButtonStyle {
     public var tint: Color?
-    public var hInset: CGFloat
-    public var vInset: CGFloat
-
-    public init(tint: Color? = nil, hInset: CGFloat = 6, vInset: CGFloat = 3) {
-        self.tint = tint
-        self.hInset = hInset
-        self.vInset = vInset
-    }
+    public var hInset: CGFloat = 6
+    public var vInset: CGFloat = 3
 
     public func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous)
@@ -266,11 +254,7 @@ public struct PopInlineButtonStyle: ButtonStyle {
 /// Compact pill switch for single-setting rows (trailing edge, matching macOS System Settings & Raycast/Linear).
 /// Crisp circular thumb with subtle tactile press stretch and high-contrast accent fill when ON.
 public struct PopSwitchToggleStyle: ToggleStyle {
-    public var showsLabel: Bool
-
-    public init(showsLabel: Bool = false) {
-        self.showsLabel = showsLabel
-    }
+    public var showsLabel: Bool = false
 
     public func makeBody(configuration: Configuration) -> some View {
         PopSwitchControl(configuration: configuration, showsLabel: showsLabel)
@@ -405,11 +389,7 @@ private struct PopSwitchButtonStyle: ButtonStyle {
 
 /// Crisp macOS checkbox for dense lists, subordinate option grids, and inline form flags (Apple HIG).
 public struct PopCheckboxToggleStyle: ToggleStyle {
-    public var showsLabel: Bool
-
-    public init(showsLabel: Bool = true) {
-        self.showsLabel = showsLabel
-    }
+    public var showsLabel: Bool = true
 
     public func makeBody(configuration: Configuration) -> some View {
         PopCheckboxControl(configuration: configuration, showsLabel: showsLabel)
@@ -474,12 +454,12 @@ private struct PopCheckboxControl: View {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                 }
+                .contentShape(Rectangle())
             } else {
                 box
             }
         }
         .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .opacity(isEnabled ? 1 : 0.42)
         .onHover { isHovered = $0 }
         .accessibilityValue(configuration.isOn ? L("Checked", "已勾选") : L("Unchecked", "未勾选"))
@@ -683,12 +663,15 @@ struct PopMarkedText: View {
     @Environment(\.colorScheme) private var scheme
     let text: String
     let mark: Mark
+    /// For text that is there before its page is: drawn when this turns true.
+    let isDrawn: Bool
     @State private var progress: CGFloat = 0
 
     /// Screen Brush's highlighter.
     static let highlighter = Color(red: 1, green: 0.902, blue: 0)
 
-    init(_ text: String, mark: Mark) {
+    init(_ text: String, mark: Mark, isDrawn: Bool = true) {
+        self.isDrawn = isDrawn
         self.text = text
         self.mark = mark
     }
@@ -698,9 +681,15 @@ struct PopMarkedText: View {
             .padding(.horizontal, 5)
             .background { ground }
             .padding(.horizontal, -5)
-            .onAppear {
-                withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.55).delay(0.12)) { progress = 1 }
+            .onAppear { if isDrawn { draw(after: 0.12) } }
+            .onChange(of: isDrawn) {
+                if isDrawn { draw(after: 0.3) }
+                else { withAnimation(.linear(duration: 0.01).delay(0.4)) { progress = 0 } } // once it is out of sight
             }
+    }
+
+    private func draw(after delay: Double) {
+        withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.55).delay(delay)) { progress = 1 }
     }
 
     @ViewBuilder private var ground: some View {

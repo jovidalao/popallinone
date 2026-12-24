@@ -46,7 +46,9 @@ public struct SyncedAIConfig: ThreeWaySyncMergeable, @unchecked Sendable {
     public var apiProviders: [APIProviderConfig]
     public var activeAPIProviderID: String
     public var promptActions: [CustomPromptAction]
+}
 
+extension SyncedAIConfig {
     public init(from data: AppSettings.PersistedData) {
         self.preferredAIRoute = data.preferredAIRoute
         self.preferredDesktopAIAppID = data.preferredDesktopAIAppID
@@ -63,63 +65,22 @@ public struct SyncedAIConfig: ThreeWaySyncMergeable, @unchecked Sendable {
     }
 
     public static func mergeThreeWay(base: Self?, local: Self, remote: Self, preferRemoteOnConflict: Bool) -> Self {
-        let mergedAPIs = ThreeWayMerge.mergeIdentifiableArray(
-            base: base?.apiProviders,
-            local: local.apiProviders,
-            remote: remote.apiProviders,
-            preferRemoteOnConflict: preferRemoteOnConflict
-        )
-        var mergedActiveAPI = ThreeWayMerge.mergeScalar(
-            base: base?.activeAPIProviderID,
-            local: local.activeAPIProviderID,
-            remote: remote.activeAPIProviderID,
-            preferRemoteOnConflict: preferRemoteOnConflict
-        )
-        if !mergedAPIs.contains(where: { $0.id == mergedActiveAPI }), let first = mergedAPIs.first {
-            mergedActiveAPI = first.id
-        }
+        let m = FieldMerger(base: base, local: local, remote: remote, preferRemoteOnConflict: preferRemoteOnConflict)
+        let mergedAPIs = m.items(\.apiProviders)
         return SyncedAIConfig(
-            preferredAIRoute: ThreeWayMerge.mergeScalar(base: base?.preferredAIRoute, local: local.preferredAIRoute, remote: remote.preferredAIRoute, preferRemoteOnConflict: preferRemoteOnConflict),
-            preferredDesktopAIAppID: ThreeWayMerge.mergeScalar(base: base?.preferredDesktopAIAppID, local: local.preferredDesktopAIAppID, remote: remote.preferredDesktopAIAppID, preferRemoteOnConflict: preferRemoteOnConflict),
+            preferredAIRoute: m.value(\.preferredAIRoute),
+            preferredDesktopAIAppID: m.value(\.preferredDesktopAIAppID),
             aiPromptOverrides: ThreeWayMerge.mergeDictionary(base: base?.aiPromptOverrides, local: local.aiPromptOverrides, remote: remote.aiPromptOverrides, preferRemoteOnConflict: preferRemoteOnConflict),
-            enabledDesktopAIAppBundleIDs: ThreeWayMerge.mergeSortedSet(base: base?.enabledDesktopAIAppBundleIDs, local: local.enabledDesktopAIAppBundleIDs, remote: remote.enabledDesktopAIAppBundleIDs),
-            customDesktopAITargets: ThreeWayMerge.mergeIdentifiableArray(base: base?.customDesktopAITargets, local: local.customDesktopAITargets, remote: remote.customDesktopAITargets, preferRemoteOnConflict: preferRemoteOnConflict),
-            desktopAIAutoSubmit: ThreeWayMerge.mergeScalar(base: base?.desktopAIAutoSubmit, local: local.desktopAIAutoSubmit, remote: remote.desktopAIAutoSubmit, preferRemoteOnConflict: preferRemoteOnConflict),
-            magpieRemovedByUser: ThreeWayMerge.mergeScalar(base: base?.magpieRemovedByUser, local: local.magpieRemovedByUser, remote: remote.magpieRemovedByUser, preferRemoteOnConflict: preferRemoteOnConflict),
-            preferredTerminalBundleID: ThreeWayMerge.mergeScalar(base: base?.preferredTerminalBundleID, local: local.preferredTerminalBundleID, remote: remote.preferredTerminalBundleID, preferRemoteOnConflict: preferRemoteOnConflict),
-            cliConfigs: ThreeWayMerge.mergeIdentifiableArray(base: base?.cliConfigs, local: local.cliConfigs, remote: remote.cliConfigs, preferRemoteOnConflict: preferRemoteOnConflict),
+            enabledDesktopAIAppBundleIDs: m.set(\.enabledDesktopAIAppBundleIDs),
+            customDesktopAITargets: m.items(\.customDesktopAITargets),
+            desktopAIAutoSubmit: m.value(\.desktopAIAutoSubmit),
+            magpieRemovedByUser: m.value(\.magpieRemovedByUser),
+            preferredTerminalBundleID: m.value(\.preferredTerminalBundleID),
+            cliConfigs: m.items(\.cliConfigs),
             apiProviders: mergedAPIs,
-            activeAPIProviderID: mergedActiveAPI,
-            promptActions: ThreeWayMerge.mergeIdentifiableArray(base: base?.promptActions, local: local.promptActions, remote: remote.promptActions, preferRemoteOnConflict: preferRemoteOnConflict)
+            activeAPIProviderID: m.chosen(\.activeAPIProviderID, in: mergedAPIs),
+            promptActions: m.items(\.promptActions)
         )
-    }
-
-    private init(
-        preferredAIRoute: PreferredAIDefaultRoute,
-        preferredDesktopAIAppID: String,
-        aiPromptOverrides: [String: String],
-        enabledDesktopAIAppBundleIDs: [String],
-        customDesktopAITargets: [CustomDesktopAITargetConfig],
-        desktopAIAutoSubmit: Bool,
-        magpieRemovedByUser: Bool,
-        preferredTerminalBundleID: String,
-        cliConfigs: [CLIToolConfig],
-        apiProviders: [APIProviderConfig],
-        activeAPIProviderID: String,
-        promptActions: [CustomPromptAction]
-    ) {
-        self.preferredAIRoute = preferredAIRoute
-        self.preferredDesktopAIAppID = preferredDesktopAIAppID
-        self.aiPromptOverrides = aiPromptOverrides
-        self.enabledDesktopAIAppBundleIDs = enabledDesktopAIAppBundleIDs
-        self.customDesktopAITargets = customDesktopAITargets
-        self.desktopAIAutoSubmit = desktopAIAutoSubmit
-        self.magpieRemovedByUser = magpieRemovedByUser
-        self.preferredTerminalBundleID = preferredTerminalBundleID
-        self.cliConfigs = cliConfigs
-        self.apiProviders = apiProviders
-        self.activeAPIProviderID = activeAPIProviderID
-        self.promptActions = promptActions
     }
 }
 
@@ -138,7 +99,9 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
     public var noteTargets: [NoteTargetConfig]
     public var activeNoteTargetID: String
     public var includeSourceMetadataInNotes: Bool
+}
 
+extension SyncedServiceProvidersConfig {
     public init(from data: AppSettings.PersistedData) {
         self.ocrProviders = data.ocrProviders
         self.activeOCRProviderID = data.activeOCRProviderID
@@ -156,68 +119,29 @@ public struct SyncedServiceProvidersConfig: ThreeWaySyncMergeable, @unchecked Se
     }
 
     public static func mergeThreeWay(base: Self?, local: Self, remote: Self, preferRemoteOnConflict: Bool) -> Self {
-        let ocr = ThreeWayMerge.mergeIdentifiableArray(base: base?.ocrProviders, local: local.ocrProviders, remote: remote.ocrProviders, preferRemoteOnConflict: preferRemoteOnConflict)
-        let trans = ThreeWayMerge.mergeIdentifiableArray(base: base?.translationProviders, local: local.translationProviders, remote: remote.translationProviders, preferRemoteOnConflict: preferRemoteOnConflict)
-        let search = ThreeWayMerge.mergeIdentifiableArray(base: base?.searchEngines, local: local.searchEngines, remote: remote.searchEngines, preferRemoteOnConflict: preferRemoteOnConflict)
-        let tts = ThreeWayMerge.mergeIdentifiableArray(base: base?.ttsProviders, local: local.ttsProviders, remote: remote.ttsProviders, preferRemoteOnConflict: preferRemoteOnConflict)
-        let notes = ThreeWayMerge.mergeIdentifiableArray(base: base?.noteTargets, local: local.noteTargets, remote: remote.noteTargets, preferRemoteOnConflict: preferRemoteOnConflict)
+        let m = FieldMerger(base: base, local: local, remote: remote, preferRemoteOnConflict: preferRemoteOnConflict)
+        let ocr = m.items(\.ocrProviders)
+        let trans = m.items(\.translationProviders)
+        let search = m.items(\.searchEngines)
+        let tts = m.items(\.ttsProviders)
+        let notes = m.items(\.noteTargets)
 
-        var activeOCR = ThreeWayMerge.mergeScalar(base: base?.activeOCRProviderID, local: local.activeOCRProviderID, remote: remote.activeOCRProviderID, preferRemoteOnConflict: preferRemoteOnConflict)
-        if !ocr.contains(where: { $0.id == activeOCR }), let first = ocr.first { activeOCR = first.id }
-        var activeTrans = ThreeWayMerge.mergeScalar(base: base?.activeTranslationProviderID, local: local.activeTranslationProviderID, remote: remote.activeTranslationProviderID, preferRemoteOnConflict: preferRemoteOnConflict)
-        if !trans.contains(where: { $0.id == activeTrans }), let first = trans.first { activeTrans = first.id }
-        var activeSearch = ThreeWayMerge.mergeScalar(base: base?.activeSearchEngineID, local: local.activeSearchEngineID, remote: remote.activeSearchEngineID, preferRemoteOnConflict: preferRemoteOnConflict)
-        if !search.contains(where: { $0.id == activeSearch }), let first = search.first { activeSearch = first.id }
-        var activeTTS = ThreeWayMerge.mergeScalar(base: base?.activeTTSProviderID, local: local.activeTTSProviderID, remote: remote.activeTTSProviderID, preferRemoteOnConflict: preferRemoteOnConflict)
-        if !tts.contains(where: { $0.id == activeTTS }), let first = tts.first { activeTTS = first.id }
-        var activeNote = ThreeWayMerge.mergeScalar(base: base?.activeNoteTargetID, local: local.activeNoteTargetID, remote: remote.activeNoteTargetID, preferRemoteOnConflict: preferRemoteOnConflict)
-        if !notes.contains(where: { $0.id == activeNote }), let first = notes.first { activeNote = first.id }
 
         return SyncedServiceProvidersConfig(
             ocrProviders: ocr,
-            activeOCRProviderID: activeOCR,
+            activeOCRProviderID: m.chosen(\.activeOCRProviderID, in: ocr),
             translationProviders: trans,
-            activeTranslationProviderID: activeTrans,
-            defaultTranslationTarget: ThreeWayMerge.mergeScalar(base: base?.defaultTranslationTarget, local: local.defaultTranslationTarget, remote: remote.defaultTranslationTarget, preferRemoteOnConflict: preferRemoteOnConflict),
+            activeTranslationProviderID: m.chosen(\.activeTranslationProviderID, in: trans),
+            defaultTranslationTarget: m.value(\.defaultTranslationTarget),
             secondTranslationLanguage: ThreeWayMerge.mergeScalar(base: base?.secondTranslationLanguage, local: local.secondTranslationLanguage, remote: remote.secondTranslationLanguage, preferRemoteOnConflict: preferRemoteOnConflict),
             searchEngines: search,
-            activeSearchEngineID: activeSearch,
+            activeSearchEngineID: m.chosen(\.activeSearchEngineID, in: search),
             ttsProviders: tts,
-            activeTTSProviderID: activeTTS,
+            activeTTSProviderID: m.chosen(\.activeTTSProviderID, in: tts),
             noteTargets: notes,
-            activeNoteTargetID: activeNote,
-            includeSourceMetadataInNotes: ThreeWayMerge.mergeScalar(base: base?.includeSourceMetadataInNotes, local: local.includeSourceMetadataInNotes, remote: remote.includeSourceMetadataInNotes, preferRemoteOnConflict: preferRemoteOnConflict)
+            activeNoteTargetID: m.chosen(\.activeNoteTargetID, in: notes),
+            includeSourceMetadataInNotes: m.value(\.includeSourceMetadataInNotes)
         )
-    }
-
-    private init(
-        ocrProviders: [OCRProviderConfig],
-        activeOCRProviderID: String,
-        translationProviders: [TranslationProviderConfig],
-        activeTranslationProviderID: String,
-        defaultTranslationTarget: TranslationLanguage,
-        secondTranslationLanguage: TranslationLanguage?,
-        searchEngines: [SearchEngineConfig],
-        activeSearchEngineID: String,
-        ttsProviders: [TTSProviderConfig],
-        activeTTSProviderID: String,
-        noteTargets: [NoteTargetConfig],
-        activeNoteTargetID: String,
-        includeSourceMetadataInNotes: Bool
-    ) {
-        self.ocrProviders = ocrProviders
-        self.activeOCRProviderID = activeOCRProviderID
-        self.translationProviders = translationProviders
-        self.activeTranslationProviderID = activeTranslationProviderID
-        self.defaultTranslationTarget = defaultTranslationTarget
-        self.secondTranslationLanguage = secondTranslationLanguage
-        self.searchEngines = searchEngines
-        self.activeSearchEngineID = activeSearchEngineID
-        self.ttsProviders = ttsProviders
-        self.activeTTSProviderID = activeTTSProviderID
-        self.noteTargets = noteTargets
-        self.activeNoteTargetID = activeNoteTargetID
-        self.includeSourceMetadataInNotes = includeSourceMetadataInNotes
     }
 }
 
@@ -228,7 +152,9 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
     public var actionOrder: [String]
     public var disabledActionIDs: [String]
     public var actionFolders: [ActionFolder]
+}
 
+extension SyncedActionsAndSmartConfig {
     public init(from data: AppSettings.PersistedData) {
         self.maxPrimaryActions = data.maxPrimaryActions
         self.showsWordCountBadge = data.showsWordCountBadge
@@ -239,50 +165,32 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
     }
 
     public static func mergeThreeWay(base: Self?, local: Self, remote: Self, preferRemoteOnConflict: Bool) -> Self {
+        let m = FieldMerger(base: base, local: local, remote: remote, preferRemoteOnConflict: preferRemoteOnConflict)
         var sd = SmartDetectionPreferences()
-        let bsd = base?.smartDetection
-        let lsd = local.smartDetection
-        let rsd = remote.smartDetection
-        sd.isEnabled = ThreeWayMerge.mergeScalar(base: bsd?.isEnabled, local: lsd.isEnabled, remote: rsd.isEnabled, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectURLs = ThreeWayMerge.mergeScalar(base: bsd?.detectURLs, local: lsd.detectURLs, remote: rsd.detectURLs, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectEmails = ThreeWayMerge.mergeScalar(base: bsd?.detectEmails, local: lsd.detectEmails, remote: rsd.detectEmails, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectPhones = ThreeWayMerge.mergeScalar(base: bsd?.detectPhones, local: lsd.detectPhones, remote: rsd.detectPhones, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectLocalPaths = ThreeWayMerge.mergeScalar(base: bsd?.detectLocalPaths, local: lsd.detectLocalPaths, remote: rsd.detectLocalPaths, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectColors = ThreeWayMerge.mergeScalar(base: bsd?.detectColors, local: lsd.detectColors, remote: rsd.detectColors, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectTimestamps = ThreeWayMerge.mergeScalar(base: bsd?.detectTimestamps, local: lsd.detectTimestamps, remote: rsd.detectTimestamps, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectMath = ThreeWayMerge.mergeScalar(base: bsd?.detectMath, local: lsd.detectMath, remote: rsd.detectMath, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectJSON = ThreeWayMerge.mergeScalar(base: bsd?.detectJSON, local: lsd.detectJSON, remote: rsd.detectJSON, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectJWT = ThreeWayMerge.mergeScalar(base: bsd?.detectJWT, local: lsd.detectJWT, remote: rsd.detectJWT, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectEncodedText = ThreeWayMerge.mergeScalar(base: bsd?.detectEncodedText, local: lsd.detectEncodedText, remote: rsd.detectEncodedText, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectCron = ThreeWayMerge.mergeScalar(base: bsd?.detectCron, local: lsd.detectCron, remote: rsd.detectCron, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectCodeSnippets = ThreeWayMerge.mergeScalar(base: bsd?.detectCodeSnippets, local: lsd.detectCodeSnippets, remote: rsd.detectCodeSnippets, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.detectsEntities = ThreeWayMerge.mergeScalar(base: bsd?.detectsEntities, local: lsd.detectsEntities, remote: rsd.detectsEntities, preferRemoteOnConflict: preferRemoteOnConflict)
-        sd.aiEngine = ThreeWayMerge.mergeScalar(base: bsd?.aiEngine, local: lsd.aiEngine, remote: rsd.aiEngine, preferRemoteOnConflict: preferRemoteOnConflict)
+        sd.isEnabled = m.value(\.smartDetection.isEnabled)
+        sd.detectURLs = m.value(\.smartDetection.detectURLs)
+        sd.detectEmails = m.value(\.smartDetection.detectEmails)
+        sd.detectPhones = m.value(\.smartDetection.detectPhones)
+        sd.detectLocalPaths = m.value(\.smartDetection.detectLocalPaths)
+        sd.detectColors = m.value(\.smartDetection.detectColors)
+        sd.detectTimestamps = m.value(\.smartDetection.detectTimestamps)
+        sd.detectMath = m.value(\.smartDetection.detectMath)
+        sd.detectJSON = m.value(\.smartDetection.detectJSON)
+        sd.detectJWT = m.value(\.smartDetection.detectJWT)
+        sd.detectEncodedText = m.value(\.smartDetection.detectEncodedText)
+        sd.detectCron = m.value(\.smartDetection.detectCron)
+        sd.detectCodeSnippets = m.value(\.smartDetection.detectCodeSnippets)
+        sd.detectsEntities = m.value(\.smartDetection.detectsEntities)
+        sd.aiEngine = m.value(\.smartDetection.aiEngine)
 
         return SyncedActionsAndSmartConfig(
-            maxPrimaryActions: ThreeWayMerge.mergeScalar(base: base?.maxPrimaryActions, local: local.maxPrimaryActions, remote: remote.maxPrimaryActions, preferRemoteOnConflict: preferRemoteOnConflict),
-            showsWordCountBadge: ThreeWayMerge.mergeScalar(base: base?.showsWordCountBadge, local: local.showsWordCountBadge, remote: remote.showsWordCountBadge, preferRemoteOnConflict: preferRemoteOnConflict),
+            maxPrimaryActions: m.value(\.maxPrimaryActions),
+            showsWordCountBadge: m.value(\.showsWordCountBadge),
             smartDetection: sd,
-            actionOrder: ThreeWayMerge.mergeScalar(base: base?.actionOrder, local: local.actionOrder, remote: remote.actionOrder, preferRemoteOnConflict: preferRemoteOnConflict),
-            disabledActionIDs: ThreeWayMerge.mergeSortedSet(base: base?.disabledActionIDs, local: local.disabledActionIDs, remote: remote.disabledActionIDs),
-            actionFolders: ThreeWayMerge.mergeIdentifiableArray(base: base?.actionFolders, local: local.actionFolders, remote: remote.actionFolders, preferRemoteOnConflict: preferRemoteOnConflict)
+            actionOrder: m.value(\.actionOrder),
+            disabledActionIDs: m.set(\.disabledActionIDs),
+            actionFolders: m.items(\.actionFolders)
         )
-    }
-
-    private init(
-        maxPrimaryActions: Int,
-        showsWordCountBadge: Bool,
-        smartDetection: SmartDetectionPreferences,
-        actionOrder: [String],
-        disabledActionIDs: [String],
-        actionFolders: [ActionFolder]
-    ) {
-        self.maxPrimaryActions = maxPrimaryActions
-        self.showsWordCountBadge = showsWordCountBadge
-        self.smartDetection = smartDetection
-        self.actionOrder = actionOrder
-        self.disabledActionIDs = disabledActionIDs
-        self.actionFolders = actionFolders
     }
 }
 
@@ -298,7 +206,9 @@ public struct SyncedPreferencesConfig: ThreeWaySyncMergeable, @unchecked Sendabl
     public var imageCardAnchor: ImageCardAnchor
     public var autoCopyAfterOCR: Bool
     public var showsHistoryInMenuBar: Bool
+}
 
+extension SyncedPreferencesConfig {
     public init(from data: AppSettings.PersistedData) {
         self.appearancePreset = data.appearancePreset
         self.appLanguage = data.appLanguage == .system ? nil : data.appLanguage
@@ -314,6 +224,7 @@ public struct SyncedPreferencesConfig: ThreeWaySyncMergeable, @unchecked Sendabl
     }
 
     public static func mergeThreeWay(base: Self?, local: Self, remote: Self, preferRemoteOnConflict: Bool) -> Self {
+        let m = FieldMerger(base: base, local: local, remote: remote, preferRemoteOnConflict: preferRemoteOnConflict)
         let mergedLang = ThreeWayMerge.mergeScalar(
             base: base.map { $0.appLanguage ?? .system },
             local: local.appLanguage ?? .system,
@@ -321,50 +232,26 @@ public struct SyncedPreferencesConfig: ThreeWaySyncMergeable, @unchecked Sendabl
             preferRemoteOnConflict: preferRemoteOnConflict
         )
         return SyncedPreferencesConfig(
-            appearancePreset: ThreeWayMerge.mergeScalar(base: base?.appearancePreset, local: local.appearancePreset, remote: remote.appearancePreset, preferRemoteOnConflict: preferRemoteOnConflict),
+            appearancePreset: m.value(\.appearancePreset),
             appLanguage: mergedLang == .system ? nil : mergedLang,
-            isSelectionEnabled: ThreeWayMerge.mergeScalar(base: base?.isSelectionEnabled, local: local.isSelectionEnabled, remote: remote.isSelectionEnabled, preferRemoteOnConflict: preferRemoteOnConflict),
-            suppressModifier: ThreeWayMerge.mergeScalar(base: base?.suppressModifier, local: local.suppressModifier, remote: remote.suppressModifier, preferRemoteOnConflict: preferRemoteOnConflict),
-            globalAllowSimulatedCopy: ThreeWayMerge.mergeScalar(base: base?.globalAllowSimulatedCopy, local: local.globalAllowSimulatedCopy, remote: remote.globalAllowSimulatedCopy, preferRemoteOnConflict: preferRemoteOnConflict),
-            appRules: ThreeWayMerge.mergeIdentifiableArray(base: base?.appRules, local: local.appRules, remote: remote.appRules, preferRemoteOnConflict: preferRemoteOnConflict),
-            doubleCopySummonEnabled: ThreeWayMerge.mergeScalar(base: base?.doubleCopySummonEnabled, local: local.doubleCopySummonEnabled, remote: remote.doubleCopySummonEnabled, preferRemoteOnConflict: preferRemoteOnConflict),
-            keepPastedTextOnClipboard: ThreeWayMerge.mergeScalar(base: base?.keepPastedTextOnClipboard, local: local.keepPastedTextOnClipboard, remote: remote.keepPastedTextOnClipboard, preferRemoteOnConflict: preferRemoteOnConflict),
-            imageCardAnchor: ThreeWayMerge.mergeScalar(base: base?.imageCardAnchor, local: local.imageCardAnchor, remote: remote.imageCardAnchor, preferRemoteOnConflict: preferRemoteOnConflict),
-            autoCopyAfterOCR: ThreeWayMerge.mergeScalar(base: base?.autoCopyAfterOCR, local: local.autoCopyAfterOCR, remote: remote.autoCopyAfterOCR, preferRemoteOnConflict: preferRemoteOnConflict),
-            showsHistoryInMenuBar: ThreeWayMerge.mergeScalar(base: base?.showsHistoryInMenuBar, local: local.showsHistoryInMenuBar, remote: remote.showsHistoryInMenuBar, preferRemoteOnConflict: preferRemoteOnConflict)
+            isSelectionEnabled: m.value(\.isSelectionEnabled),
+            suppressModifier: m.value(\.suppressModifier),
+            globalAllowSimulatedCopy: m.value(\.globalAllowSimulatedCopy),
+            appRules: m.items(\.appRules),
+            doubleCopySummonEnabled: m.value(\.doubleCopySummonEnabled),
+            keepPastedTextOnClipboard: m.value(\.keepPastedTextOnClipboard),
+            imageCardAnchor: m.value(\.imageCardAnchor),
+            autoCopyAfterOCR: m.value(\.autoCopyAfterOCR),
+            showsHistoryInMenuBar: m.value(\.showsHistoryInMenuBar)
         )
-    }
-
-    private init(
-        appearancePreset: AppearancePreset,
-        appLanguage: AppLanguage?,
-        isSelectionEnabled: Bool,
-        suppressModifier: SuppressModifier,
-        globalAllowSimulatedCopy: Bool,
-        appRules: [AppRule],
-        doubleCopySummonEnabled: Bool,
-        keepPastedTextOnClipboard: Bool,
-        imageCardAnchor: ImageCardAnchor,
-        autoCopyAfterOCR: Bool,
-        showsHistoryInMenuBar: Bool
-    ) {
-        self.appearancePreset = appearancePreset
-        self.appLanguage = appLanguage
-        self.isSelectionEnabled = isSelectionEnabled
-        self.suppressModifier = suppressModifier
-        self.globalAllowSimulatedCopy = globalAllowSimulatedCopy
-        self.appRules = appRules
-        self.doubleCopySummonEnabled = doubleCopySummonEnabled
-        self.keepPastedTextOnClipboard = keepPastedTextOnClipboard
-        self.imageCardAnchor = imageCardAnchor
-        self.autoCopyAfterOCR = autoCopyAfterOCR
-        self.showsHistoryInMenuBar = showsHistoryInMenuBar
     }
 }
 
 public struct SyncedShortcutsConfig: ThreeWaySyncMergeable, @unchecked Sendable {
     public var hotKeyOverrides: [String: HotKeyShortcut?]
+}
 
+extension SyncedShortcutsConfig {
     public init(from data: AppSettings.PersistedData) {
         self.hotKeyOverrides = data.hotKeyOverrides
     }
@@ -379,13 +266,35 @@ public struct SyncedShortcutsConfig: ThreeWaySyncMergeable, @unchecked Sendable 
             )
         )
     }
-
-    private init(hotKeyOverrides: [String: HotKeyShortcut?]) {
-        self.hotKeyOverrides = hotKeyOverrides
-    }
 }
 
 // MARK: - Deterministic 3-Way Field, Dictionary, Set & Identifiable-Collection Merger
+
+/// Merges one synced record field by field.
+struct FieldMerger<T> {
+    let base: T?
+    let local: T
+    let remote: T
+    let preferRemoteOnConflict: Bool
+
+    func value<V: Equatable>(_ field: KeyPath<T, V>) -> V {
+        ThreeWayMerge.mergeScalar(base: base?[keyPath: field], local: local[keyPath: field], remote: remote[keyPath: field], preferRemoteOnConflict: preferRemoteOnConflict)
+    }
+
+    func items<E: Identifiable & Equatable>(_ field: KeyPath<T, [E]>) -> [E] where E.ID == String {
+        ThreeWayMerge.mergeIdentifiableArray(base: base?[keyPath: field], local: local[keyPath: field], remote: remote[keyPath: field], preferRemoteOnConflict: preferRemoteOnConflict)
+    }
+
+    func set(_ field: KeyPath<T, [String]>) -> [String] {
+        ThreeWayMerge.mergeSortedSet(base: base?[keyPath: field], local: local[keyPath: field], remote: remote[keyPath: field])
+    }
+
+    /// The ID both sides settle on, or the first entry's when that entry is gone.
+    func chosen<E: Identifiable>(_ field: KeyPath<T, String>, in items: [E]) -> String where E.ID == String {
+        let id = value(field)
+        return items.contains { $0.id == id } ? id : items.first?.id ?? id
+    }
+}
 
 public enum ThreeWayMerge {
     private enum DictSlot<V: Equatable>: Equatable {
@@ -578,24 +487,11 @@ public struct SyncedPluginRecord: Codable, Equatable, Sendable {
     public var sourceSHA256: String
     public var updatedAt: Date
     public var originDeviceID: String
-
-    public init(id: String, rawSource: String, sourceSHA256: String, updatedAt: Date, originDeviceID: String) {
-        self.id = id
-        self.rawSource = rawSource
-        self.sourceSHA256 = sourceSHA256
-        self.updatedAt = updatedAt
-        self.originDeviceID = originDeviceID
-    }
 }
 
 public struct SyncedPluginsPayload: Codable, Equatable, Sendable {
-    public var plugins: [String: SyncedPluginRecord]
-    public var tombstones: [String: Date]
-
-    public init(plugins: [String: SyncedPluginRecord] = [:], tombstones: [String: Date] = [:]) {
-        self.plugins = plugins
-        self.tombstones = tombstones
-    }
+    public var plugins: [String: SyncedPluginRecord] = [:]
+    public var tombstones: [String: Date] = [:]
 
     /// Conflict-free union of two versions (used to merge NSFileVersion conflict copies without dropping any plugin or deletion).
     public static func union(_ a: Self, _ b: Self) -> Self {
@@ -623,15 +519,6 @@ public struct PendingSyncedPlugin: Identifiable, Equatable, @unchecked Sendable 
     public let plugin: PluginDefinition
     public let sourceSHA256: String
     public let updatedAt: Date
-    public let isUpdateToExisting: Bool
-
-    public init(id: String, plugin: PluginDefinition, sourceSHA256: String, updatedAt: Date, isUpdateToExisting: Bool) {
-        self.id = id
-        self.plugin = plugin
-        self.sourceSHA256 = sourceSHA256
-        self.updatedAt = updatedAt
-        self.isUpdateToExisting = isUpdateToExisting
-    }
 }
 
 public struct SyncedAPIKeyEntry: Codable, Equatable, Sendable {
@@ -640,24 +527,11 @@ public struct SyncedAPIKeyEntry: Codable, Equatable, Sendable {
     public var boundHost: String
     public var updatedAt: Date
     public var originDeviceID: String
-
-    public init(providerID: String, apiKey: String, boundHost: String, updatedAt: Date, originDeviceID: String) {
-        self.providerID = providerID
-        self.apiKey = apiKey
-        self.boundHost = boundHost
-        self.updatedAt = updatedAt
-        self.originDeviceID = originDeviceID
-    }
 }
 
 public struct SyncedAPIKeysPayload: Codable, Equatable, Sendable {
-    public var entries: [String: SyncedAPIKeyEntry]
-    public var tombstones: [String: Date]
-
-    public init(entries: [String: SyncedAPIKeyEntry] = [:], tombstones: [String: Date] = [:]) {
-        self.entries = entries
-        self.tombstones = tombstones
-    }
+    public var entries: [String: SyncedAPIKeyEntry] = [:]
+    public var tombstones: [String: Date] = [:]
 
     public static func union(_ a: Self, _ b: Self) -> Self {
         var tombstones = a.tombstones
@@ -689,32 +563,16 @@ private struct CloudSectionEnvelopeHeader: Codable {
 public struct CloudConfigSectionEnvelope<Payload: Codable & Equatable>: Codable, Equatable {
     public static var supportedSchemaVersion: Int { 1 }
 
-    public var schemaVersion: Int
+    public var schemaVersion: Int = 1
     public var category: CloudSyncCategory
     public var updatedAt: Date
-    public var logicalClock: UInt64
+    public var logicalClock: UInt64 = 1
     public var originDeviceID: String
     public var contentHash: String
     public var payload: Payload
+}
 
-    public init(
-        schemaVersion: Int = 1,
-        category: CloudSyncCategory,
-        updatedAt: Date,
-        logicalClock: UInt64 = 1,
-        originDeviceID: String,
-        contentHash: String,
-        payload: Payload
-    ) {
-        self.schemaVersion = schemaVersion
-        self.category = category
-        self.updatedAt = updatedAt
-        self.logicalClock = logicalClock
-        self.originDeviceID = originDeviceID
-        self.contentHash = contentHash
-        self.payload = payload
-    }
-
+extension CloudConfigSectionEnvelope {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
@@ -733,24 +591,12 @@ public struct SectionLocalSyncMeta: Codable, Equatable, Sendable {
     public var lastLocalContentHash: String
     public var lastSyncedRemoteHash: String?
     public var localModifiedAt: Date
-    public var lastSyncedLogicalClock: UInt64
+    public var lastSyncedLogicalClock: UInt64 = 0
     /// Canonical JSON of the last synced common ancestor payload (enables true 3-way field & item-level merge!).
     public var lastSyncedBasePayload: Data?
+}
 
-    public init(
-        lastLocalContentHash: String,
-        lastSyncedRemoteHash: String?,
-        localModifiedAt: Date,
-        lastSyncedLogicalClock: UInt64 = 0,
-        lastSyncedBasePayload: Data? = nil
-    ) {
-        self.lastLocalContentHash = lastLocalContentHash
-        self.lastSyncedRemoteHash = lastSyncedRemoteHash
-        self.localModifiedAt = localModifiedAt
-        self.lastSyncedLogicalClock = lastSyncedLogicalClock
-        self.lastSyncedBasePayload = lastSyncedBasePayload
-    }
-
+extension SectionLocalSyncMeta {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         lastLocalContentHash = try c.decode(String.self, forKey: .lastLocalContentHash)
@@ -806,18 +652,6 @@ public struct APIKeySyncBridge: Sendable {
     public let saveSilently: @Sendable (_ key: String, _ providerID: String, _ destination: String) -> Bool
     public let deleteSilently: @Sendable (_ providerID: String) -> Bool
 
-    public init(
-        status: @escaping @Sendable (String) -> KeychainStore.KeychainLookupStatus,
-        readWithHost: @escaping @Sendable (String) -> (key: String, boundHost: String)?,
-        saveSilently: @escaping @Sendable (_ key: String, _ providerID: String, _ destination: String) -> Bool,
-        deleteSilently: @escaping @Sendable (_ providerID: String) -> Bool
-    ) {
-        self.status = status
-        self.readWithHost = readWithHost
-        self.saveSilently = saveSilently
-        self.deleteSilently = deleteSilently
-    }
-
     public static let live = APIKeySyncBridge(
         status: { KeychainStore.apiKeyStatus(for: $0) },
         readWithHost: { KeychainStore.readAPIKeyWithBoundHost(for: $0) },
@@ -833,38 +667,16 @@ public struct APIKeySyncBridge: Sendable {
 // MARK: - Config Sync Snapshot & Plan Results
 
 public struct ConfigSyncScope: Equatable, Sendable {
-    public var aiConfig: Bool
-    public var serviceProviders: Bool
-    public var actionsAndSmart: Bool
-    public var preferences: Bool
-    public var shortcuts: Bool
-    public var plugins: Bool
-    public var apiKeys: Bool
-
-    public init(
-        aiConfig: Bool = true,
-        serviceProviders: Bool = true,
-        actionsAndSmart: Bool = true,
-        preferences: Bool = true,
-        shortcuts: Bool = true,
-        plugins: Bool = true,
-        apiKeys: Bool = false
-    ) {
-        self.aiConfig = aiConfig
-        self.serviceProviders = serviceProviders
-        self.actionsAndSmart = actionsAndSmart
-        self.preferences = preferences
-        self.shortcuts = shortcuts
-        self.plugins = plugins
-        self.apiKeys = apiKeys
-    }
+    public var aiConfig: Bool = true
+    public var serviceProviders: Bool = true
+    public var actionsAndSmart: Bool = true
+    public var preferences: Bool = true
+    public var shortcuts: Bool = true
+    public var plugins: Bool = true
+    public var apiKeys: Bool = false
 
     public var hasAnyConfigCategory: Bool {
         aiConfig || serviceProviders || actionsAndSmart || preferences || shortcuts || plugins || apiKeys
-    }
-
-    public var enabledCoreCategoryCount: Int {
-        [aiConfig, serviceProviders, actionsAndSmart, preferences, shortcuts, plugins].filter { $0 }.count
     }
 }
 
@@ -873,13 +685,6 @@ public struct LocalAPIKeySnapshot: Sendable {
     public let expectedDestinationHost: String
     public let key: String?
     public let boundHost: String
-
-    public init(providerID: String, expectedDestinationHost: String, key: String?, boundHost: String) {
-        self.providerID = providerID
-        self.expectedDestinationHost = expectedDestinationHost
-        self.key = key
-        self.boundHost = boundHost
-    }
 }
 
 public struct ConfigSyncContext: @unchecked Sendable {
@@ -889,25 +694,7 @@ public struct ConfigSyncContext: @unchecked Sendable {
     public let localPlugins: [String: String] // pluginID -> rawSource
     public let localAPIKeys: [String: LocalAPIKeySnapshot] // providerID -> snapshot (for eligible providers)
     public let localState: CloudConfigLocalSyncState
-    public let now: Date
-
-    public init(
-        scope: ConfigSyncScope,
-        cloudEncryptionEnabled: Bool,
-        localSettings: AppSettings.PersistedData,
-        localPlugins: [String: String],
-        localAPIKeys: [String: LocalAPIKeySnapshot],
-        localState: CloudConfigLocalSyncState,
-        now: Date = Date()
-    ) {
-        self.scope = scope
-        self.cloudEncryptionEnabled = cloudEncryptionEnabled
-        self.localSettings = localSettings
-        self.localPlugins = localPlugins
-        self.localAPIKeys = localAPIKeys
-        self.localState = localState
-        self.now = now
-    }
+    public var now: Date = Date()
 }
 
 public struct PulledConfigChanges: @unchecked Sendable {
@@ -1861,8 +1648,7 @@ public enum ConfigICloudSyncEngine {
                         id: id,
                         plugin: parsed,
                         sourceSHA256: remote.sourceSHA256,
-                        updatedAt: remote.updatedAt,
-                        isUpdateToExisting: false
+                        updatedAt: remote.updatedAt
                     ))
                 }
 
@@ -1898,8 +1684,7 @@ public enum ConfigICloudSyncEngine {
                                 id: id,
                                 plugin: parsed,
                                 sourceSHA256: remote.sourceSHA256,
-                                updatedAt: remote.updatedAt,
-                                isUpdateToExisting: true
+                                updatedAt: remote.updatedAt
                             ))
                         }
                     }
@@ -2372,9 +2157,6 @@ extension AppSettings {
             for var p in (svc.translationProviders.isEmpty ? TranslationProviderConfig.defaultProviders : svc.translationProviders) {
                 let origID = canonicalID(p.id)
                 p.id = origID
-                if p.kind == .googleWeb && p.endpointURL == TranslationServiceRouter.legacyGoogleEndpoint {
-                    p.endpointURL = TranslationServiceRouter.googleEndpoint
-                }
                 if mustIsolateUnencrypted(p.id, category: "trans", dest: normalizeDestination(p.endpointURL)) {
                     let freshID = makeIsolatedID(base: p.id)
                     if activeTrans == origID { activeTrans = freshID }

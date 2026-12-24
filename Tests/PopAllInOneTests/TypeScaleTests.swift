@@ -1,6 +1,6 @@
 import XCTest
 
-/// Text and icon sizes come from one scale (DEVELOPMENT.md「字号与图标阶梯」). Without this guard,
+/// Text and icon sizes come from one scale (DEVELOPMENT.md 3.6). Without this guard,
 /// half-point sizes (10.5, 11.5, 12.5…) creep back in and neighbouring roles stop looking different.
 final class TypeScaleTests: XCTestCase {
     static let scale: Set<Double> = [10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 26, 32]

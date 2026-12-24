@@ -191,15 +191,6 @@ public enum HistoryWALOperation: Codable, Sendable {
     case upsert(entry: PersistedHistoryEntry, starred: Bool)
     case updateText(id: UUID, text: String, modifiedAt: Date)
     case updateQR(id: UUID, qr: String?, modifiedAt: Date)
-    case updateImageAfterRedaction(
-        targetID: UUID,
-        oldImageFile: String?,
-        newImageFile: String,
-        newImageHash: String?,
-        newImageSize: CGSize?,
-        newDetectedQRCode: String?,
-        redactedAt: Date
-    )
     case updateImageText(id: UUID, imageText: String, modifiedAt: Date)
     case setStarred(ids: [UUID], starred: Bool, modifiedAt: Date)
     case delete(ids: [UUID], deletedAt: Date)
@@ -228,36 +219,6 @@ public enum HistoryWALOperation: Codable, Sendable {
             if let idx = snapshot.entries.firstIndex(where: { $0.id == id }) {
                 snapshot.entries[idx].detectedQRCode = qr
                 snapshot.entries[idx].modifiedAt = max(snapshot.entries[idx].modifiedAt, modifiedAt)
-            }
-
-        case .updateImageAfterRedaction(let targetID, let oldFile, let newFile, let newHash, let newSize, let newQR, let redactedAt):
-            for idx in snapshot.entries.indices {
-                let matchesID = snapshot.entries[idx].id == targetID
-                let matchesFile = oldFile != nil && (snapshot.entries[idx].imageFile == oldFile || snapshot.entries[idx].fallbackImageFile == oldFile)
-                guard matchesID || matchesFile else { continue }
-                if let existingImg = snapshot.entries[idx].imageFile, existingImg != newFile {
-                    snapshot.entries[idx].imageFile = newFile
-                    snapshot.entries[idx].imageContentHash = newHash
-                }
-                if let existingFallback = snapshot.entries[idx].fallbackImageFile,
-                   existingFallback != newFile,
-                   matchesID || existingFallback == oldFile {
-                    snapshot.entries[idx].fallbackImageFile = newFile
-                    snapshot.entries[idx].fallbackImageContentHash = newHash
-                }
-                if snapshot.entries[idx].source == .brushOCR || snapshot.entries[idx].text != nil {
-                    snapshot.entries[idx].text = nil
-                    snapshot.entries[idx].imageFile = newFile
-                    snapshot.entries[idx].imageContentHash = newHash
-                    if snapshot.entries[idx].source == .brushOCR {
-                        snapshot.entries[idx].source = .brushLasso
-                    }
-                }
-                snapshot.entries[idx].detectedQRCode = newQR
-                snapshot.entries[idx].imageText = nil
-                if let newSize { snapshot.entries[idx].imageSize = newSize }
-                snapshot.entries[idx].redactedAt = redactedAt
-                snapshot.entries[idx].modifiedAt = max(snapshot.entries[idx].modifiedAt, redactedAt)
             }
 
         case .updateImageText(let id, let imageText, let modifiedAt):
@@ -549,11 +510,9 @@ public final class HistoryStorageEngine: @unchecked Sendable {
             // 1. Attempt primary snapshot first.
             if primaryExists {
                 switch readSnapshotFile(at: primaryURL, key: key) {
-                case .success(let snapshot, let wasEncrypted, let wasLegacyFormat):
+                case .success(let snapshot, let wasEncrypted):
                     baseSnapshot = snapshot
-                    if wasEncrypted != targetEncryptionEnabled || wasLegacyFormat {
-                        needsRewrite = true
-                    }
+                    needsRewrite = wasEncrypted != targetEncryptionEnabled
                 case .keyUnavailable:
                     // Encrypted file exists and Keychain refused: NEVER fall back, NEVER overwrite!
                     return .keyUnavailable
@@ -566,7 +525,7 @@ public final class HistoryStorageEngine: @unchecked Sendable {
             // 2. Fallback to last-known-good `.bak` when primary was missing or corrupted.
             if baseSnapshot == nil, backupExists {
                 switch readSnapshotFile(at: backupURL, key: key) {
-                case .success(let snapshot, _, _):
+                case .success(let snapshot, _):
                     baseSnapshot = snapshot
                     recoveredFromBackup = true
                     needsRewrite = true
@@ -753,7 +712,7 @@ public final class HistoryStorageEngine: @unchecked Sendable {
     // MARK: - Private I/O Helpers
 
     private enum FileDecodeOutcome {
-        case success(snapshot: PersistedHistorySnapshot, wasEncrypted: Bool, wasLegacyFormat: Bool)
+        case success(snapshot: PersistedHistorySnapshot, wasEncrypted: Bool)
         case keyUnavailable
         case corrupted
     }
@@ -767,7 +726,7 @@ public final class HistoryStorageEngine: @unchecked Sendable {
             guard let snapshot = try? JSONDecoder().decode(PersistedHistorySnapshot.self, from: opened.plaintext) else {
                 return .corrupted
             }
-            return .success(snapshot: snapshot, wasEncrypted: opened.wasEncrypted, wasLegacyFormat: opened.wasLegacyFormat)
+            return .success(snapshot: snapshot, wasEncrypted: opened.wasEncrypted)
         } catch HistoryEnvelopeError.keyUnavailable, HistoryEnvelopeError.wrongKeyOrTampered {
             return .keyUnavailable
         } catch {

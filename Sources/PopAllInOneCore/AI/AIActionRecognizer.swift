@@ -154,13 +154,7 @@ public enum AIActionRecognizer {
     private static func recognizeViaAPI(_ r: Request, provider: APIProviderConfig) async -> [String] {
         // Suspected keys and passwords are never sent automatically.
         guard SensitiveImageDetector.maskSecrets(in: r.text).count == 0 else { return [] }
-        final class Collector: @unchecked Sendable {
-            private let lock = NSLock()
-            private var text = ""
-            func append(_ s: String) { lock.withLock { if text.count < 400 { text += s } } }
-            var value: String { lock.withLock { text } }
-        }
-        let out = Collector()
+        let out = ProviderStringCollector(limit: 400)
         let message = instructions(r) + "\n\nOutput only action IDs, one per line, with no explanation.\n\n" + prompt(r)
         do {
             try await DirectAPIAIRunner.stream(provider: provider, messages: [("user", message)], imageURL: nil) { out.append($0) }

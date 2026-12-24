@@ -94,11 +94,6 @@ public struct HotKeyShortcut: Codable, Equatable, Hashable {
     public var keyCode: UInt32
     public var carbonModifiers: UInt32
 
-    public init(keyCode: UInt32, carbonModifiers: UInt32) {
-        self.keyCode = keyCode
-        self.carbonModifiers = carbonModifiers
-    }
-
     /// 全局快捷键只允许带 ⌘ / ⌥ / ⌃；仅 ⌘（或 ⇧⌘）会劫持所有应用的常用快捷键，一律拒绝。
     public var validationError: String? {
         let hasCmd = (carbonModifiers & UInt32(cmdKey)) != 0
@@ -295,7 +290,6 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 画笔类动作需要按下 / 松开两个事件。
     public var brushMode: BrushInvocationMode? {
         switch self {
         case .smartBrush: return .smart
@@ -349,36 +343,13 @@ public enum HistoryRetention: String, Codable, CaseIterable, Identifiable, Senda
 public struct AppRule: Codable, Identifiable, Equatable {
     public var bundleIdentifier: String
     public var appName: String
-    public var disableSelectionPopup: Bool
-    public var disableSimulatedCopy: Bool
+    public var disableSelectionPopup: Bool = false
+    public var disableSimulatedCopy: Bool = false
     /// No auto popup in this app, but keyboard summon still runs with the app's normal copy rules.
     /// Unlike `disableSelectionPopup` (a mute that also blocks the ⌘C fallback), this is a comfort setting, not a safety one.
-    public var shortcutOnly: Bool
+    public var shortcutOnly: Bool = false
 
     public var id: String { bundleIdentifier }
-
-    public init(
-        bundleIdentifier: String,
-        appName: String,
-        disableSelectionPopup: Bool = false,
-        disableSimulatedCopy: Bool = false,
-        shortcutOnly: Bool = false
-    ) {
-        self.bundleIdentifier = bundleIdentifier
-        self.appName = appName
-        self.disableSelectionPopup = disableSelectionPopup
-        self.disableSimulatedCopy = disableSimulatedCopy
-        self.shortcutOnly = shortcutOnly
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bundleIdentifier = try c.decode(String.self, forKey: .bundleIdentifier)
-        appName = try c.decode(String.self, forKey: .appName)
-        disableSelectionPopup = try c.decodeIfPresent(Bool.self, forKey: .disableSelectionPopup) ?? false
-        disableSimulatedCopy = try c.decodeIfPresent(Bool.self, forKey: .disableSimulatedCopy) ?? false
-        shortcutOnly = try c.decodeIfPresent(Bool.self, forKey: .shortcutOnly) ?? false
-    }
 
     public var isInert: Bool {
         !disableSelectionPopup && !disableSimulatedCopy && !shortcutOnly
@@ -426,17 +397,17 @@ public struct AppRule: Codable, Identifiable, Equatable {
         "dev.warp.Warp-Stable"
     ]
 
-    /// 旧版本曾预置进 `appRules` 的默认规则，仅用于识别并清理旧配置中用户未修改的默认项。
-    public static let defaultSensitiveAppRules: [AppRule] = [
-        AppRule(bundleIdentifier: "com.1password.1password", appName: "1Password", disableSelectionPopup: true, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.bitwarden.desktop", appName: "Bitwarden", disableSelectionPopup: true, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.apple.keychainaccess", appName: "钥匙串访问", disableSelectionPopup: true, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.apple.Passwords", appName: "密码", disableSelectionPopup: true, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.apple.Terminal", appName: "终端 (Terminal)", disableSelectionPopup: false, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.mitchellh.ghostty", appName: "Ghostty", disableSelectionPopup: false, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "com.googlecode.iterm2", appName: "iTerm2", disableSelectionPopup: false, disableSimulatedCopy: true),
-        AppRule(bundleIdentifier: "dev.warp.Warp-Stable", appName: "Warp", disableSelectionPopup: false, disableSimulatedCopy: true)
-    ]
+}
+
+extension AppRule {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleIdentifier = try c.decode(String.self, forKey: .bundleIdentifier)
+        appName = try c.decode(String.self, forKey: .appName)
+        disableSelectionPopup = try c.decodeIfPresent(Bool.self, forKey: .disableSelectionPopup) ?? false
+        disableSimulatedCopy = try c.decodeIfPresent(Bool.self, forKey: .disableSimulatedCopy) ?? false
+        shortcutOnly = try c.decodeIfPresent(Bool.self, forKey: .shortcutOnly) ?? false
+    }
 }
 
 // MARK: - Capture & Origin Verification Models
@@ -513,7 +484,7 @@ public struct SmartDetectionPreferences: Codable, Equatable {
 }
 
 public struct SelectionDiagnosticRecord: Equatable {
-    public let timestamp: Date
+    public var timestamp: Date = Date()
     public let source: CaptureSource
     public let appName: String
     public let bundleID: String
@@ -521,26 +492,6 @@ public struct SelectionDiagnosticRecord: Equatable {
     public let detectedTagSummary: String
     public let isEditable: Bool
     public let latencyMs: Int
-
-    public init(
-        timestamp: Date = Date(),
-        source: CaptureSource,
-        appName: String,
-        bundleID: String,
-        textPreview: String,
-        detectedTagSummary: String,
-        isEditable: Bool,
-        latencyMs: Int
-    ) {
-        self.timestamp = timestamp
-        self.source = source
-        self.appName = appName
-        self.bundleID = bundleID
-        self.textPreview = textPreview
-        self.detectedTagSummary = detectedTagSummary
-        self.isEditable = isEditable
-        self.latencyMs = latencyMs
-    }
 }
 
 public struct CapturePayload: Identifiable {
@@ -691,28 +642,10 @@ public struct CLIToolConfig: Codable, Identifiable, Equatable {
     public var name: String
     public var kind: CLIBuiltinKind
     public var executableNameOrPath: String
-    public var isEnabled: Bool
-    public var displayMode: CLIExecutionDisplayMode
+    public var isEnabled: Bool = true
+    public var displayMode: CLIExecutionDisplayMode = .floatingCard
     /// Custom command template for `.custom`, supporting `{{prompt}}` and `{{image_path}}`.
-    public var customCommandTemplate: String
-
-    public init(
-        id: String,
-        name: String,
-        kind: CLIBuiltinKind,
-        executableNameOrPath: String,
-        isEnabled: Bool = true,
-        displayMode: CLIExecutionDisplayMode = .floatingCard,
-        customCommandTemplate: String = ""
-    ) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.executableNameOrPath = executableNameOrPath
-        self.isEnabled = isEnabled
-        self.displayMode = displayMode
-        self.customCommandTemplate = customCommandTemplate
-    }
+    public var customCommandTemplate: String = ""
 
     public var trustBadge: AITrustBadge {
         if displayMode == .terminalSession {
@@ -785,71 +718,17 @@ public struct APIProviderConfig: Codable, Identifiable, Equatable {
     public var protocolKind: APIProtocolKind
     public var baseURL: String
     public var model: String
-    public var supportsVision: Bool
-    public var requiresAPIKey: Bool
-
-    public init(
-        id: String,
-        name: String,
-        protocolKind: APIProtocolKind,
-        baseURL: String,
-        model: String,
-        supportsVision: Bool = true,
-        requiresAPIKey: Bool = true
-    ) {
-        self.id = id
-        self.name = name
-        self.protocolKind = protocolKind
-        self.baseURL = baseURL
-        self.model = model
-        self.supportsVision = supportsVision
-        self.requiresAPIKey = requiresAPIKey
-    }
-
-    /// Earlier defaults whose service has shut the model down or announced the date. A saved connection still on one moves
-    /// to today's default. Decoding is the one place local settings, backups and iCloud all pass through.
-    private static let retiredDefaults = [
-        "api.openai": "gpt-4.1-mini", "api.anthropic": "claude-sonnet-4-0",
-        "api.gemini": "gemini-2.5-flash", "api.deepseek": "deepseek-chat"
-    ]
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        protocolKind = try c.decode(APIProtocolKind.self, forKey: .protocolKind)
-        baseURL = try c.decode(String.self, forKey: .baseURL)
-        model = try c.decode(String.self, forKey: .model)
-        supportsVision = try c.decode(Bool.self, forKey: .supportsVision)
-        requiresAPIKey = try c.decode(Bool.self, forKey: .requiresAPIKey)
-        // A gateway behind the same entry may still serve the old name, so only the service's own address counts.
-        if model == Self.retiredDefaults[id], let current = Self.defaultProviders.first(where: { $0.id == id }),
-           URL(string: baseURL)?.host == URL(string: current.baseURL)?.host {
-            model = current.model
-            supportsVision = current.supportsVision
-        }
-    }
+    public var supportsVision: Bool = true
+    public var requiresAPIKey: Bool = true
 
     /// Whether this API provider has a valid http(s) Base URL, a model name, and a matching Keychain key when required.
-    public var isConfigured: Bool {
-        guard isHTTPURLString(baseURL),
-              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
-        if !requiresAPIKey { return true }
-        return KeychainStore.hasAPIKey(for: id)
-            && KeychainStore.boundHostMismatch(for: id, destination: baseURL) == nil
-    }
+    public var isConfigured: Bool { unconfiguredReason == nil }
 
     public var displayName: String {
-        switch id {
-        case "api.ollama" where ["本地 Ollama", "Local Ollama"].contains(name):
-            return L("Local Ollama", "本地 Ollama")
-        case "api.magpie" where ["magpie 本地网关", "magpie Local Gateway"].contains(name):
-            return L("magpie Local Gateway", "magpie 本地网关")
-        default:
-            return name
-        }
+        localizedDefault(name, id: id, [
+            "api.ollama": ("Local Ollama", "本地 Ollama"),
+            "api.magpie": ("magpie Local Gateway", "magpie 本地网关")
+        ])
     }
 
     public var unconfiguredReason: String? {
@@ -1132,4 +1011,10 @@ public struct CustomPromptAction: Codable, Identifiable, Equatable {
     private static func builtin(_ id: String, _ title: String, _ symbol: String, _ instruction: String) -> CustomPromptAction {
         CustomPromptAction(id: id, title: title, symbolName: symbol, supportedKinds: [.text], promptTemplate: instruction + "\n\n{{input}}", pinToPrimaryBar: false)
     }
+}
+
+/// A built-in entry that still has its default name shows it in the app's language; a name the user gave stays.
+func localizedDefault(_ name: String, id: String, _ defaults: [String: (en: String, zh: String)]) -> String {
+    guard let known = defaults[id], name == known.en || name == known.zh else { return name }
+    return L(known.en, known.zh)
 }

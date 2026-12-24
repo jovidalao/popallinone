@@ -1,312 +1,177 @@
-# PopAllInOne Developer & AI Handoff Guide
+# PopAllInOne Development Guide
 
-This document is the primary architectural reference for engineers and AI coding agents (Claude Code, Codex, Gemini, Cursor, Antigravity) maintaining or extending **PopAllInOne**. It documents build and signing workflows, module topology, coordinate systems, state machines, localization architecture, and hard-won **macOS platform invariants that must never be regressed during refactoring**.
+Priorities, in order: staying out of the way, safety, speed, features.
 
----
+Reference for contributors and coding agents. `AGENTS.md` states the bans; this file holds the design and macOS traps behind them.
 
-## 1. Build, Test, Sign, and Hot-Restart
+## 1. Build, Test, Sign, and Logs
 
 ```bash
-# 1. Run the full automated unit, localization, and security regression suite (0 warnings required)
+# Unit, localization, and security suite (0 warnings required)
 swift test
 
-#    Translating, asking, rewriting, speech and annotating against a real app in front; takes the screen for 30 s, so only on request
+# Live flows against a real front app (takes the screen for 30s; run only on request)
 LIVE_FLOWS="$(mktemp -d)" swift test --filter LiveFlowTests
 
-# 2. Build Release .app bundle (including KubaiIcons bundle, AppIcon.icns, and lproj resources)
-#    and sign with your local Apple Development certificate
+# Website tests (Node 26, no npm packages)
+(cd web && node --test)
+
+# Release .app bundle (helpers, Sparkle, resource bundles, icons, .lproj, Shortcuts, codesign)
 ./Scripts/bundle_app.sh
 
-# 3. Hot-restart the running menu bar app while preserving macOS TCC permissions
+# Hot-restart keeping TCC grants
 killall PopAllInOne 2>/dev/null || true
 open dist/PopAllInOne.app
 
-# 4. Stream structured runtime logs (in zsh, `log` is a shell builtin, so invoke /usr/bin/log explicitly)
+# Runtime logs (`log` is a zsh builtin, so call /usr/bin/log explicitly)
 /usr/bin/log stream --level debug --predicate 'subsystem == "com.popallinone.app"'
 ```
 
-> **Mandatory Code-Signing Invariant (Never revert to `codesign -s -`)**:
-> `Scripts/bundle_app.sh` automatically locates an `Apple Development` identity in the local Keychain to sign `dist/PopAllInOne.app` under bundle identifier `com.popallinone.app`. When signed with a stable developer certificate, macOS TCC (`Accessibility` and `Screen Recording`) binds permissions to the Designated Requirement, so rebuilds keep their grants. Reverting to ad-hoc signing (`codesign -s -`) changes the CDHash on every build and silently invalidates TCC permissions.
+`Scripts/bundle_app.sh` signs `dist/PopAllInOne.app` (`com.popallinone.app`) with a local `Apple Development` certificate, or `Developer ID Application` when `DISTRIBUTION=1` is set in `release.yml`. Real signing binds Accessibility and Screen Recording grants to the designated requirement; ad-hoc signing (`codesign -s -`) changes the CDHash every build and drops them. Newcomer build steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
----
+## 2. Repository Layout
 
-## 2. Repository Layout & Module Map
+`Package.swift` targets `macOS 14.0+`, with SwiftUI `.glassEffect` on `macOS 26+`. On Linux it builds only `paio` for `web/`.
 
-The project uses Swift Package Manager (`Package.swift`) targeting `macOS 14.0+` (with native SwiftUI `.glassEffect` **Liquid Glass** enabled on `macOS 26+` via `@available(macOS 26.0, *)`):
+| Folder / Module | Responsibility |
+| --- | --- |
+| `Sources/PopAllInOne/` | App entry (`PopAllInOneApp.swift`), menu bar popover, `popallinone://` router, Shortcuts (`ShortcutIntents.swift`) |
+| `Sources/PopAllInOneCore/Coordinator/` | `AppCoordinator.swift`: selection flow, smart slot, panels, toasts, replacement |
+| `Sources/PopAllInOneCore/Models/` | `CoreModels.swift`: enums, `AppShortcutAction`, `AppRule`, `CapturePayload`, configs |
+| `Sources/PopAllInOneCore/Actions/` | Built-in actions (`ActionModels.swift`), text transforms, `SpellingSuggestion`, `RewriteReview` |
+| `Sources/PopAllInOneCore/Storage/` | Settings JSON, Keychain, encrypted WAL history, `RecentCapturesStore`, iCloud sync (`ConfigICloudSyncEngine`, `HistoryICloudSyncEngine`) |
+| `Sources/PopAllInOneCore/Services/` | Input/AX monitors, hotkeys, shell PATH, provider routers (OCR, translation, search, TTS, notes, `Defuddle/` web clipping), detectors, `AgentAccess`, `ShortcutActions`, Sparkle updater |
+| `Sources/PopAllInOneCore/Brush/` | Screen Brush overlay, stroke classifier, `StrokeTextPicker`, Vision client/OCR, `SensitiveImageDetector` |
+| `Sources/PopAllInOneCore/AI/` | Smart-slot intent recognizer and AI runners (Desktop App, CLI, SSE API) |
+| `Sources/PopAllInOneCore/Plugins/` | Plugin store/runner (`PluginEngine.swift`), `PluginSandbox.swift`, directory install/updates (`PluginDirectory.swift`), `PluginGuide*.md` |
+| `Sources/PopAllInOneCore/UI/Theme/` | Design tokens and Markdown (`PopDesignSystem.swift`), surfaces (`NativeGlassStyling.swift`), motion (`WindowMotion.swift`) |
+| `Sources/PopAllInOneCore/UI/Panels/` | Action Bar and cards (`CapsuleAndCardsViews.swift`, holds `ImageAnnotationRenderer`), `BarPlacement.swift`, `ChannelHoverMenu.swift`, translation, ask, search, speech, annotation, history, streaming, agent prompt, plugin review (`PluginReviewWindow.swift`) |
+| `Sources/PopAllInOneCore/UI/Settings/` | Frameless 10-tab Settings (`SettingsWindow.swift`), `GestureStage.swift`, iCloud sync card, Plugin Workshop, provider hub |
+| `Sources/PopAllInOneCore/UI/MenuBar/`, `Icons/`, `Onboarding/` | Menu bar popover, `PopIconView.swift`, welcome guide |
+| `Sources/PopAllInOneVisionWire/` | Foundation-only Vision wire format (`VisionHelperWire.swift`) so `PopAllInOneCore` never links `Vision.framework` |
+| `Sources/PopAllInOneVision/`, `PopAllInOneVisionHelper/` | Apple Vision runner and short-lived helper binary in `Contents/MacOS/` (see 3.4) |
+| `Sources/PopAllInOneAgentWire/`, `PopAgentTool/` | Shared i18n (`Localization.swift`), agent schemas/socket (`AgentWire.swift`), `popagent` MCP/CLI helper in `Contents/MacOS/` (see 3.7) |
+| `Sources/PopAllInOnePluginKit/`, `PopPluginTool/` | Foundation-only `.paio` format (`PluginFormat.swift`, `PluginContentType`), linter and Ed25519 signing (`PluginSecurity.swift`), `paio` CLI; also builds on Linux (see 3.10) |
+| `Vendor/kubai-icons-swift/` | Cut-down KubaiIcons 0.24.2: static outline icons only, `KubaiLineIcon.swift`, memory-mapped `Resources/line.json` shared with `web/html.js` |
+| `Plugins/`, `Tests/PopAllInOneTests/` | Official `.paio` plugins (tested in the real sandbox by `OfficialPluginTests`) and XCTest suite |
+| `Scripts/`, `Resources/`, `.github/workflows/` | `bundle_app.sh`, `make_dmg.sh`, icon generators, release secret scripts, `PopAllInOne.entitlements`, `ci.yml`, `release.yml` |
+| `web/` | `popallin.one` site, plugin directory, and review app: Node 26, no npm packages, no build step (see 3.10, `web/README.md`) |
 
-```text
-PopAllInOne/
-├── Package.swift                  # SwiftPM manifest: PopAllInOneCore, PopAllInOne app, paio CLI, popagent MCP/CLI, VisionHelper, tests
-├── PLAN.md                        # Product specification and interaction baseline
-├── DEVELOPMENT.md                 # This architecture and engineering handoff guide
-├── AGENTS.md                      # Hard engineering constraints for coding agents
-├── PLUGIN_REVIEW.md               # Maintainer guide for reviewing, signing, and publishing plugins
-├── README.md                      # Primary English README
-├── README.zh-CN.md                # Simplified Chinese README
-├── Scripts/
-│   ├── bundle_app.sh              # Release build, KubaiIcons bundle copy, AppIcon/PluginIcon.icns, en/zh-Hans lproj, Apple Development codesign
-│   ├── generate_app_icon.swift    # Native CoreGraphics + iconutil multi-resolution macOS squircle icon generator
-│   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download (window layout in Resources/dmg)
-│   ├── setup_release_secrets.sh   # Maintainer, once: checks and stores the Developer ID certificate and notarization key on GitHub
-│   └── generate_plugin_icon.swift # Native CoreGraphics + iconutil .paio document icon generator
-├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox
-├── web/                           # popallin.one: home page, plugin directory, submissions and review (see 3.10, web/README.md)
-├── .github/workflows/             # ci.yml (app, website, plugins) and release.yml (tag v* -> signed, notarized DMG)
-├── Vendor/kubai-icons-swift/      # Vendored KubaiIcons 0.24.2 with lazy on-demand JSON decoding (see 3.6)
-├── Resources/
-│   ├── AppIcon.png                # Source artwork (>= 1024px transparent square; padding and shadow added at build time)
-│   └── AppIcon.icns               # 16px-1024px @2x native macOS app icon
-├── Sources/
-│   ├── PopAllInOneAgentWire/
-│   │   ├── Localization.swift     # Shared i18n runtime: AppLanguage, ResolvedLanguage, PopLocalization (@TaskLocal override), L(_:_:)
-│   │   └── AgentWire.swift        # Shared wire types for App & popagent: capabilities, tool schemas, agent rules, Unix domain socket framing
-│   ├── PopAllInOnePluginKit/      # `.paio` format, publishing checks, signature. Foundation only: also compiled for Linux (see 3.10)
-│   │   ├── PluginFormat.swift     # `paio 1` parser/serializer, legacy `# popclip` importer, scheme blocker
-│   │   └── PluginSecurity.swift   # Capability summaries, PluginSignature (Ed25519), PluginLinter
-│   ├── PopAgentTool/main.swift    # `popagent`: stdio MCP server + CLI helper bundled inside Contents/MacOS (see 3.7)
-│   ├── PopPluginTool/main.swift   # `paio`: plugin linter (`check`), Ed25519 key generator (`keygen`), and signer (`sign`)
-│   ├── PopAllInOneVision/         # Wire protocol and prewarm renderer shared with PopAllInOneVisionHelper
-│   ├── PopAllInOneVisionHelper/   # Short-lived child executable running Apple Vision models out-of-process (see 3.4)
-│   ├── PopAllInOne/
-│   │   └── PopAllInOneApp.swift   # @main entry, NSStatusBar item, NSPopover, popallinone:// URL router, frontmost external app tracker
-│   └── PopAllInOneCore/
-│       ├── Models/
-│       │   └── CoreModels.swift   # Global enums (appearance presets, anchors, shortcuts, SmartDetectionPreferences, CapturePayload, AI configs)
-│       ├── Actions/
-│       │   ├── ActionModels.swift        # ActionDescriptor, icon resolution (Kubai / SF Symbols / monogram), built-in action catalog
-│       │   └── TextTransformations.swift # Case conversions, CJK spacing, Simplified/Traditional Chinese, sorting, wrapping, word/char stats
-│       ├── Storage/
-│       │   ├── AppSettings.swift              # Backward-compatible JSON persistence, language state, provider configs, safe backup export/import
-│       │   ├── KeychainStore.swift            # macOS Keychain wrapper (host-bound API keys, local HistoryIndexKey, iCloud sync DEK)
-│       │   ├── HistoryCrypto.swift            # Authenticated envelopes (PAIOHIST AES-256-GCM+LZFSE / PAIOPLN1), PBKDF2 wrapping, image encryption
-│       │   ├── HistoryStorageEngine.swift     # Dedicated serial I/O queue: frame-level WAL (F_BARRIERFSYNC), atomic snapshots, .bak recovery
-│       │   ├── HistoryICloudSyncEngine.swift  # Incremental iCloud history sync (CloudSync/ & legacy HistorySync/, CAS image dedup, tombstones)
-│       │   ├── ConfigICloudSyncEngine.swift   # Sectioned iCloud settings sync (7 modules, plugin review queue, E2EE-only host-bound API keys)
-│       │   ├── CloudSyncManager.swift         # Unified multi-device iCloud coordinator (loop prevention, first-sync merge guard, passphrase unlock)
-│       │   └── RecentCapturesStore.swift      # History controller: retention, encryption (on by default), bilingual search index, on-device image text index
-│       ├── Services/
-│       │   ├── PermissionManager.swift        # Progressive Accessibility and Screen Recording permission checks and prompts
-│       │   ├── GlobalInputMonitor.swift       # NSEvent global + local mouse monitors with trackpad momentum & micro-jitter filtering
-│       │   ├── AXService.swift                # Off-main-thread serial AX queue (150ms timeout), 3-tier selection extractor, SafeTextReplacer
-│       │   ├── HotKeyManager.swift            # Carbon global hotkeys (conflict detection, system shortcut checks, recording suspension)
-│       │   ├── LoginShellPathResolver.swift   # Async `zsh +o monitor -ilc` PATH resolver (~0.2s without SIGTTOU hangs)
-│       │   ├── AppleTranslation.swift         # Built-in offline translator (macOS 26+) and its language download prompt
-│       │   ├── ImageTranslation.swift         # Translation drawn over a screenshot: paragraphs from OCR lines, sampled colors, fitted text
-│       │   ├── ServiceProviders.swift         # Customizable routers: OCR, Translation, Search, Custom Desktop AI, TTS, deadlock-free CLI runner
-│       │   ├── NoteIntegrationService.swift   # Notes targets: Apple Notes (parameterized JXA), Obsidian, Notion REST API (2025-09-03, data sources, image upload), Logseq, Bear, Local Markdown
-│       │   ├── WebClipService.swift           # Loads a page off screen and runs the bundled Defuddle (Services/Defuddle) in an isolated JS world: article as Markdown for URL note saves
-│       │   ├── AgentAccess.swift              # App-side Unix socket server for external AI agents: per-call permission checks, redaction, audit log
-│       │   ├── AgentSetup.swift               # Installs shared Agent Skill (~/.agents/skills/popallinone) and updates project AGENTS.md blocks
-│       │   ├── SmartContentDetector.swift     # 16+ local offline semantic detectors (URLs, JSON, JWT, timestamps, math, cron, code/errors, etc.)
-│       │   ├── EntityDetector.swift           # Dates, addresses, flights, parcels, units via DataDetection (macOS 26+), with the limits that keep it quiet
-│       │   ├── ShortcutActions.swift          # What the Shortcuts actions do (declared in Sources/PopAllInOne/ShortcutIntents.swift)
-│       │   └── AppUpdater.swift               # Sparkle; active only in published builds that carry the public key
-│       ├── Brush/
-│       │   ├── StrokeClassifier.swift         # Real-time geometric stroke classifier (highlight/underline vs closed/semi-closed circle lasso)
-│       │   ├── BrushOverlayController.swift   # Single-press Screen Brush overlay, edge glow, smooth Bezier stardust trail, settlement scan animation
-│       │   ├── VisionHelperClient.swift       # Subprocess client for PopAllInOneVisionHelper (prewarmed stdin/stdout BGRA frame IPC)
-│       │   ├── StrokeTextPicker.swift         # Which words a highlighter stroke means: lines first, then whole words; dragging an end by character
-│       │   ├── VisionOCRService.swift         # Reads the lines around a stroke, cuts picked text out for other services, QR detection
-│       │   └── SensitiveImageDetector.swift   # Two-pass OCR (Chinese, then English) + face + barcode + NSDataDetector scanner for secrets, recovery phrases, OTPs, IDs, passports, plates, addresses, bank cards and accounts
-│       ├── AI/
-│       │   ├── AIActionRecognizer.swift       # Optional non-blocking intent recognizer for the Smart slot (secret-guarded)
-│       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)
-│       ├── Plugins/
-│       │   ├── PluginEngine.swift             # PluginStore, matching, 30s script runner
-│       │   ├── PluginDirectory.swift          # One-click install from popallin.one, and update notices (see 3.10)
-│       │   ├── PluginPackageIO.swift          # `.paio` file I/O (64 KB cap, quarantine check, semver check, localized starter templates)
-│       │   ├── PluginSecurity.swift           # PluginSandbox (`sandbox-exec`)
-│       │   ├── PluginGuide.md                 # Primary English Plugin Developer Guide (bundled resource + external AI spec)
-│       │   └── PluginGuide.zh-Hans.md         # Localized Simplified Chinese Plugin Developer Guide (bundled resource)
-│       ├── Coordinator/
-│       │   └── AppCoordinator.swift           # Central orchestrator: selection flows, smart slot ranking, panels, toasts, and safe replacement
-│       └── UI/
-│           ├── Icons/PopIconView.swift              # Static monochrome KubaiIcons bridge (`isActive` always false) + SF Symbol passthrough
-│           ├── Theme/PopDesignSystem.swift          # Design tokens, typography scale, custom button/toggle styles, Markdown renderer
-│           ├── Theme/NativeGlassStyling.swift       # Surface modifiers (macOS 26+ Liquid Glass / material fallback, System / Light / Dark)
-│           ├── Theme/WindowMotion.swift             # How windows and pages come and go: `FadingPanel`, `PageEntrance`
-│           ├── Theme/ChannelHoverMenu.swift         # Hover-triggered native NSMenu switcher for AI, Search, and Notes action buttons
-│           ├── Panels/CapsuleAndCardsViews.swift    # Action Bar, OCR refinement popover, redactable screenshot card, Toast HUD
-│           ├── Panels/BarPlacement.swift            # Where the Action Bar comes up: user placement, avoiding an app's own selection popup
-│           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (language pair, editable original, other engines below) + the strip of Translate and Replace
-│           ├── Panels/AskQuestionPanel.swift        # One question about the selection and the AI it goes to
-│           ├── Panels/SpeechStrip.swift             # Pause, speed and stop while something is read aloud
-│           ├── Panels/ImageAnnotationEditor.swift   # Annotating and redacting a screenshot, in a window of its own
-│           ├── Panels/PinnedImageWindow.swift       # Floating always-on-top reference image window (drag, scroll-zoom, ghost opacity)
-│           ├── Panels/CaptureHistoryView.swift      # Standalone History panel (`⌥H`): search (including image OCR text), filters, batch actions
-│           ├── Panels/StreamingResultPanel.swift    # Multi-turn streaming Markdown panel (generation-ID isolation, code copy, safe replace)
-│           ├── Panels/AgentCapturePrompt.swift      # Top/bottom banner prompting the user to approve or decline an AI agent screen capture
-│           ├── MenuBar/MenuBarPopoverView.swift     # Status bar popover (master toggle, Screen Brush, pause, mute current app, latest capture)
-│           ├── Onboarding/OnboardingFlow.swift      # Welcome guide: access, select, brush, AI, finish. Its practice text and picture are real targets
-│           ├── Onboarding/OnboardingWindow.swift    # Mandatory sequential plugin source review window
-│           └── Settings/
-│               ├── SettingsWindow.swift             # Custom frameless 9-tab Settings window (with ⌘F bilingual settings search & language picker)
-│               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings
-│               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, starter templates, Form/Code studio, Test dock, guide sheet
-│               ├── ShortcutsAndHistorySettingsTabs.swift # Shortcuts recorder tab & History retention/encryption tab
-│               ├── AgentAccessSettingsTab.swift     # AI Agents tab: master switch, capabilities, skill installer, AGENTS.md writer, request log
-│               ├── ActionInlineEditors.swift        # Expandable inline editors for Ask AI and Save to Notes inside the Action Bar tab
-│               └── ServiceProvidersSettingsView.swift # 6-category provider hub (OCR, Translation, Search, AI Connections, Speech, Notes)
-└── Tests/
-    └── PopAllInOneTests/              # XCTest suite covering security boundaries, sync, Vision helper, UI type scale, plugins, and i18n
-```
+## 3. Architecture and macOS Invariants
 
----
+### 3.1 Global Mouse Monitoring
 
-## 3. Core Architecture & Non-Negotiable macOS Invariants
+- **No `.listenOnly` `CGEventTap` with `.keyDown`**: Before permissions are granted on macOS 15+, a `.listenOnly` tap returns a dead Mach port left `enabled=false` by WindowServer instead of `nil`. Including `.keyDown` also triggers Input Monitoring TCC checks, breaking selection even after Accessibility is granted.
+- **Mouse monitors (`GlobalInputMonitor.swift`)**: Use `NSEvent.addGlobalMonitorForEvents` and `addLocalMonitorForEvents` for mouse and scroll events. They need no Input Monitoring permission, work from launch, and never time out in WindowServer. Local monitoring covers our own ordinary windows; `isPointInsideIgnoredPopWindow` skips floating panels and Settings.
+- **Key dismiss**: Attach `.keyDown` in `refreshKeyMonitorIfTrusted()` only after `AXIsProcessTrusted()` is true. `handleGlobalKeyDown` skips our own synthetic keys (`eventSourceUnixProcessID == getpid()`) so a `⌘C` fallback does not cancel its own capture.
 
-### 3.1 Global Mouse Monitoring: Why `NSEvent` Instead of `.listenOnly` `CGEventTap`
+### 3.2 Accessibility Extraction
 
-- **The macOS Pitfall**: On modern macOS (`macOS 15` through `macOS 27`), calling `CGEvent.tapCreate(..., options: .listenOnly, eventsOfInterest: mouse | keyDown)` before permissions are granted does **not** return `nil`. Instead, it returns a dead Mach port whose tap stays `enabled=false` inside WindowServer. Worse, including `.keyDown` in a `.listenOnly` tap subjects it to **Input Monitoring** TCC checks, leaving mouse selection broken even after the user grants Accessibility.
-- **Required Design** (`GlobalInputMonitor.swift`):
-  - Mouse events (`leftMouseDown`, `leftMouseDragged`, `leftMouseUp`, `rightMouseDown`, `scrollWheel`) must use `NSEvent.addGlobalMonitorForEvents` + `NSEvent.addLocalMonitorForEvents`. AppKit mouse monitors require zero Input Monitoring permission, activate at launch millisecond zero, and are never disabled by WindowServer timeouts.
-  - The local monitor lets users test text selection directly inside the Onboarding sandbox while ignoring clicks inside floating panels and Settings (`isPointInsideIgnoredPopWindow`).
-  - The `.keyDown` monitor (used only to dismiss the Action Bar when typing begins) is attached separately via `refreshKeyMonitorIfTrusted()` once `AXIsProcessTrusted()` is true. `handleGlobalKeyDown` skips synthetic keystrokes originating from our own process (`eventSourceUnixProcessID == getpid()`) so simulated `⌘C` fallback does not dismiss its own capture.
+- **Serial queue and timeout (`AXService.swift`)**: Run all `AXUIElement` calls on `com.popallinone.ax.serial` with `AXUIElementSetMessagingTimeout` (`0.15s`) so a stopped (`SIGSTOP`) app never blocks the main thread.
+- **Never query our own process via AX (`copyElement`, `ownWindowPayload`)**: HIServices answers self-requests on the calling thread, running SwiftUI accessibility off the main thread and crashing or deadlocking. Target the underlying app when our window covers the point; read our own windows on the main thread via `readOwnWindowSelection()`.
+- **Never reject `"AXWindow"` or `"AXToolbar"`**: Keep `rejectedInteractiveControlRoles` limited to scrollbars, sliders, splitters, menus, and window buttons. Unawakened Chromium/Electron apps and edge drags report `"AXWindow"`, which would abort before wakeup or fallback.
+- **Bounds and scroll filter**: `mouseDown` snapshots window bounds off the main thread via `CGWindowListCopyWindowInfo`, avoiding AX IPC. `GlobalInputMonitor` filters trackpad `momentumPhase` and micro-scroll jitter on release.
+- **Tier 1 (direct AX)**: Walk `kAXParentAttribute` from hit, mouse-down hit, and focus to read `kAXSelectedTextAttribute`, `kAXSelectedTextRange(s)` + `kAXStringForRangeParameterizedAttribute`, and WebKit `AXSelectedTextMarkerRange` + `AXStringForTextMarkerRange`.
+- **Tier 2 (Electron/CEF wakeup)**: Set `AXManualAccessibility = true` on Electron/CEF apps, then re-run `AXUIElementCopyElementAtPosition` to hit the materialized DOM node.
+- **Tier 3 (guarded `⌘C` / `AXPress` fallback)**: Never skip Tier 3 on a stale `kAXEnabledAttribute == false` on an unopened Edit > Copy item. Block it in secure fields, terminals, password managers, remote/VM clients (`remoteOrVMBundlePrefixes`), `ConcealedType` or remote clipboards, and snapshots over 16 MB. Send `⌘C` via `CGEventSource(stateID: .privateState)` and restore the snapshot tagged `AutoGeneratedType` and `TransientType`. For late writes (up to 1s after the 216ms poll), `watchForLateCopy` restores the clipboard unless the user clicked or typed.
 
-### 3.2 Three-Tier Accessibility Extraction & the `"AXWindow"` Role Trap
+### 3.3 Safe In-Place Replacement
 
-- **The macOS Pitfall**: Unawakened Chromium/Electron apps (VS Code, Cursor, Chrome, WeChat) and selections where the cursor releases slightly outside a text view report `"AXWindow"` for both `AXUIElementCopyElementAtPosition` and `kAXFocusedUIElementAttribute`. Adding `"AXWindow"` or `"AXToolbar"` to `rejectedInteractiveControlRoles` aborts extraction on line 1 before Electron wakeup or `⌘C` fallback can run.
-- **Required Design** (`AXService.swift`):
-  - **Dedicated background serial queue + `150ms` timeout**: Every `AXUIElement` call runs on `com.popallinone.ax.serial` with `AXUIElementSetMessagingTimeout(elem, 0.15)` so a frozen (`SIGSTOP`) target app never blocks the main thread.
-  - **Surgical control filtering**: `rejectedInteractiveControlRoles` rejects only `AXScrollBar`, `AXSlider`, `AXSplitter`, menu bars, and window control subroles. **Never add `"AXWindow"` or `"AXToolbar"`.**
-  - **Three-tier extraction pipeline**:
-    1. **Non-blocking window displacement snapshot**: `mouseDown` records top-level window bounds off-main-thread via `CGWindowListCopyWindowInfo` (~1.7 ms, zero cross-process AX IPC contention), while `GlobalInputMonitor` filters trackpad momentum scrolling (`momentumPhase != []`) and micro-scroll jitter on release.
-    2. **Tier 1 (Zero-clipboard direct AX read)**: Walks `kAXParentAttribute` from `hitElement`, `downHitElement`, and `focusedElement` (discovering `AXWebArea`, `AXTextArea`, `AXDocument`), probing `kAXSelectedTextAttribute`, `kAXSelectedTextRange(s)` + `kAXStringForRangeParameterizedAttribute` (PDFKit/custom views), and WebKit `AXSelectedTextMarkerRange` + `AXStringForTextMarkerRange` (Safari/Mail/Notes cross-DOM selections).
-    3. **Tier 2 (Electron/CEF wakeup + re-hit)**: Detects `Electron Framework.framework` and CEF bundles automatically, sets `AXManualAccessibility = true` on the app element, and **re-runs `AXUIElementCopyElementAtPosition`** so the newly materialized DOM node is hit.
-    4. **Tier 3 (Guarded `⌘C` + `AXPress` fallback)**: Never reject Tier 3 based on a stale `kAXEnabledAttribute == false` on an unopened Edit > Copy menu item. After verifying the target is not a secure password field, terminal, password manager, remote desktop/VM client (`remoteOrVMBundlePrefixes`), or `ConcealedType` clipboard, sends `⌘C` via `CGEventSource(stateID: .privateState)` and restores the previous pasteboard snapshot tagged with `AutoGeneratedType` and `TransientType`. If the target app writes late (up to 1s after the 216ms wait), `watchForLateCopy` restores the snapshot unless the user clicked or typed in the meantime. Snapshots over 16 MB are never borrowed.
+- **Origin check (`AXService.shared.safelyReplaceOriginalSelection(token:with:)`)**: Every selection stores a `SelectionOriginToken` (`pid`, focused `AXUIElement`, `selectedRange`, `originalText`). Replacement checks on the AX queue that focused element, range, and `kAXSelectedTextAttribute` match, then writes via `AXUIElementSetAttributeValue`.
+- **No blind `⌘V`**: If direct write is unsupported, synthesize `⌘V` only when the source PID is still frontmost and focused element, range, and text match. Otherwise copy to the clipboard and show a manual-paste toast.
+- **In-place AI (`rewriteInPlace`, `translateAndReplace`)**: Offered only for editable selections and in-app AI routes. If `RewriteReview.factChanges` finds added or dropped numbers, dates, or links, or the input holds a secret, open the result panel instead of writing back unseen.
+- **Spelling, formatted copy, and website rules**: `SpellingSuggestion` stays silent unless sure (lowercase ASCII words, wrong in `en`/`en_GB` and user languages, never in editors or terminals). `AXService.copyKeepingFormat` sends a real `⌘C` and keeps it only if the text matches; otherwise it writes plain text. Website rules use `AppRule` id `website:<host>`, and the browser URL is read only when at least one website rule exists.
 
-### 3.3 Cross-Window Writeback Protection (`SafeTextReplacer`)
+### 3.4 Screen Brush, Vision Helper, and Coordinates
 
-- Every selection records a `SelectionOriginToken` (`pid`, focused `AXUIElement`, `selectedRange`, `originalText`).
-- When replacing original text (`AXService.shared.safelyReplaceOriginalSelection(token:with:)`):
-  1. First verifies on the AX queue that `kAXSelectedTextAttribute` still matches `originalText` and writes directly via `AXUIElementSetAttributeValue` without changing focus or touching the clipboard.
-  2. If direct AX write is unsupported, verifies that the original process is **still frontmost**, the focused element has not changed, and the selected text still matches before synthesizing `⌘V`. **If focus moved to any other window or field, `⌘V` is strictly forbidden**; PopAllInOne copies the result to the clipboard and shows a toast prompting manual paste.
+- **Carbon hotkeys (`HotKeyManager.swift`)**: Bind to `GetEventDispatcherTarget()`, not `GetApplicationEventTarget()`, so hotkeys fire for a background `.accessory` app without typing Option characters. Only three shortcuts have defaults: `⌥S` (Screen Brush), `⌥⌘P` (Show Action Bar), and `⌥H` (Toggle History). "Circle Screenshot" (`forceScreenshot`) and "Highlight Text" (`forceOCR`) have none until the user sets one.
+- **`CGPreflightScreenCaptureAccess()` cache trap**: macOS caches `false` per process even after Screen Recording is enabled. `BrushOverlayController.beginBrushSession` never blocks on it; it shows the overlay and queries `SCShareableContent.excludingDesktopWindows` live (excluding our floating windows), prompting only on error.
+- **A stroke in progress**: Once the mouse button is down, releasing the hotkey does not cancel; lifting the button ends the stroke. `Esc`, a right click or `⌥S` again cancels before drawing. A highlight that finds no text becomes a screenshot card of that area.
+- **Four coordinate systems**:
+  1. AppKit screen: bottom-left of primary display, Y up.
+  2. Quartz / `CGEvent` / `AXBounds`: top-left of primary display, Y down (`cgY = primaryHeight - appKitY`; rects: `appKitY = primaryHeight - cgRect.origin.y - cgRect.height`).
+  3. `ScreenCaptureKit` `CGImage` pixels: top-left of captured display, scaled by `backingScaleFactor` (`px = vx * scaleX`, `py = (screen.height - vy) * scaleY`).
+  4. Apple `Vision` normalized `[0, 1]`: bottom-left of input ROI (`x = box.minX * roiW`, `y = (1.0 - box.maxY) * roiH`).
+- **Out-of-process Vision (`PopAllInOneVisionHelper`)**: Running Vision in the main process pins 60 to 100 MB of Espresso weights permanently, and sharing `com.apple.e5rt.e5bundlecache` across two binaries triggers repeated recompiles. Never `import Vision` in `PopAllInOneCore`. `VisionHelperClient` pipes JSON header + raw BGRA to `stdin` and reads JSON from `stdout`; the helper exits after one request. `dropPrewarmed()` closes `stdin` instead of `SIGKILL` so a first-run compile can finish.
+- **One-time model compile**: macOS compiles each text model variant (language correction on/off, tables) once per build and OS version. Overlapping compiles fail with `CRImageReaderError` even across processes, so `VisionHelperClient` serializes each variant behind `firstRun` until it works once, and `compileModels` runs them 3s after launch. Because the cache is keyed by executable name, running tests from two checkouts at once evicts each other's cache.
+- **Tables**: `recognizeAllText(tables: true)` (macOS 26+) runs `RecognizeDocumentsRequest` after `VNRecognizeTextRequest`, never concurrently. Only its tables replace overlapping lines (tab-separated rows); `automaticallyDetectLanguage` stays `false` because detection misreads `¥` and `"` in mixed CJK/English tables.
+- **Stroke picking (`StrokeTextPicker`)**: Choose lines first, then words; never grab every character near the brush, which pulls in adjacent lines. Between two lines, pick the upper one (underline). Latin snaps to words and splits Vision's word boxes by glyph width; CJK goes by character. Change picking rules only with `BrushIntentTests`.
+- **Live reading and cloud OCR (`VisionOCRService.swift`)**: Keep `readingRegion` bounded because Vision drops lines in strips wider than ~2000 pt. Upscale 2x on non-Retina displays so small lines are not missed. Cloud OCR receives only `cutOut` of the picked rects.
 
-- **Rewrite in place** (`rewriteInPlace`, `translateAndReplace`) is offered only for an editable selection and an AI that answers in the app. A result that lost or added a number, date or link, and a text with a secret in it, opens the answer window instead of being written back.
-- **Spelling** (`SpellingSuggestion`) must stay silent when unsure: lowercase words only, wrong in every English and in the user's languages, never in code editors or terminals.
-- **Copy** sends the app its own `⌘C` and keeps the result only if its text is the selection (`AXService.copyKeepingFormat`); otherwise the clipboard gets the plain text as before.
-- **Website rules** are `AppRule`s with the id `website:<host>`, so saving, sync and backup need nothing extra. The page address is read only while at least one such rule exists.
+### 3.5 Shell PATH, AI Routes, Plugins, and Redaction
 
-### 3.4 Screen Brush, ScreenCaptureKit Caching, Vision Helper Isolation, and Coordinate Systems
+- **Shell PATH (`LoginShellPathResolver.swift`)**: Background `zsh -ilc` hangs on `SIGTTOU` fighting over terminal job control. Always pass `+o monitor` and `DISABLE_AUTO_UPDATE=true`.
+- **AI routing and desktop handoff**: `AppSettings.defaultAIRoute` treats "CLI first" as a preference and falls back to API or an installed desktop AI app without warning. Local loopback models need no key and stay out of automatic fallback (`isUnchosenLocalModel`). `DesktopAppAIRunner` uses the clipboard, keeps the fixed delay after `⌘N` (polling immediately hits the old chat box), and restores the clipboard (`restoreClipboard`) unless manual `⌘V` is needed or the clipboard changed.
+- **CLI isolation (`AIRunners.swift`)**: Pipe prompts on `stdin` (`CLIAIRunner.promptStdin`), never trailing `argv`, because variadic flags (`--tools`, `--allowedTools`, `-i`) swallow positional arguments. `claude` runs in an empty temp dir (`PopAllInOneCLIRun_<UUID>`) with `claude -p --restricted --tools ""` (or `--tools Read --allowedTools Read` with only `capture.png` for vision). `codex` runs `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --json -s read-only -o <file> [-i capture.png]`.
+- **Plugin install gates**: Child processes inherit PopAllInOne's TCC grants, so `PluginParser.parseForSelectionInstall` blocks selection install of script plugins (`shell`, `python`, `applescript`, `javascript`) and opens them in Plugins. Every plugin from any source must pass `PluginReviewWindowController` with full source and capability summary before saving.
+- **Plugin sandbox**: Script plugins run in `$TMPDIR/PopPluginExec_<UUID>/` (30s timeout, 1 MB cap) via `PluginSandbox.wrap` (`Sources/PopAllInOneCore/Plugins/PluginSandbox.swift`, `/usr/bin/sandbox-exec`). Default deny opens only declared `network` (IP + `mDNSResponder`, no Unix sockets) or `files` (user-visible folders and `/Volumes`, never dotfiles or `~/Library`). Only user-approved `permissions: full` runs unsandboxed.
+- **Signatures and backup import**: `PluginSignature.officialPublicKeys` (`Sources/PopAllInOnePluginKit/PluginSecurity.swift`) verifies `--- signature <base64 Ed25519>` offline; invalid signatures fail in `PluginPackageIO.parse` and `PluginStore.saveApprovedPlugin`. `AppSettings.applyImportedSettings` disables all CLI providers and re-keys Keychain credential IDs whenever a provider's host changed.
+- **Fail-closed redaction**: `ImageAnnotationRenderer.render` (`UI/Panels/CapsuleAndCardsViews.swift`) throws on any CoreImage filter or context error and never returns an unredacted image. While `ImageAnnotationEditor` is open, `RecentCapturesStore.redactionEditingURL` locks the card against drag, export, sync, and `popagent`. Draw mosaics before opaque masks: mosaics sample the original image and would expose covered pixels if drawn later.
 
-- **Carbon Hotkey Target**: `HotKeyManager.swift` binds to `GetEventDispatcherTarget()` rather than `GetApplicationEventTarget()` so `⌥S` / `⌥⇧S` / `⌥⌘S` fire reliably while running as a background `.accessory` app without typing `ß`.
-- **`CGPreflightScreenCaptureAccess()` Cache Pitfall**: macOS caches `false` inside a running process even after the user enables Screen Recording in System Settings. `BrushOverlayController.beginBrushSession` never blocks on `CGPreflightScreenCaptureAccess()`; it presents the stroke overlay immediately and queries `SCShareableContent.excludingDesktopWindows` live (filtering out `owningApplication?.processID == selfPID`), prompting for permission only if `SCShareableContent` throws.
-- **Four Coordinate Systems**:
-  1. **AppKit screen coordinates**: Origin at the **bottom-left** of the primary display, Y-axis up.
-  2. **Quartz / `CGEvent` / `AXBounds` coordinates**: Origin at the **top-left** of the primary display, Y-axis down. Conversion: `cgY = primaryScreenHeight - appKitY` (for rects: `appKitY = primaryScreenHeight - cgRect.origin.y - cgRect.height`).
-  3. **`ScreenCaptureKit` `CGImage` pixel coordinates**: Origin at the **top-left** of the captured display, scaled by `backingScaleFactor` (2x Retina). View point `(vx, vy)` (bottom-left origin) to pixel: `px = vx * scaleX`, `py = (screen.height - vy) * scaleY`.
-  4. **Apple `Vision` normalized `[0, 1]` coordinates**: Origin at the **bottom-left** of the input ROI image. To top-left ROI pixels: `x = box.minX * roiW`, `y = (1.0 - box.maxY) * roiH`.
-- **Out-of-Process Vision Isolation (`PopAllInOneVisionHelper`)**: Running Apple Vision once inside the main process permanently pins 60 to 100 MB of Espresso kernels and weights in resident memory. All Apple Vision requests therefore run in short-lived `Contents/MacOS/PopAllInOneVisionHelper` child processes via `VisionHelperClient` (JSON header + raw BGRA bytes over `stdin`, JSON results over `stdout`, exit after one request). **Never `import Vision` inside `PopAllInOneCore`**, and never call Vision in the main process (sharing the `com.apple.e5rt.e5bundlecache` across two binary identities triggers 12 to 25s model recompilations). `BrushOverlayController` prewarms a helper with matching `strokeTextOptions`; canceling closes `stdin` cleanly (`dropPrewarmed`) without `SIGKILL` so any first-run model compilation finishes cleanly.
-- **Tables**: Extract Text (`recognizeAllText(tables: true)`, macOS 26+) also runs `RecognizeDocumentsRequest`, after the text request and never beside it. Only its tables are used, as tab-separated rows in place of the lines inside them; its running text joins lines and misreads more than `VNRecognizeTextRequest`. Automatic language detection stays off there because it misreads `¥` and `"`.
-- **What a Stroke Means (`StrokeTextPicker`)**: A stroke chooses lines first and then words on them; never go back to collecting every character within reach of the brush, which on closely set text takes the lines above and below too. Between two lines the upper one is meant (an underline). Several lines painted, one drag across lines, a bar down the margin and, where circling reads text, a loop each have their own reading. English and other spaced text snaps to whole words; Chinese and Japanese go by character, and a word is only completed with a character the pen touched. In Latin text Vision's box "per character" is the box of the whole word (a URL is one word), so the picker shares it out by glyph width. `BrushIntentTests` draws shaky strokes on known pages; change the rules only with it.
-- **Reading While Drawing**: Text around the pen is read as soon as it moves, and the words it would take are marked live, so lifting the pen has nothing to wait for (~15 ms). Keep the region small (`readingRegion`): Vision needs ~10 ms per line and loses lines in strips wider than ~2000 pt. On a screen without Retina the region is doubled first, or most small lines in a wide strip are missed. Other OCR services use the same on-device lines and get only the picked text (`cutOut`), not its neighbours.
-- **One-Time Model Compile**: macOS compiles a text model per kind of request (with and without language correction, and with tables) once per app build and OS version, 12 to 14s each on M5. Compiles that overlap **all fail** with `CRImageReaderError`, even in separate processes, and one capture starts several recognitions at once. `VisionHelperClient` therefore runs each kind alone until it has worked once (`firstRun`), and `compileModels` does these compiles in the background 3s after launch. The model cache belongs to the executable name: running tests from two checkouts at once makes them evict each other and fail.
+### 3.6 UI, Motion, Translation, and Icons
 
-### 3.5 Shell `$PATH`, CLI Sandboxing, and `.paio` Plugin Security
-
-- **Preventing `SIGTTOU` Hangs** (`LoginShellPathResolver.swift`): Spawning `zsh -ilc` from a background process hangs on `SIGTTOU` because interactive job control (`monitor`) fights over terminal process groups. Always pass `+o monitor` and `DISABLE_AUTO_UPDATE=true` (~0.21s resolution including `pnpm`, `mise`, `~/.local/bin`).
-- **Which AI Gets It**: "Command line first" means first, not only: with no CLI and no connected API the AI app on this Mac is simply used, without a warning (`AppSettings.defaultAIRoute`). A local model needs no key and is therefore always listed as ready, even when nothing runs there, so it is never picked automatically (`isUnchosenLocalModel`). The welcome guide lets the user choose among what was found on the Mac.
-- **Handing Over to a Desktop AI** goes through the clipboard. What the user had there comes back once the content has arrived, unless it is still needed for a manual ⌘V, or something new was copied meanwhile (`DesktopAppAIRunner.restoreClipboard`). The fixed wait after ⌘N stays: polling for the input box right away finds the one of the old chat.
-- **CLI Start-Up Is Not the Bottleneck**: `claude -p` is ready in ~0.1 s (2 to 3 s only when its 340 MB binary is not in the disk cache) and the first words come after ~1.1 s; a process kept open for follow-ups would save ~0.4 s. The waiting line therefore names who is awaited and counts the seconds instead.
-- **Claude Code & Codex CLI Isolation** (`AIRunners.swift`):
-  - Prompts are always piped via **`stdin`** (`CLIAIRunner.promptStdin`), never appended to `argv` (variadic flags like `--tools`, `--allowedTools`, and `-i` swallow trailing positional arguments).
-  - `claude` text mode runs in an empty temp directory with `claude -p --restricted --tools ""`. Vision mode stages only `capture.png` in that temp directory and passes `--restricted --tools "Read" --allowedTools "Read"`.
-  - `codex` runs `codex exec --json -o <file> --ephemeral --skip-git-repo-check --ignore-user-config -s read-only [-i capture.png]`, labeled clearly in the UI as a read-only tool agent.
-- **Plugin & Import Security Boundaries** (`PluginEngine.swift`, `PluginSecurity.swift`, `AppSettings.swift`):
-  - Because macOS attributes child-process TCC access to the responsible host app (`PopAllInOne`), `PluginParser.parseForSelectionInstall` **blocks direct selection-based installation of script plugins** (`shell`, `python`, `applescript`, `javascript`), routing them to the Plugins editor instead.
-  - **Every plugin from every source** (workshop, `.paio` file, selection, backup import, iCloud sync, or `popagent`) must pass through `PluginReviewWindowController` showing full source code and plain-language capability warnings before saving.
-  - Script plugins execute strictly via `PluginSandbox.wrap` (`/usr/bin/sandbox-exec`), denying all access by default and opening only declared `network` (IP + mDNSResponder only, no Unix sockets) or `files` (user-visible folders only; dotfiles and `~/Library` stay blocked). Only user-approved `permissions: full` runs unsandboxed.
-  - Official review signatures (`--- signature <base64 Ed25519>`) are verified offline against `PluginSignature.officialPublicKeys`; any tampered or untrusted signature is rejected at both `PluginPackageIO.parse` and `PluginStore.saveApprovedPlugin`.
-  - Importing external JSON backups (`AppSettings.applyImportedSettings`) automatically disables executable CLI providers pending manual re-approval and re-keys Keychain credential IDs whenever a provider's endpoint host differs from the local configuration.
-- **Fail-Closed Screenshot Redaction**: `ImageAnnotationRenderer.render` throws immediately if any CoreImage filter or graphics context fails, never falling back to the unredacted image. The card is hidden and its actions stay locked (`RecentCapturesStore.redactionEditingURL`) while `ImageAnnotationEditor` has its image open. The renderer draws mosaics first, then masks, then the other marks: a mosaic is made from the original, so drawn later it could bring back what a mask covers.
-
-### 3.6 UI Performance, Design Tokens, and Window Lifecycle
-
-- **Frameless Sidebar Settings Window**: Do **not** replace the custom `HStack` sidebar in `SettingsWindow.swift` with `NavigationSplitView + List` (which renders unselected rows upside-down inside manual `NSWindow` instances on macOS 27). Closing Settings or the menu bar popover releases `contentViewController` immediately so hidden SwiftUI trees consume zero background CPU.
-- **Reusable Action Bar & Non-Activating Panels**: Mouse selection reuses a single `reusableCapsulePanel` (`orderFrontRegardless`) guarded by `presentationEpoch`. Transient panels inherit `FloatingTransientPanel` (`allowsToolTipsWhenApplicationIsInactive = true` and `CGRect.shifted(into:)` bottom-edge clamping).
-- **Motion** (`WindowMotion.swift`, durations in `PopMotion`): every borderless window is a `FadingPanel`. Opening and closing are Core Animation on the content layer, so the render server plays them even while the main thread builds the next view. A closed panel is closed at once for everybody else: `isVisible` is false, clicks go through, and it gives up the keyboard before it fades, because writing into a selection needs the source app's focus. Never delay `orderOut` for an animation. Let content go with `orderOutReleasingContent()`, not by setting `contentView = nil`, which blanks the fade. Panels with `isLeaving` are left out of screenshots. `NSWindow.animationBehavior` is no substitute (its fade cannot be interrupted), except `.none`, which turns the fade off, and for titled windows, where the system's own is used. Settings pages use `PageEntrance`, not a SwiftUI transition, which would lay out both pages. Reduce Motion turns all of it off.
-- **Brush Motion**: what `BrushStrokeDrawingView` draws (marks, darkness, handles, window frame) follows its goal in `follow(_:)`, by elapsed time and not per frame, so 60 and 120 Hz look the same. Set the goal; never draw it directly. A frame costs ~2 ms, and the display link stops when nothing moves.
-- **Place of the Action Bar**: `BarPlacement` holds the rules, all pure functions. Where the user dragged the bar (`AppSettings.barPlacements`, by website or app, this Mac only) it stays, unless that is off the screen. Everywhere else `AppCoordinator.keepBarClear` looks for an app's own popup for about a second: small windows in front of the document, and buttons found by Accessibility hit tests under the bar (`AXService.popupTraces`, on the AX queue, at most 80 ms). Chrome and Edge show a page to Accessibility only after somebody has read `AXRole` of the application element, so the first look does that and waits for the page; if the page does not come, buttons are ignored for this selection. The bar moves once at most and never from under the pointer. The free side is remembered in memory only, because on disk it would be a list of visited websites. Toolbars that an app draws without Accessibility are not seen; there the user drags.
-- **Strict Typography & Icon Scale**: Font and icon sizes >= 8pt in `Sources/**/*.swift` must belong to `[10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 26, 32]` (`TypeScaleTests` enforces this). Use `PopPrimaryButtonStyle`, `PopSecondaryButtonStyle`, `PopInlineButtonStyle`, and `PopTactileButtonStyle` rather than system `.bordered` or `.plain`.
-- **Marks**: The app shows what it does with its own gestures: a selection is a tint with a bar at both ends, Screen Brush is highlighter yellow (`PopMarkedText`, `GestureStage`; `.picked`, `.brushed` and `.covered` on the website). One mark per screen. A selected row in a list gets the selection tint (accent at 0.18 to 0.2), never solid accent, which is for the primary button and switches. Accent-coloured text and icons use `.popAccent` (readable on dark), fills use `.accentColor`. The close button of a floating panel is `PopCloseButton`, top right.
-- **History Index & Search**: `RecentCapturesStore` builds the display/search index off the main thread after a restore (~120ms for 2,000 items); `indexEntry` builds single entries on demand until then. Search compares folded, precomposed UTF-8 bytes (`HistoryItemIndex.matcher`), about 10x faster than `String.contains`.
-- **Partial AI Translations**: `TranslationServiceRouter.translate(onPartial:)` streams AI engines into the popover (main result, comparison, back-translation) at up to ~30 updates/s. `isTranslating` stays on, so copy, replace, speak, and save wait for the full text; canceled or failed requests clear the partial text.
-- **Translation Engines & Voices**: An AI engine with `linkedAPIProviderID` uses only that connection; if it is gone the engine reports it and never falls back to the default one. `trans.apple` is part of the system, so `addingAppleEngine` adds it to older settings, imports and synced configs. Engines that must be told the source language (Apple Translation, system voices) use `likelyLanguage`, not `detectLanguage`: short words are detected wrong. A system voice speaks only its own language, so never leave `utterance.voice` empty: an English voice reads Chinese as silence.
-- **Translation Direction & Text**: `.auto` means `AppSettings.translationPair` (first ⇄ second language; `defaultTranslationTarget` is the stored key of the first). Pass the pair to every `translate` call. `cleanedForTranslation` joins wrapped lines of text the user only reads; an editable selection is a draft, so its breaks stay.
-- **Translation Window Keys**: `AppCoordinator.handleTranslationKey` handles them before the text field does. ↩ must not reach the field: it would select everything, and the next letter would erase the original. After an edit `hasUntranslatedEdit` blocks copy, replace and save until the new text is translated. Other engines (`TranslationProviderConfig.comparison`) only send a request when they are set to always or are opened, and changing the main engine keeps their answers.
-- **Translate and Replace**: The strip never becomes key, so the source app keeps its focus and selection. `HotKeyManager.onEscape` takes Esc from every app while the strip is up; it hangs on `replaceStripPanel` so that it is always given back.
-- **Translate Image**: Recognition always runs in the Vision helper, because cloud OCR gives no positions. The whole picture is one request with a line per paragraph; if the number of lines changes, each half is asked for again. The result is a new card, and it is dropped if the original was closed or redacted meanwhile.
-- **Vendored KubaiIcons**: `Vendor/kubai-icons-swift` maps uncompressed `line.json` and decodes icons lazily on demand instead of decoding all 1,450 icons up front. `Scripts/bundle_app.sh` copies `KubaiIcons_KubaiIcons.bundle` into `Contents/Resources/`.
+- **Folded settings**: Master-switched features show only the switch until expanded and fold again on the next visit. Items needing user action (locked vault, paused sync, plugins to review) stay visible.
+- **Frameless Settings (`SettingsWindow.swift`)**: Keep the custom `HStack` sidebar. `NavigationSplitView + List` renders unselected rows upside-down in manual `NSWindow` instances on macOS 27. Closing Settings or the menu bar popover clears `contentViewController` so hidden SwiftUI trees stop observing stores.
+- **Reusable bar and panels**: Mouse selection reuses `reusableCapsulePanel` (`orderFrontRegardless`) guarded by `presentationEpoch`. Transient panels inherit `FloatingTransientPanel` (`allowsToolTipsWhenApplicationIsInactive = true`, `CGRect.shifted(into:)`).
+- **Motion (`WindowMotion.swift`, `PopMotion`)**: Borderless panels subclass `FadingPanel` (Core Animation on the content layer). Closing sets `isVisible` false, ignores clicks, and returns focus immediately for writeback; never delay `orderOut` for animation. Release content via `orderOutReleasingContent()`, not `contentView = nil` (which blanks the fade), and exclude `isLeaving` panels from screenshots. Settings tabs use `PageEntrance`, not SwiftUI transitions. Reduce Motion turns motion off.
+- **Brush motion (`BrushOverlayController.swift`)**: `follow(_:)` steps marks, dim, handles, and window frame by elapsed time so 60 and 120 Hz match. Set goals instead of drawing directly; `glide` pairs each mark on multi-column lines with its own goal so the display link stops.
+- **Action Bar placement (`BarPlacement.swift`, `AppCoordinator.keepBarClear`)**: User-dragged placements (`AppSettings.barPlacements`, local only) stay put when on-screen. Otherwise `keepBarClear` checks for an app popup for ~1s via window list and `AXService.popupTraces` (AX queue, 80ms cap). Chrome and Edge expose pages to AX only after reading the app's `AXRole`, so the first look triggers that and waits; if the page never wakes, buttons are ignored. The bar moves at most once, never from under the pointer, and learned free sides stay in memory only so visited sites are not stored.
+- **Type scale**: Font and icon sizes `>= 8pt` in `Sources/**/*.swift` must belong to `[10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 26, 32]` (`TypeScaleTests`). Use `PopPrimaryButtonStyle`, `PopSecondaryButtonStyle`, `PopInlineButtonStyle`, and `PopTactileButtonStyle` instead of system `.bordered` or `.plain`.
+- **Smart slot (`AppCoordinator.buildOrderedActions`)**: The user's first actions keep their place, one slot changes with the content, Ask AI comes last before `•••`. The bar never waits for the network: `AIActionRecognizer` may only change the slot afterwards.
+- **Permissions**: Ask when a feature first needs one: Accessibility at first launch, Screen Recording at the first stroke, Automation at the first save to Apple Notes.
+- **Marks and colors (`PopDesignSystem.swift`)**: Show at most one gesture mark (`PopMarkedText`, `GestureStage`) per screen. Selected rows use accent tint (`0.18` to `0.2`), never solid accent. Accent text and icons use `.popAccent`; fills use `.accentColor`. Floating panels close via `PopCloseButton` at top right.
+- **History index (`RecentCapturesStore.swift`)**: Restored history indexes off the main thread while `indexEntry` builds single items on demand. Search compares folded, precomposed UTF-8 bytes via `HistoryItemIndex.matcher` (`memmem`).
+- **Translation engines and speech (`ServiceProviders.swift`)**: AI engines stream via `translate(onPartial:)` while `isTranslating` blocks actions; canceled or failed calls clear partial text. Engines with `linkedAPIProviderID` report missing connections without falling back, and `addingAppleEngine` keeps `trans.apple` in older, imported, and synced configs. Pass `AppSettings.translationPair` to every `translate` call; `cleanedForTranslation` joins wrapped lines only on read-only selections.
+- **Language detection and voices**: Apple Translation and system voices must use `likelyLanguage`, not `detectLanguage`, because short words misdetect. Never leave `utterance.voice` unset: an English voice speaks Chinese as silence.
+- **Translation window, strip, and image translation**: `AppCoordinator.handleTranslationKey` intercepts `↩` before the text field (which otherwise selects all and lets the next key erase the text); `hasUntranslatedEdit` blocks actions until re-translated. Comparison engines (`TranslationProviderConfig.comparison`) run only when `.always` or opened and keep answers across main-engine switches. Translate and Replace (`replaceStripPanel`) never becomes key; `HotKeyManager.onEscape` owns `Esc` while it is open. `ImageTranslation.swift` runs OCR in `PopAllInOneVisionHelper` (cloud OCR lacks line bounds), sends one request per image (halving on line-count mismatch), and drops the result if the original closed or entered redaction.
+- **Vendored KubaiIcons (`Vendor/kubai-icons-swift/`)**: Cut-down KubaiIcons 0.24.2: static outline icons only, one file of drawing code (`KubaiLineIcon.swift`), and `Resources/line.json` (one icon per line) mapped and decoded one icon at a time. `web/html.js` reads the same `line.json`, so there is no separate `icons.json`. `Scripts/bundle_app.sh` copies `KubaiIcons_KubaiIcons.bundle` into `Contents/Resources/`.
 
 ### 3.7 External AI Agent Bridge (`popagent`)
 
-Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent mcp` for stdio MCP, supporting both `2026-07-28` handshake-less `server/discover` and classic `initialize`; or `popagent <tool> key=value` for CLI).
+- **Transport and checks (`AgentAccess.swift`, `AgentWire.swift`)**: `Contents/MacOS/popagent` serves stdio MCP (`popagent mcp`: `2026-07-28` handshake-less `server/discover` and classic `initialize`) and CLI (`popagent <tool> key=value`). `AgentAccessService.run` enforces `agentAccessEnabled` and `AgentCapability` per call over `~/Library/Application Support/PopAllInOne/agent.sock` (`0600` before `listen()`, `getpeereid` same-UID check, unlinked when off, no network ports). Caller `client` names are display-only.
+- **Fixed scope**: Screen content (`history_search`, `history_get`, `request_capture`) and plugins (`plugin_list`, `plugin_get`, `plugin_guide`, `plugin_save`, `plugin_delete`). Never expose API keys, settings, cross-app writeback, history deletion, plugin execution, or unconfirmed plugin edits.
+- **Privacy masking**: Text passes through `AgentPrivacy.mask`, which uses `ocr: true` by default so spellcheck dotted underlines do not split secrets; `ocr: false` is passed only in `plugin_get` for raw `.paio` source. Screenshots pass through fail-closed `AgentPrivacy.export`. `history_search` re-matches post-redaction text so secrets cannot be probed via hits. `plugin_save` rejects sources with redaction placeholders (`SensitiveImageDetector.allMaskPlaceholders`).
+- **Consent and local settings**: `request_capture` opens Screen Brush and returns only after confirmation. `plugin_save` opens `PluginReviewWindowController` (one dialog at a time); `plugin_delete` runs via `RunLoop.main.perform` (not main-queue dispatch behind modal alerts) with Return bound to Cancel. `agentAccessEnabled`, `agentCapabilities`, and `agentStarredOnly` stay on this Mac and are excluded from backup import and iCloud sync.
 
-- **App-side enforcement only**: `AgentAccessService.run` checks `agentAccessEnabled` and `AgentCapability` on every request over `~/Library/Application Support/PopAllInOne/agent.sock` (`0600`, same-UID peer check, closed whenever disabled, zero network ports). Caller-supplied client names are display-only.
-- **Strict two-domain scope**: Screen content (`history_search`, `history_get`, `request_capture`) and plugin management (`plugin_list`, `plugin_guide`, `plugin_save`, `plugin_delete`). Never expose API keys, settings mutation, cross-app text replacement, history deletion, plugin execution, or unconfirmed plugin edits.
-- **Unconditional privacy masking**: Text passes through `AgentPrivacy.mask` (using `ocr: true` on OCR text so dotted spellcheck underlines do not split leaked tokens) and screenshots pass through `AgentPrivacy.export` (fail-closed). `history_search` matches against post-redaction text so secrets cannot be probed via search hits. `plugin_save` rejects sources containing redaction placeholders (`[REDACTED]` / `[已遮盖]`).
-- **Interactive user consent**: `request_capture` opens Screen Brush and returns data only after the user clicks **Send**. `plugin_save` opens `PluginReviewWindowController`, and `plugin_delete` presents an `NSAlert` via `RunLoop.main.perform` where Return defaults to **Cancel** (`keyEquivalent = "\r"` on button 1).
-- **Device-local settings**: `agentAccessEnabled` and `agentCapabilities` are excluded from JSON backup import and iCloud sync.
+### 3.8 Localization
 
-### 3.8 Localization Architecture (i18n, English Primary)
+- **Shared runtime (`Sources/PopAllInOneAgentWire/Localization.swift`)**: `AppLanguage` (`.system`, `.english`, `.simplifiedChinese`) resolves `Locale.preferredLanguages` in order and falls back to `.english`. `L(_:_:)` is `@inlinable` and shared by the app, `popagent`, and `paio`; English is always first. `PopLocalization.withLanguage(_:_:)` uses `@TaskLocal` for deterministic sync and `async` tests.
+- **Live refresh and defaults**: `AppSettings.appLanguage` calls `PopLocalization.setAppLanguage(_:)`, rebuilds `RecentCapturesStore`'s display index, and syncs via `SyncedPreferencesConfig` (`.system` encodes as `nil`). Top-level views set `.environment(\.locale, settings.effectiveLocale)`. Built-in records expose computed `.displayName` / `.displayTitle` so default names localize without overwriting custom names.
+- **Bundled resources (`Scripts/bundle_app.sh`)**: `PluginDeveloperGuide.markdown` serves `PluginGuide.md` or `PluginGuide.zh-Hans.md` by `PopLocalization.current`. `bundle_app.sh` sets `CFBundleDevelopmentRegion` to `en`, registers `en` and `zh-Hans`, writes `NSScreenCaptureUsageDescription` and `NSAppleEventsUsageDescription` to `{en,zh-Hans}.lproj/InfoPlist.strings`, writes `zh-Hans.lproj/Localizable.strings` for Shortcuts, and runs `appintentsmetadataprocessor` on `ShortcutIntents.swift` alone (so it must not use other files in `PopAllInOne`).
 
-- **Shared Runtime (`Sources/PopAllInOneAgentWire/Localization.swift`)**:
-  - `AppLanguage` (`.system`, `.english`, `.simplifiedChinese`) resolves against `Locale.preferredLanguages` in priority order and **falls back to `.english`** for all non-Chinese system locales.
-  - `L(_ english: String, _ simplifiedChinese: String)` is `@inlinable` and shared across `PopAllInOneCore`, `PopAllInOne`, `popagent`, and `paio`. English is always the first argument and primary source of truth.
-  - `PopLocalization.withLanguage(_:_:)` uses a `@TaskLocal` override so synchronous and `async` XCTests can deterministically assert both `.english` and `.simplifiedChinese` behavior in parallel without mutating global state.
-- **Live SwiftUI Refresh & Built-in Provider Display Names**:
-  - `AppSettings.appLanguage` calls `PopLocalization.setAppLanguage(_:)`, triggers `RecentCapturesStore.shared.rebuildDisplayIndex()`, and syncs across Macs via `SyncedPreferencesConfig` (encoding `.system` as `nil` for backward compatibility).
-  - Top-level SwiftUI views observe `settings.appLanguage` and apply `.environment(\.locale, settings.effectiveLocale)`.
-  - Persisted built-in records (`APIProviderConfig`, `OCRProviderConfig`, `TranslationProviderConfig`, `SearchEngineConfig`, `TTSProviderConfig`, `NoteTargetConfig`, `CustomPromptAction`) provide computed `.displayName` / `.displayTitle` properties that localize unmodified default names dynamically while preserving user-customized names.
-- **Localized Resources & App Bundle**:
-  - `PluginDeveloperGuide.markdown` automatically serves `PluginGuide.md` (English) or `PluginGuide.zh-Hans.md` (Simplified Chinese) based on `PopLocalization.current`. Both files are bundled via `Package.swift` and verified by `PluginPackageTests` + `LocalizationTests`.
-  - `Scripts/bundle_app.sh` sets `CFBundleDevelopmentRegion` to `en`, registers `en` and `zh-Hans` in `CFBundleLocalizations`, and generates localized `InfoPlist.strings` (`NSAccessibilityUsageDescription` and `NSScreenCaptureUsageDescription`) under `Contents/Resources/{en,zh-Hans}.lproj/`.
+### 3.9 iCloud History Sync
 
-### 3.9 iCloud History Sync Cost
+- **No writes on no-op passes**: The sync folder is watched, so any write triggers another pass. Rewrite `<deviceID>.tombstones` only when its content changes (`HeavyUseTests.testSyncWritesNothingWhenNothingChanged`).
+- **Read records once**: `HistoryICloudSyncEngine.recordCache` caches decoded records in memory by filename and `FileStamp` (inode, size, mtime, ctime), scoped to folder and key. `NSFileVersion` conflicts are still checked every pass.
+- **Visible changes only**: Entries past `maxItems`, or screenshots missing their local image, must not set `didChangeLocal`, or every pass reloads history.
+- **Abort stale plans**: A merge replaces local history. If `RecentCapturesStore.revision` moved during `runSyncPass`, discard the plan and re-merge so new captures, edits, or deletions are not lost.
+- **Keep evicted blobs evicted**: Orphan cleanup skips downloading `.icloud` placeholders for hashes still in use, preserving "Optimize Mac Storage".
 
-- **A pass that finds nothing new must write nothing**: the sync folder is watched, so any write starts the next pass. Each device's tombstone file is rewritten only when its content changes (`HeavyUseTests.testSyncWritesNothingWhenNothingChanged`).
-- **Records are read once**: `HistoryICloudSyncEngine.recordCache` (memory only) keeps decoded records by file name, valid while inode, size, mtime, and ctime are unchanged and the folder and key are the same. A coordinated read costs ~600us per file. Conflict versions are still checked for every file on every pass.
-- **`didChangeLocal` means the visible history changes**: records beyond this Mac's item limit, or screenshots whose image is not here, do not count, otherwise every pass would reload the whole history.
-- **A merge plan replaces the whole history**: if anything was captured, edited, or deleted while the pass ran (`revision` moved), `runSyncPass` discards the plan and merges again. Applying it would delete the new capture and its image.
-- **Evicted image blobs still in use are not downloaded** during cleanup, so "Optimize Mac Storage" keeps working.
+### 3.10 Plugin Directory
 
-### 3.10 Plugin Directory: One Set of Rules, Three Machines
-
-- **`PopAllInOnePluginKit` is the only judge of a plugin.** The app, the `paio` tool and the website all run it. The website calls `paio check --json -` (Linux build, `swift-crypto` instead of CryptoKit) and never re-implements a rule in JavaScript, so "passes on the website" and "installs in the app" cannot drift apart. Keep AppKit, CryptoKit-only APIs and Apple-only regex features out of this module; CI builds it on Linux.
-- **Install link**: `popallinone://plugin?id=<id>` carries only an id. `PluginDirectory` builds the URL on `popallin.one` itself, requires a valid official signature and the same id in the file (so a redirect cannot smuggle in anything else), and then opens the normal review window. A web page can start an install but can never supply the file or skip the review.
-- **Update notices** (`PluginUpdates`): the app downloads the whole public list and compares it here, so the site never learns what is installed. At most once a day, and only if app updates are checked automatically. An update is a normal install with the review window, never silent.
-- **Signing**: the key is mounted only in the `signer` container (no network, unix socket). `paio sign` checks the file again before it signs. The app verifies offline, so a compromised website can hide plugins but cannot change or add one.
-- **Selected text reaches scripts through a file, not `Process.environment`** (`PluginEngine.swift`): Foundation decomposes accents and Hangul (NFC to NFD) in environment values, so `zsh` reads the file and exports `POP_TEXT` itself.
+- **One judge (`PopAllInOnePluginKit`)**: The app, `paio`, and `web/` validate plugins through `PopAllInOnePluginKit` (`web/` runs the Linux-built `paio check --json -` with `swift-crypto`). Never rewrite rules in JavaScript, and keep AppKit, CryptoKit-only APIs, and Apple-only regex features out of this module.
+- **Install link (`PluginDirectory`)**: `popallinone://plugin?id=<id>` carries only an ID. The app builds the URL on `popallin.one`, requires a valid official signature and matching `id`, and opens `PluginReviewWindowController`.
+- **Update notices (`PluginUpdates`)**: Downloads the full public `plugins.json` and compares locally so the site never learns what is installed. Checks at most once a day from the menu bar (when automatic app updates are on) and when the Plugins page opens (at most every 10 minutes). Updates go through the normal review dialog, never silently.
+- **Isolated signing**: The Ed25519 private key lives only in the network-less `signer` container (`web/signer.js`, Unix socket). `paio sign` re-checks before signing, and the app verifies offline.
+- **Text via file (`PluginEngine.swift`)**: Foundation decomposes Unicode (NFC to NFD) in `Process.environment`, silently altering accents and Hangul. Write the selection to a temp file and let `zsh` export `POP_TEXT` (`POPCLIP_TEXT`) via `zsh/mapfile` before `exec`.
 
 ### 3.11 Releases
 
-- The version is the newest entry in `CHANGELOG.md` and the build number is the commit count; nothing else to edit. `release.yml` refuses a tag that is not on `main` or has no changelog entry.
-- Local builds use the hardened runtime and `Resources/PopAllInOne.entitlements` as well, so anything it blocks shows up before a release. `apple-events` is the only entitlement (Apple Notes and AppleScript actions).
-- A Developer ID build has a different designated requirement from an Apple Development build. Switching between them on one Mac asks for Accessibility and Screen Recording again. This is expected.
+- **Version and tags**: Version is the newest `## x.y.z` entry in `CHANGELOG.md`; build number is `git rev-list --count HEAD`. `release.yml` rejects tags not on `main` or without a changelog entry.
+- **Hardened runtime and Sparkle**: Local builds use hardened runtime and `Resources/PopAllInOne.entitlements` (`apple-events` only, for Apple Notes and AppleScript) so release blocks appear early. Sparkle keys are added only when `DISTRIBUTION=1` and `Resources/sparkle-public-key.txt` exists, so local builds never auto-update.
+- **Certificate switching**: Developer ID and Apple Development builds have different designated requirements; switching between them on one Mac re-prompts for Accessibility and Screen Recording.
 
----
+## 4. Runtime Paths
 
-## 4. Runtime File Paths & Lifecycle
+- **Config, plugins, agent socket**: `~/Library/Application Support/PopAllInOne/settings.json`, `Plugins/*.paio`, `agent.sock` (only while `agentAccessEnabled` is true), `~/.agents/skills/popallinone/SKILL.md`, and symlink `~/.claude/skills/popallinone`.
+- **Credentials**: macOS Login Keychain (`Service: com.popallinone.apikeys`, `Account: <provider.id>`, with host-binding metadata), local `HistoryIndexKey`, and iCloud sync DEK.
+- **History**: `~/Library/Application Support/PopAllInOne/Captures/*.png` (`0700` dir, `0600` files, encrypted with `PAIOIMG1` AES-256-GCM by default) and `capture_history.json` / `.bak` / `.wal` (only when retention is not `Current Session Only`).
+- **iCloud sync**: `~/Library/Mobile Documents/com~apple~CloudDocs/PopAllInOne/CloudSync/` (or the ubiquity container's `Documents/CloudSync/`; holds `vault.json`, `config/*.section`, `items/`, `blobs/`, `tombstones/`). Support for legacy `HistorySync/` and settings from never-released builds was removed.
+- **Ephemeral subprocess dirs**: `$TMPDIR/PopAllInOneCLIRun_<UUID>/` (CLI AI runs) and `$TMPDIR/PopPluginExec_<UUID>/` (script plugin runs), both deleted on exit.
 
-- **Configuration, Plugins & Agent Socket**:
-  - `~/Library/Application Support/PopAllInOne/settings.json`
-  - `~/Library/Application Support/PopAllInOne/Plugins/*.paio`
-  - `~/Library/Application Support/PopAllInOne/agent.sock` (exists only while `Allow Local AI Agents to Connect` is enabled)
-  - `~/.agents/skills/popallinone/SKILL.md` and `~/.claude/skills/popallinone` (symlink)
-- **Credentials**:
-  - macOS Login Keychain (`Service: com.popallinone.apikeys`, `Account: <provider.id>`, with host-binding metadata).
-- **History & iCloud Sync**:
-  - `~/Library/Application Support/PopAllInOne/Captures/*.png` (`0700` directory, `0600` files, encrypted with `PAIOIMG1` AES-256-GCM by default; reference-counted cleanup).
-  - `~/Library/Application Support/PopAllInOne/capture_history.json` / `.bak` / `.wal` (written only when retention is not `Current Session Only`).
-  - `~/Library/Mobile Documents/com~apple~CloudDocs/PopAllInOne/CloudSync/` (or legacy `HistorySync/` if already initialized; stores E2EE `vault.json`, `config/*.section`, `items/`, `blobs/`, and `tombstones/`).
-- **Ephemeral Subprocess Directories**:
-  - `$TMPDIR/PopAllInOneCLIRun_<UUID>/` (per-invocation isolated directory deleted immediately via `defer`).
+## 5. Extension Checkpoints
 
----
-
-## 5. Common Extension Checkpoints
-
-1. **Adding a new setting**: Add the field with a default value to `PersistedData`, decode via `decodeIfPresent` in `init(from:)`, expose an `@Published` property (`didSet { save() }`), wire `init`, `applyImportedSettings`, and `makeSnapshot`, localize UI labels with `L("...", "...")`, and add a bilingual entry to `SettingsMainView.searchIndex`.
-2. **Adding a global shortcut**: Append a new case at the end of `AppShortcutAction` in `CoreModels.swift` (preserving existing `rawValue` keys and Carbon `hotKeyID` ordering) and handle it in `AppCoordinator.handleShortcut(_:)`.
-3. **Adding a built-in action**: Register an `ActionDescriptor` with `L("...", "...")` titles in `ActionModels.swift` (`standardBuiltinActions`) and implement its handler in `AppCoordinator.executeAction(_:on:isFromPersistentImageCard:)`.
-4. **Adding a new Smart Content type**: Extend `SmartContentDetector.swift`, add a corresponding case to `PluginContentType` in `PluginEngine.swift`, and document the `` `<type>` `` token in both `PluginGuide.md` and `PluginGuide.zh-Hans.md`.
+1. **Adding a setting**: Add the field and default to `AppSettings.PersistedData`, decode with `decodeIfPresent` in `init(from:)`, add `@Published` (`didSet { save() }`), wire `init`, `applyImportedSettings`, and `makeSnapshot`, decide in `ConfigICloudSyncEngine.swift` whether it syncs (updating its section struct, `mergeThreeWay`, and apply path if so), localize UI with `L("...", "...")`, and add a bilingual entry to `SettingsMainView.searchIndex`.
+2. **Adding a global shortcut**: Append the new case at the end of `AppShortcutAction` in `CoreModels.swift` (keeping existing `rawValue` strings and Carbon `hotKeyID` order) and handle it in `AppCoordinator.handleShortcut(_:)`.
+3. **Adding a built-in action**: Add an `ActionDescriptor` with `L("...", "...")` title to `ActionDescriptor.standardBuiltinActions` in `ActionModels.swift` and handle it in `AppCoordinator.executeAction(_:on:isFromPersistentImageCard:)`.
+4. **Adding a Smart Content type**: Extend `SmartContentDetector.swift`, add the matching case to `PluginContentType` in `Sources/PopAllInOnePluginKit/PluginFormat.swift` and `isRecognized(in:)` in `PluginEngine.swift`, and document the token in `PluginGuide.md` and `PluginGuide.zh-Hans.md`.

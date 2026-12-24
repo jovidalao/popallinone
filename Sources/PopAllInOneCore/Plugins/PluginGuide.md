@@ -115,14 +115,14 @@ List the key conclusions and action items from the content below in at most 5 co
 ### `shell`, `python`, `applescript`, `javascript`: Run a Local Script
 
 - `shell` runs under `/bin/zsh`.
-- `python` runs under `/usr/bin/python3` (or the system Python 3).
+- `python` runs under the first `python3` in your shell's `PATH`, or the system Python 3 if there is none.
 - `applescript` runs via `/usr/bin/osascript`.
 - `javascript` runs via macOS JavaScript for Automation (JXA, not Node.js).
 
 Scripts read input from a minimal, clean environment:
 
 - `POP_TEXT`: selected text (also piped via `stdin`).
-- `POP_IMAGE_PATH`: temporary PNG file path when acting on a screenshot (also passed as `$1` / `argv[0]`).
+- `POP_IMAGE_PATH`: temporary PNG file path when acting on a screenshot (also passed as the first argument: `$1` in zsh, `sys.argv[1]` in Python, `argv[0]` in JXA's `run(argv)`).
 - `POP_SOURCE_APP`: bundle identifier of the source app.
 - `POP_IS_EDITABLE`: `1` when the source selection is editable, `0` otherwise.
 
@@ -203,7 +203,7 @@ Open a plugin's `•••` menu in **Settings > Plugins** and click **Export...
 To submit a plugin to the official directory, make sure it meets all publishing checks:
 
 - `id`, `name`, `description`, `author`, and `version` are all populated, with zero unknown fields.
-- `open` URLs use `https://`, and `{text}` never appears inside the hostname.
+- `open` URLs use `https://` (`http://` is refused, and a reviewer looks at other schemes such as `obsidian://`), and `{text}` never appears inside the hostname.
 - Only necessary `permissions` are declared. Requesting `full` or combining `network` and `files` requires a clear justification.
 - Source code is human-readable: no obfuscation, minified single-line blobs, base64 payload execution, or remote script piping (`curl ... | sh`).
 - `description` states clearly where data is sent if the plugin connects to external servers.

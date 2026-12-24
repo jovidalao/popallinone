@@ -4,19 +4,9 @@ import AppKit
 // MARK: - AppKit NSVisualEffectView Bridge for Frosted & System Materials
 
 public struct VisualEffectBackground: NSViewRepresentable {
-    public let material: NSVisualEffectView.Material
-    public let blendingMode: NSVisualEffectView.BlendingMode
-    public let appearanceName: NSAppearance.Name?
-
-    public init(
-        material: NSVisualEffectView.Material = .popover,
-        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
-        appearanceName: NSAppearance.Name? = nil
-    ) {
-        self.material = material
-        self.blendingMode = blendingMode
-        self.appearanceName = appearanceName
-    }
+    public var material: NSVisualEffectView.Material = .popover
+    public var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    public var appearanceName: NSAppearance.Name?
 
     public func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -112,11 +102,6 @@ public struct PopHoverAimModifier: ViewModifier {
 public struct PopSurfaceModifier: ViewModifier {
     public let preset: AppearancePreset
     public let shapeStyle: SurfaceShapeStyle
-
-    public init(preset: AppearancePreset, shapeStyle: SurfaceShapeStyle) {
-        self.preset = preset
-        self.shapeStyle = shapeStyle
-    }
 
     public func body(content: Content) -> some View {
         switch preset {

@@ -17,15 +17,17 @@ enum PopSourceAppIcon {
     }
 }
 
-/// The packaged icon includes a macOS inset. Keep its visible tile in the 28 pt header slot.
+/// The packaged icon includes a macOS inset. Keep its visible tile in the slot (28 pt in headers).
 struct PopAppIcon: View {
+    var side: CGFloat = 28
+
     var body: some View {
         Image(nsImage: NSApplication.shared.applicationIconImage)
             .renderingMode(.original)
             .resizable()
             .interpolation(.high)
-            .frame(width: 35, height: 35)
-            .frame(width: 28, height: 28)
+            .frame(width: side * 1.25, height: side * 1.25)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 }
@@ -135,164 +137,156 @@ struct PopWordmark: View {
 
 public struct PopIconMapping: Sendable, Equatable {
     public let sfSymbol: String
-    public let kubaiLine: KubaiLineName
-    public let preferSFSymbol: Bool
-
-    public init(
-        sfSymbol: String,
-        kubaiLine: KubaiLineName,
-        preferSFSymbol: Bool = false
-    ) {
-        self.sfSymbol = sfSymbol
-        self.kubaiLine = kubaiLine
-        self.preferSFSymbol = preferSFSymbol
-    }
+    public let kubaiLine: String
+    public var preferSFSymbol: Bool = false
 }
 
 public enum PopIconRegistry {
     /// Indexes the line catalog in the background (a few ms), so drawing an icon only decodes that one (~0.1 ms).
     public static func prewarm() {
-        _ = KubaiLineIcon(.sparkles)
+        _ = KubaiLineIcon.exists("sparkles")
     }
     public static func resolve(key: String) -> PopIconMapping {
         let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let line = KubaiLineName(rawValue: normalized) {
-            return PopIconMapping(sfSymbol: fallbackSFSymbol(for: normalized), kubaiLine: line)
+        if KubaiLineIcon.exists(normalized) {
+            return PopIconMapping(sfSymbol: fallbackSFSymbol(for: normalized), kubaiLine: normalized)
         }
 
         switch normalized {
         // Core Clipboard & Editing Actions
         case "builtin.copy", "doc.on.doc", "doc.on.doc.fill", "copy":
-            return PopIconMapping(sfSymbol: "doc.on.doc", kubaiLine: .copy)
+            return PopIconMapping(sfSymbol: "doc.on.doc", kubaiLine: "copy")
         case "builtin.copy_plain", "doc.plaintext":
-            return PopIconMapping(sfSymbol: "doc.plaintext", kubaiLine: .fileText)
+            return PopIconMapping(sfSymbol: "doc.plaintext", kubaiLine: "file-text")
         case "builtin.cut", "scissors", "cut":
-            return PopIconMapping(sfSymbol: "scissors", kubaiLine: .scissors)
+            return PopIconMapping(sfSymbol: "scissors", kubaiLine: "scissors")
         case "builtin.paste", "doc.on.clipboard", "paste":
-            return PopIconMapping(sfSymbol: "doc.on.clipboard", kubaiLine: .clipboardPaste)
+            return PopIconMapping(sfSymbol: "doc.on.clipboard", kubaiLine: "clipboard-paste")
 
         // Image, OCR, Brush & Redaction
         case "builtin.copy_image", "photo.on.rectangle", "photo":
-            return PopIconMapping(sfSymbol: "photo.on.rectangle", kubaiLine: .image)
+            return PopIconMapping(sfSymbol: "photo.on.rectangle", kubaiLine: "image")
         case "builtin.extract_ocr", "text.viewfinder", "ocr":
-            return PopIconMapping(sfSymbol: "text.viewfinder", kubaiLine: .scanText)
+            return PopIconMapping(sfSymbol: "text.viewfinder", kubaiLine: "scan-text")
         case "builtin.pin_image", "pin", "pin.fill":
-            return PopIconMapping(sfSymbol: "pin", kubaiLine: .pin)
+            return PopIconMapping(sfSymbol: "pin", kubaiLine: "pin")
         case "builtin.save_image", "square.and.arrow.down", "download":
-            return PopIconMapping(sfSymbol: "square.and.arrow.down", kubaiLine: .download)
+            return PopIconMapping(sfSymbol: "square.and.arrow.down", kubaiLine: "download")
         case "hand.draw", "brush", "highlighter":
-            return PopIconMapping(sfSymbol: "hand.draw", kubaiLine: .penTool)
+            return PopIconMapping(sfSymbol: "hand.draw", kubaiLine: "pen-tool")
         case "crop":
-            return PopIconMapping(sfSymbol: "crop", kubaiLine: .crop)
+            return PopIconMapping(sfSymbol: "crop", kubaiLine: "crop")
         case "redact", "eraser", "eye.slash":
-            return PopIconMapping(sfSymbol: "checkerboard.rectangle", kubaiLine: .eraser)
+            return PopIconMapping(sfSymbol: "checkerboard.rectangle", kubaiLine: "eraser")
         case "plus.magnifyingglass", "zoom":
-            return PopIconMapping(sfSymbol: "plus.magnifyingglass", kubaiLine: .zoomIn)
+            return PopIconMapping(sfSymbol: "plus.magnifyingglass", kubaiLine: "zoom-in")
         case "pencil", "edit":
-            return PopIconMapping(sfSymbol: "pencil", kubaiLine: .pencil)
+            return PopIconMapping(sfSymbol: "pencil", kubaiLine: "pencil")
 
         // AI, Translation, Search, Lookup, Speech, Share & Transforms
         case "builtin.ask_ai", "sparkles", "sparkles.rectangle.stack", "sparkles.rectangle.stack.fill":
-            return PopIconMapping(sfSymbol: "sparkles", kubaiLine: .sparkles)
+            return PopIconMapping(sfSymbol: "sparkles", kubaiLine: "sparkles")
         case "wand.and.stars", "wand":
-            return PopIconMapping(sfSymbol: "wand.and.stars", kubaiLine: .wand)
+            return PopIconMapping(sfSymbol: "wand.and.stars", kubaiLine: "wand")
         case "builtin.translate", "character.bubble", "translate":
-            return PopIconMapping(sfSymbol: "character.bubble", kubaiLine: .languages)
+            return PopIconMapping(sfSymbol: "character.bubble", kubaiLine: "languages")
         case "builtin.search", "magnifyingglass", "search":
-            return PopIconMapping(sfSymbol: "magnifyingglass", kubaiLine: .search)
+            return PopIconMapping(sfSymbol: "magnifyingglass", kubaiLine: "search")
         case "builtin.lookup", "character.book.closed", "book":
-            return PopIconMapping(sfSymbol: "character.book.closed", kubaiLine: .bookOpen)
+            return PopIconMapping(sfSymbol: "character.book.closed", kubaiLine: "book-open")
         case "builtin.speak", "speaker.wave.2", "speak":
-            return PopIconMapping(sfSymbol: "speaker.wave.2", kubaiLine: .volume)
+            return PopIconMapping(sfSymbol: "speaker.wave.2", kubaiLine: "volume")
         case "builtin.share", "square.and.arrow.up", "share":
-            return PopIconMapping(sfSymbol: "square.and.arrow.up", kubaiLine: .share)
+            return PopIconMapping(sfSymbol: "square.and.arrow.up", kubaiLine: "share")
         case "note.text.badge.plus", "note.text", "notes":
-            return PopIconMapping(sfSymbol: "note.text.badge.plus", kubaiLine: .fileText)
+            return PopIconMapping(sfSymbol: "note.text.badge.plus", kubaiLine: "file-text")
         case "builtin.save_to_note", "bookmark":
-            return PopIconMapping(sfSymbol: "bookmark", kubaiLine: .bookmark)
+            return PopIconMapping(sfSymbol: "bookmark", kubaiLine: "bookmark")
         case "text.badge.plus":
-            return PopIconMapping(sfSymbol: "text.badge.plus", kubaiLine: .listPlus)
+            return PopIconMapping(sfSymbol: "text.badge.plus", kubaiLine: "list-plus")
         case "builtin.copy_quote", "quote.opening":
-            return PopIconMapping(sfSymbol: "quote.opening", kubaiLine: .quote)
+            return PopIconMapping(sfSymbol: "quote.opening", kubaiLine: "quote")
         case "special.join_lines_copy", "text.justify.leading":
-            return PopIconMapping(sfSymbol: "text.justify.leading", kubaiLine: .wrapText)
+            return PopIconMapping(sfSymbol: "text.justify.leading", kubaiLine: "wrap-text")
         case "builtin.text_transform", "textformat", "textformat.abc", "special.toggle_identifier_case", "special.pangu_spacing":
-            return PopIconMapping(sfSymbol: "textformat", kubaiLine: .type)
+            return PopIconMapping(sfSymbol: "textformat", kubaiLine: "type")
 
         // Smart Context Detection Icons
         case "special.open_url", "special.open_links", "safari", "link", "globe":
-            return PopIconMapping(sfSymbol: "safari", kubaiLine: .externalLink)
+            return PopIconMapping(sfSymbol: "safari", kubaiLine: "external-link")
         case "special.compose_email", "envelope", "mail":
-            return PopIconMapping(sfSymbol: "envelope", kubaiLine: .mail)
+            return PopIconMapping(sfSymbol: "envelope", kubaiLine: "mail")
         case "special.call_phone", "phone":
-            return PopIconMapping(sfSymbol: "phone", kubaiLine: .phoneCall)
+            return PopIconMapping(sfSymbol: "phone", kubaiLine: "phone-call")
         case "special.add_event", "calendar":
-            return PopIconMapping(sfSymbol: "calendar", kubaiLine: .calendar)
+            return PopIconMapping(sfSymbol: "calendar", kubaiLine: "calendar")
         case "special.open_map", "map":
-            return PopIconMapping(sfSymbol: "map", kubaiLine: .map)
+            return PopIconMapping(sfSymbol: "map", kubaiLine: "map")
         case "special.flight", "airplane":
-            return PopIconMapping(sfSymbol: "airplane", kubaiLine: .plane)
+            return PopIconMapping(sfSymbol: "airplane", kubaiLine: "plane")
         case "special.track_parcel", "shippingbox":
-            return PopIconMapping(sfSymbol: "shippingbox", kubaiLine: .package)
+            return PopIconMapping(sfSymbol: "shippingbox", kubaiLine: "package")
         case "special.convert_unit", "ruler":
-            return PopIconMapping(sfSymbol: "ruler", kubaiLine: .ruler)
+            return PopIconMapping(sfSymbol: "ruler", kubaiLine: "ruler")
         case "special.reveal_file", "folder":
-            return PopIconMapping(sfSymbol: "folder", kubaiLine: .folderOpen)
+            return PopIconMapping(sfSymbol: "folder", kubaiLine: "folder-open")
         case "special.color", "paintpalette":
-            return PopIconMapping(sfSymbol: "paintpalette", kubaiLine: .swatchBook)
+            return PopIconMapping(sfSymbol: "paintpalette", kubaiLine: "swatch-book")
         case "special.timestamp", "special.cron", "clock":
-            return PopIconMapping(sfSymbol: "clock", kubaiLine: .clock)
+            return PopIconMapping(sfSymbol: "clock", kubaiLine: "clock")
         case "special.math", "equal.square", "function":
-            return PopIconMapping(sfSymbol: "equal.square", kubaiLine: .calculator)
+            return PopIconMapping(sfSymbol: "equal.square", kubaiLine: "calculator")
         case "special.format_json", "curlybraces":
-            return PopIconMapping(sfSymbol: "curlybraces", kubaiLine: .code)
+            return PopIconMapping(sfSymbol: "curlybraces", kubaiLine: "code")
         case "special.decode_jwt", "key.horizontal", "key":
-            return PopIconMapping(sfSymbol: "key.horizontal", kubaiLine: .key)
+            return PopIconMapping(sfSymbol: "key.horizontal", kubaiLine: "key")
         case "special.decode_base64", "special.decode_url", "lock.open":
-            return PopIconMapping(sfSymbol: "lock.open", kubaiLine: .lock)
+            return PopIconMapping(sfSymbol: "lock.open", kubaiLine: "lock")
         case "chevron.left.forwardslash.chevron.right", "ladybug":
-            return PopIconMapping(sfSymbol: "chevron.left.forwardslash.chevron.right", kubaiLine: .fileCode)
+            return PopIconMapping(sfSymbol: "chevron.left.forwardslash.chevron.right", kubaiLine: "file-code")
         case "special.copy_clean_command":
-            return PopIconMapping(sfSymbol: "terminal", kubaiLine: .terminal)
+            return PopIconMapping(sfSymbol: "terminal", kubaiLine: "terminal")
         case "special.qr_code", "qrcode.viewfinder", "qrcode":
-            return PopIconMapping(sfSymbol: "qrcode.viewfinder", kubaiLine: .scanQr)
+            return PopIconMapping(sfSymbol: "qrcode.viewfinder", kubaiLine: "scan-qr")
         case "special.install_plugin", "plus.circle.fill":
-            return PopIconMapping(sfSymbol: "plus.circle.fill", kubaiLine: .circlePlus)
+            return PopIconMapping(sfSymbol: "plus.circle.fill", kubaiLine: "circle-plus")
 
         // Settings Sidebar, Providers & Utility UI
         case "slider.horizontal.3", "sliders":
-            return PopIconMapping(sfSymbol: "slider.horizontal.3", kubaiLine: .sliders)
+            return PopIconMapping(sfSymbol: "slider.horizontal.3", kubaiLine: "sliders")
         case "puzzlepiece.extension", "puzzle":
-            return PopIconMapping(sfSymbol: "puzzlepiece.extension", kubaiLine: .puzzle)
+            return PopIconMapping(sfSymbol: "puzzlepiece.extension", kubaiLine: "puzzle")
         case "server.rack", "cpu", "providers":
-            return PopIconMapping(sfSymbol: "cpu", kubaiLine: .server)
+            return PopIconMapping(sfSymbol: "cpu", kubaiLine: "server")
         case "paintbrush.pointed", "appearance":
-            return PopIconMapping(sfSymbol: "paintbrush.pointed", kubaiLine: .swatchBook)
+            return PopIconMapping(sfSymbol: "paintbrush.pointed", kubaiLine: "swatch-book")
         case "checkmark.shield", "shield", "permissions":
-            return PopIconMapping(sfSymbol: "checkmark.shield", kubaiLine: .shield)
+            return PopIconMapping(sfSymbol: "checkmark.shield", kubaiLine: "shield")
         case "gearshape", "settings":
-            return PopIconMapping(sfSymbol: "gearshape", kubaiLine: .settings)
+            return PopIconMapping(sfSymbol: "gearshape", kubaiLine: "settings")
         case "ellipsis", "more":
-            return PopIconMapping(sfSymbol: "ellipsis", kubaiLine: .moreHorizontal)
+            return PopIconMapping(sfSymbol: "ellipsis", kubaiLine: "more-horizontal")
         case "terminal", "apple.terminal", "terminal.fill":
-            return PopIconMapping(sfSymbol: "terminal", kubaiLine: .terminal)
+            return PopIconMapping(sfSymbol: "terminal", kubaiLine: "terminal")
         case "keyboard", "command":
-            return PopIconMapping(sfSymbol: "keyboard", kubaiLine: .keyboard)
+            return PopIconMapping(sfSymbol: "keyboard", kubaiLine: "keyboard")
         case "cloud", "bolt.horizontal.circle":
-            return PopIconMapping(sfSymbol: "bolt.horizontal.circle", kubaiLine: .zap)
+            return PopIconMapping(sfSymbol: "bolt.horizontal.circle", kubaiLine: "zap")
         case "trash":
-            return PopIconMapping(sfSymbol: "trash", kubaiLine: .trash)
+            return PopIconMapping(sfSymbol: "trash", kubaiLine: "trash")
+        case "info":
+            return PopIconMapping(sfSymbol: "info.circle", kubaiLine: "info")
         case "bot":
-            return PopIconMapping(sfSymbol: "cpu", kubaiLine: .bot)
+            return PopIconMapping(sfSymbol: "cpu", kubaiLine: "bot")
         case "play.fill":
-            return PopIconMapping(sfSymbol: "play.fill", kubaiLine: .play)
+            return PopIconMapping(sfSymbol: "play.fill", kubaiLine: "play")
         default:
             if !normalized.isEmpty, NSImage(systemSymbolName: normalized, accessibilityDescription: nil) != nil {
                 // Respect user-chosen custom SF Symbols (e.g. on custom Prompt Actions) instead of collapsing all to `.sparkles`!
-                return PopIconMapping(sfSymbol: normalized, kubaiLine: .sparkles, preferSFSymbol: true)
+                return PopIconMapping(sfSymbol: normalized, kubaiLine: "sparkles", preferSFSymbol: true)
             }
-            return PopIconMapping(sfSymbol: "sparkles", kubaiLine: .sparkles)
+            return PopIconMapping(sfSymbol: "sparkles", kubaiLine: "sparkles")
         }
     }
 
@@ -343,7 +337,7 @@ public struct PopIconView: View {
                 .font(.system(size: size, weight: bold ? .semibold : .medium))
                 .foregroundStyle(color)
         } else {
-            KubaiLineIcon(mapping.kubaiLine, isActive: false, size: size, strokeWidth: bold ? 2.2 : 1.85, variant: .outline, color: color)
+            KubaiLineIcon(mapping.kubaiLine, size: size, strokeWidth: bold ? 2.2 : 1.85, color: color)
                 // Explicit colors never pick up the system disabled tint, so dim here like SF Symbols do.
                 .opacity(isEnabled ? 1 : 0.4)
         }

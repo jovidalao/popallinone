@@ -8,6 +8,7 @@
 !Sources/PopPluginTool
 !Sources/PopAllInOneCore/Plugins/PluginGuide.md
 !Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md
+!Vendor/kubai-icons-swift/Sources/KubaiIcons/Resources/line.json
 !web
 web/data
 web/node_modules

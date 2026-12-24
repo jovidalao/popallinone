@@ -89,33 +89,13 @@ final class UnifiedCloudSyncTests: XCTestCase {
         return SimulatedMac(dir: dir, settings: settings, plugins: plugins, history: history, vaultEngine: vault, apiKeys: apiKeys, sync: sync)
     }
 
-    // MARK: - 1. Settings Migration, Toggle Coherence & Backup Import Isolation
+    // MARK: - 1. Toggle Coherence & Backup Import Isolation
 
     @MainActor
-    func testSyncSettingsMigrationCoherenceAndBackupIsolation() throws {
+    func testSyncSettingsCoherenceAndBackupIsolation() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopSyncMigr_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        // Legacy settings.json without new unified `iCloudSync*` keys (history sync ON, local encryption OFF).
-        let legacyJSON = """
-        {
-          "historyRetention": "30d",
-          "historyEncryptionEnabled": false,
-          "historyICloudSyncEnabled": true,
-          "historyICloudSyncImages": false
-        }
-        """
-        try Data(legacyJSON.utf8).write(to: dir.appendingPathComponent("settings.json"))
-
-        let migrated = AppSettings(customDirectory: dir)
-        XCTAssertTrue(migrated.iCloudSyncEnabled, "Legacy history sync ON must migrate master sync ON")
-        XCTAssertTrue(migrated.iCloudSyncHistory, "Legacy history sync ON must migrate history sync item ON")
-        XCTAssertTrue(migrated.historyICloudSyncEnabled)
-        XCTAssertFalse(migrated.iCloudSyncEncryptionEnabled, "Legacy encryption OFF must be preserved to avoid vault mismatch")
-        XCTAssertFalse(migrated.iCloudSyncAPIKeys, "API keys sync must stay OFF by default and cannot be ON without E2EE")
-        XCTAssertFalse(migrated.historyICloudSyncImages)
-        XCTAssertTrue(migrated.iCloudSyncAIConfig)
 
         // Fresh settings: enabling master sync must NOT force history retention out of .session!
         let freshDir = dir.appendingPathComponent("Fresh", isDirectory: true)

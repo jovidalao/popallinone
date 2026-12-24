@@ -5,7 +5,7 @@ Thanks for helping. Issues and pull requests are welcome in English or Chinese.
 ## Ways to help
 
 - **Make a plugin.** No Swift needed: a plugin is one text file. Read the [guide](https://popallin.one/plugins/guide) and [submit it on the website](https://popallin.one/plugins/submit).
-- **Report a bug.** Include the app you were using and the text from Settings > General > Selection Diagnostics > Copy Diagnostics. It contains no selected content.
+- **Report a bug.** Include the app you were using and the text from Settings > About > Selection Diagnostics > Copy Diagnostics. It contains no selected content.
 - **Fix something.** For anything bigger than a small fix, open an issue first so nobody works in vain.
 
 ## Build and test

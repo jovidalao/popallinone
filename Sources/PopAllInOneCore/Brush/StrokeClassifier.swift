@@ -6,47 +6,25 @@ public enum RecognizedBrushGesture: String, Equatable {
     case lasso
 }
 
-public struct StrokeClassificationResult: Equatable {
-    public let gesture: RecognizedBrushGesture
-    public let minimumBoundingRect: CGRect
-    public let totalArcLength: CGFloat
-    public let netWindingRadians: CGFloat
-}
-
 public enum StrokeClassifier {
     public static func classify(
         points: [CGPoint],
         invocationMode: BrushInvocationMode,
         brushWidth: CGFloat = 26.0
-    ) -> StrokeClassificationResult {
+    ) -> RecognizedBrushGesture {
         let bbox = minimumUprightBoundingRect(for: points)
 
         if invocationMode == .forceOCR {
-            return StrokeClassificationResult(
-                gesture: .highlighter,
-                minimumBoundingRect: bbox,
-                totalArcLength: computeArcLength(points),
-                netWindingRadians: 0
-            )
+            return .highlighter
         }
         if invocationMode == .forceScreenshot {
-            return StrokeClassificationResult(
-                gesture: .lasso,
-                minimumBoundingRect: bbox,
-                totalArcLength: computeArcLength(points),
-                netWindingRadians: 0
-            )
+            return .lasso
         }
 
         let resampled = resample(points: points, minSpacing: 6.0)
         let arcLen = computeArcLength(resampled)
         guard resampled.count >= 6 else {
-            return StrokeClassificationResult(
-                gesture: .highlighter,
-                minimumBoundingRect: bbox,
-                totalArcLength: arcLen,
-                netWindingRadians: 0
-            )
+            return .highlighter
         }
 
         let diagonal = hypot(bbox.width, bbox.height)
@@ -69,47 +47,23 @@ public enum StrokeClassifier {
         let isStrongClosedLoop = (absWinding >= 3.85 && closureRatio <= 0.45 && minDim >= 18 && areaFillRatio >= 0.25)
         let isStrongIntersectingLoop = (hasLoopIntersection && minDim >= 22 && areaFillRatio >= 0.30 && sharpReversalCount <= 1)
         if isStrongClosedLoop || isStrongIntersectingLoop {
-            return StrokeClassificationResult(
-                gesture: .lasso,
-                minimumBoundingRect: bbox,
-                totalArcLength: arcLen,
-                netWindingRadians: netWinding
-            )
+            return .lasso
         }
 
         // Flat / open stroke (single-line or double-line horizontal/vertical highlight without strong loop closure)
         if minDim < max(brushWidth * 1.35, 34.0) && (maxDim / max(minDim, 1)) > 2.6 {
-            return StrokeClassificationResult(
-                gesture: .highlighter,
-                minimumBoundingRect: bbox,
-                totalArcLength: arcLen,
-                netWindingRadians: netWinding
-            )
+            return .highlighter
         }
 
         // Back-and-forth zig-zag scrubbing produces sharp >140° fold-backs with low enclosed area
         if sharpReversalCount >= 2 && absWinding < 3.6 && areaFillRatio < 0.32 {
-            return StrokeClassificationResult(
-                gesture: .highlighter,
-                minimumBoundingRect: bbox,
-                totalArcLength: arcLen,
-                netWindingRadians: netWinding
-            )
+            return .highlighter
         }
 
         let isWindingLoop = (absWinding >= 3.25 && closureRatio <= 0.52 && minDim >= 22 && areaFillRatio >= 0.24 && sharpReversalCount <= 1)
         let isClosedPerimeter = (closureRatio <= 0.46 && arcLen >= diagonal * 1.68 && minDim >= 24 && areaFillRatio >= 0.30 && sharpReversalCount <= 1)
 
-        let gesture: RecognizedBrushGesture = (isWindingLoop || isClosedPerimeter)
-            ? .lasso
-            : .highlighter
-
-        return StrokeClassificationResult(
-            gesture: gesture,
-            minimumBoundingRect: bbox,
-            totalArcLength: arcLen,
-            netWindingRadians: netWinding
-        )
+        return isWindingLoop || isClosedPerimeter ? .lasso : .highlighter
     }
 
     /// Interpolates sparse 2-point fast flick strokes so hit-testing and arc checks never miss fast drags.

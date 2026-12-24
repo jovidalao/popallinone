@@ -392,7 +392,6 @@ final class PluginPackageTests: XCTestCase {
         for permission in PluginPermission.allCases {
             XCTAssertTrue(guide.contains("`\(permission.rawValue)`"))
         }
-        XCTAssertTrue(PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: "查词").contains(guide))
 
         let templates = try PluginPackageIO.starterTemplates.map { try PluginParser.parse($0.source) }
         XCTAssertEqual(Set(templates.map(\.id)).count, templates.count)

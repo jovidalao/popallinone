@@ -115,14 +115,14 @@ when: text, image
 ### `shell`、`python`、`applescript`、`javascript`：运行本地脚本
 
 - `shell` 使用 `/bin/zsh` 运行。
-- `python` 使用系统 Python 3 运行。
+- `python` 使用 Shell `PATH` 中的第一个 `python3` 运行，找不到时使用系统 Python 3。
 - `applescript` 使用 `/usr/bin/osascript` 运行。
 - `javascript` 使用 macOS 原生 JXA（JavaScript for Automation，非 Node.js）运行。
 
 脚本从精简环境变量读取输入：
 
 - `POP_TEXT`：选中的文字（同时也可从标准输入 `stdin` 读取）。
-- `POP_IMAGE_PATH`：圈选截图的临时 PNG 路径（同时也作为脚本第一个参数 `$1` / `argv[0]` 传入）。
+- `POP_IMAGE_PATH`：圈选截图的临时 PNG 路径（同时作为第一个参数传入：zsh 用 `$1`，Python 用 `sys.argv[1]`，JXA 在 `run(argv)` 中用 `argv[0]`）。
 - `POP_SOURCE_APP`：来源应用的 Bundle ID。
 - `POP_IS_EDITABLE`：来源选区可编辑时为 `1`，只读选区为 `0`。
 
@@ -203,7 +203,7 @@ curl -sS -I -o /dev/null -m 10 -w 'HTTP 状态码 %{http_code}' -- "$POP_TEXT"
 若希望提交到官方插件库，还需满足以下发布检查要求：
 
 - `id`、`name`、`description`、`author`、`version` 均已填写完整，且不含未知字段。
-- `open` 网址必须使用 `https://`，且 `{text}` 占位符不得出现在域名部分。
+- `open` 网址使用 `https://`（`http://` 会被拒绝，`obsidian://` 等其他协议由审核者人工判断），且 `{text}` 占位符不得出现在域名部分。
 - 遵循最小权限原则：仅声明实际用到的权限；申请 `full` 或同时申请 `network` 与 `files` 时需说明具体理由。
 - 源码清晰可读：无混淆、无超长单行拼接、无解码隐藏负载或下载远程脚本直接执行（`curl ... | sh`）。
 - 涉及联网请求时，`description` 需写明数据发送目标，不得收集与功能无关的数据。

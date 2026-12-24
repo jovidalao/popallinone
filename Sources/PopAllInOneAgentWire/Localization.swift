@@ -106,10 +106,6 @@ public enum PopLocalization {
         return choice.resolved()
     }
 
-    public static var currentLocale: Locale {
-        current.locale
-    }
-
     public static var isChinese: Bool {
         current == .simplifiedChinese
     }

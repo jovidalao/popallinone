@@ -54,23 +54,10 @@ final class ServiceProvidersTests: XCTestCase {
         }
     }
 
-    // MARK: - 2. Translation Providers & Legacy Google URL Migration
+    // MARK: - 2. Translation Providers
 
     @MainActor
-    func testLegacyGoogleEndpointMigratesAndAITranslationValidation() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopTransMigrate_\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        var persisted = AppSettings.PersistedData()
-        persisted.translationProviders = [
-            TranslationProviderConfig(id: "trans.google", name: "Google 翻译", kind: .googleWeb, isEnabled: true, endpointURL: TranslationServiceRouter.legacyGoogleEndpoint)
-        ]
-        try JSONEncoder().encode(persisted).write(to: dir.appendingPathComponent("settings.json"))
-
-        let loaded = AppSettings(customDirectory: dir)
-        XCTAssertEqual(loaded.translationProviders.first?.endpointURL, TranslationServiceRouter.googleEndpoint)
-
+    func testAITranslationValidation() {
         // AI translation under .autoCLI requires an enabled CLI that actually resolves on disk
         let aiTrans = TranslationProviderConfig(id: "trans.ai", name: "AI 翻译", kind: .aiChannel, isEnabled: true)
         let missingCLI = CLIToolConfig(id: "cli.missing", name: "Missing", kind: .custom, executableNameOrPath: "/nonexistent/binary/xyz", isEnabled: true)
@@ -379,30 +366,12 @@ final class ServiceProvidersTests: XCTestCase {
     }
 
     @MainActor
-    func testSearchEnginesV2MigrationAndBackupKeychainIsolation() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopSearchMigrate_\(UUID().uuidString)")
+    func testSearchEngineBackupKeychainIsolation() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopSearchBackup_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // Simulate legacy pre-v2 settings.json containing search.zhihu as active engine + a custom user engine
-        let legacyPayload: [String: Any] = [
-            "activeSearchEngineID": "search.zhihu",
-            "searchEngines": [
-                ["id": "search.google", "name": "Google", "urlTemplate": "https://www.google.com/search?q={{query}}", "isEnabled": true],
-                ["id": "search.zhihu", "name": "知乎", "urlTemplate": "https://www.zhihu.com/search?type=content&q={{query}}", "isEnabled": true],
-                ["id": "search.custom_npm", "name": "NPM", "urlTemplate": "https://www.npmjs.com/search?q={{query}}", "isEnabled": true]
-            ]
-        ]
-        let raw = try JSONSerialization.data(withJSONObject: legacyPayload, options: [.prettyPrinted])
-        try raw.write(to: dir.appendingPathComponent("settings.json"))
-
         let loaded = AppSettings(customDirectory: dir)
-        XCTAssertFalse(loaded.searchEngines.contains(where: { $0.id == "search.zhihu" }), "Migration must remove search.zhihu")
-        XCTAssertEqual(loaded.activeSearchEngineID, "search.google", "Active engine pointing at search.zhihu must fall back to Google")
-        XCTAssertTrue(loaded.searchEngines.contains(where: { $0.id == "search.custom_npm" }), "User custom engine must be preserved")
-        XCTAssertTrue(loaded.searchEngines.contains(where: { $0.id == "search.youtube" }), "New web engines must be appended")
-        XCTAssertTrue(loaded.searchEngines.contains(where: { $0.id == "search.api.firecrawl" }), "New Search APIs must be appended")
-        XCTAssertTrue(loaded.searchEngines.contains(where: { $0.id == "search.api.tavily" }))
 
         // Backup import Keychain isolation: changing Firecrawl's endpoint must isolate its Keychain ID
         var tampered = loaded.makeSnapshot()
@@ -508,21 +477,7 @@ final class ServiceProvidersTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, offenders.joined(separator: "\n"))
     }
 
-    // MARK: - Direct API: retired models, half answers, images
-
-    func testSavedConnectionsLeaveRetiredDefaultModels() throws {
-        func reload(_ id: String, _ url: String, _ model: String) throws -> APIProviderConfig {
-            let saved = APIProviderConfig(id: id, name: "S", protocolKind: .openAICompatible, baseURL: url, model: model, supportsVision: false)
-            return try JSONDecoder().decode(APIProviderConfig.self, from: JSONEncoder().encode(saved))
-        }
-        for shipped in APIProviderConfig.defaultProviders {
-            XCTAssertEqual(try reload(shipped.id, shipped.baseURL, shipped.model).model, shipped.model)
-        }
-        XCTAssertEqual(try reload("api.deepseek", "https://api.deepseek.com", "deepseek-chat").model, "deepseek-flash")
-        XCTAssertTrue(try reload("api.deepseek", "https://api.deepseek.com", "deepseek-chat").supportsVision)
-        XCTAssertEqual(try reload("api.openai", "https://gateway.example/v1", "gpt-4.1-mini").model, "gpt-4.1-mini", "Another server may still have it")
-        XCTAssertEqual(try reload("api.openai", "https://api.openai.com/v1", "gpt-6").model, "gpt-6", "A model the user chose stays")
-    }
+    // MARK: - Direct API: half answers, images
 
     func testHalfAnswersAreReported() {
         func reason(_ kind: APIProtocolKind, _ json: String) -> String? {
@@ -571,15 +526,6 @@ final class ServiceProvidersTests: XCTestCase {
         let clear = AIImageAttachment.forUpload(try png(700, noise: false), maxEdge: 600)
         let corner = NSBitmapImageRep(data: clear.data)?.colorAt(x: 5, y: 5)
         XCTAssertGreaterThan(corner?.brightnessComponent ?? 0, 0.95, "See-through parts turn white, not black")
-    }
-
-    func testTheRetiredOpenAIVoicePresetGoesUnlessInUse() {
-        let old = TTSProviderConfig(id: "tts.openai", name: "OpenAI TTS", kind: .openAICompatible, endpointURL: "https://api.openai.com/v1/audio/speech")
-        let own = TTSProviderConfig(id: "tts.openai", name: "Mine", kind: .openAICompatible, endpointURL: "http://127.0.0.1:8880/v1/audio/speech")
-        XCTAssertEqual([old].droppingRetiredOpenAIPreset(activeID: "tts.system"), [])
-        XCTAssertEqual([old].droppingRetiredOpenAIPreset(activeID: "tts.openai"), [old])
-        XCTAssertEqual([own].droppingRetiredOpenAIPreset(activeID: "tts.system"), [own])
-        XCTAssertFalse(TTSProviderConfig.defaultProviders.contains { $0.id == "tts.openai" })
     }
 
     // MARK: - Notion

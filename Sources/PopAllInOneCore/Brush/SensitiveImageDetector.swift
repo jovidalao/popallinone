@@ -58,11 +58,6 @@ public struct DetectedSensitiveRegion: Identifiable, Equatable, Sendable {
     public let normalizedRect: CGRect
 
     public var category: String { kind.title }
-
-    public init(kind: SensitiveCategoryKind, normalizedRect: CGRect) {
-        self.kind = kind
-        self.normalizedRect = normalizedRect
-    }
 }
 
 public enum SensitiveImageDetector {

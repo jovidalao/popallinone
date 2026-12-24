@@ -383,7 +383,7 @@ const stage = $('[data-brush]')
 if (stage) {
   const image = $('img', stage), canvas = $('.ink', stage), landing = $('.landing', stage), hint = $('.hint', stage), pen = canvas.getContext('2d')
   const lines = JSON.parse(stage.dataset.words)
-  let points = [], drawing = false, touched = false, playing = 0, reading = null, adding = false
+  let points = [], drawing = false, touched = false, playing = 0, reading = null
   new ResizeObserver(() => { const r = stage.getBoundingClientRect(), d = devicePixelRatio; canvas.width = r.width * d; canvas.height = r.height * d; pen.setTransform(d, 0, 0, d, 0, 0) }).observe(stage)
   const area = () => { const a = image.getBoundingClientRect(), b = stage.getBoundingClientRect(); return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height } }
   const bounds = () => { const xs = points.map(p => p[0]), ys = points.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y } }
@@ -413,23 +413,22 @@ if (stage) {
     for (let a = calm ? 0 : 1; a > 0; a -= .08) { if (points !== old) return; paint(a, false); await new Promise(requestAnimationFrame) }
     if (points === old) { points = []; pen.clearRect(0, 0, canvas.width, canvas.height) }
   }
-  const clear = () => { for (const card of [...landing.children]) if ($('[data-act=pin]', card)?.ariaPressed !== 'true') card.remove(); reading?.remove(); reading = null; adding = false }
+  const clear = () => { for (const card of [...landing.children]) if ($('[data-act=pin]', card)?.ariaPressed !== 'true') card.remove(); reading?.remove(); reading = null }
 
   function readCard(text) {
-    if (adding && reading) { const p = $('[data-text]', reading); p.innerText += `\n${text}`; return }
     clear()
     const card = panel('ocr'), p = $('[data-text]', card), box = bounds()
     p.innerText = text
-    const close = () => { card.remove(); if (reading === card) { reading = null; adding = false } }
+    const close = () => { card.remove(); if (reading === card) reading = null }
     const place = node => {
       stage.append(node)
       const x = Math.max(8, Math.min(stage.clientWidth - node.offsetWidth - 8, box.x + box.w / 2 - node.offsetWidth / 2)), y = box.y + box.h + 22
       node.style.left = `${x}px`; node.style.top = `${Math.min(y, stage.clientHeight - node.offsetHeight - 8)}px`
       reading = node
     }
-    wire(card, { text: () => p.innerText, close, swap: next => { card.remove(); adding = false; $('[data-act=close]', next).addEventListener('click', () => { next.remove(); reading = null }); place(next) },
+    wire(card, { text: () => p.innerText, close, swap: next => { card.remove(); $('[data-act=close]', next).addEventListener('click', () => { next.remove(); reading = null }); place(next) },
       translation: () => { const all = p.innerText.split('\n').map(l => POSTER[l]); return all.every(Boolean) ? { from: 'English', to: t('Español', '简体中文'), source: p.innerText, text: all.join('\n') } : null },
-      acts: { join: () => { p.innerText = p.innerText.replace(/\s*\n\s*/g, ' ') }, append: b => { adding = !adding; b.setAttribute('aria-pressed', String(adding)) } } })
+      acts: { image: () => shotCard({ x: box.x - 16, y: box.y - 16, w: box.w + 32, h: box.h + 32 }) } })
     place(card)
   }
 
@@ -467,7 +466,7 @@ if (stage) {
     if (e.button || e.target.closest('.glass, .bubble')) return
     touched = drawing = true; playing++
     hint.classList.remove('on')
-    if (!adding) { reading?.remove(); reading = null }
+    reading?.remove(); reading = null
     stage.setPointerCapture(e.pointerId); points = [at(e)]; paint()
   })
   stage.addEventListener('pointermove', e => { if (drawing) { for (const p of e.getCoalescedEvents?.() ?? [e]) points.push(at(p)); paint() } })

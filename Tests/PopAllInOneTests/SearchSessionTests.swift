@@ -90,11 +90,5 @@ final class SearchSessionTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         XCTAssertEqual(session.selected, 0)
         XCTAssertEqual(host.fittingSize.height, size.height, accuracy: 1)
-        if let path = ProcessInfo.processInfo.environment["POP_RENDER_SNAPSHOTS"],
-           let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to:
-                URL(fileURLWithPath: path).appendingPathComponent("SearchPanel.png"))
-        }
     }
 }

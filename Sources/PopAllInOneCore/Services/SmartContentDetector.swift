@@ -87,10 +87,6 @@ public struct DetectedColorValue: Equatable, Sendable {
         }
         return String(format: "Color(red: %.3f, green: %.3f, blue: %.3f)", r, g, b)
     }
-
-    public var nsColor: NSColor {
-        NSColor(srgbRed: r, green: g, blue: b, alpha: a)
-    }
 }
 
 // MARK: - Detected Identifier Case Suggestion
@@ -98,11 +94,6 @@ public struct DetectedColorValue: Equatable, Sendable {
 public struct DetectedIdentifierTransform: Equatable, Sendable {
     public let title: String
     public let result: String
-
-    public init(title: String, result: String) {
-        self.title = title
-        self.result = result
-    }
 }
 
 // MARK: - Smart Semantic Detection Result
@@ -627,78 +618,38 @@ public enum SmartContentDetector {
         if let m = Int(minF), !(0...59).contains(m) { return nil }
         if let h = Int(hourF), !(0...23).contains(h) { return nil }
 
-        if PopLocalization.isChinese {
-            let timePart: String
-            if minF == "*" && hourF == "*" {
-                timePart = "每分钟"
-            } else if minF.hasPrefix("*/"), let step = Int(minF.dropFirst(2)), step > 0, hourF == "*" {
-                timePart = "每 \(step) 分钟"
-            } else if hourF.hasPrefix("*/"), let step = Int(hourF.dropFirst(2)), step > 0 {
-                let mm = Int(minF).map { String(format: ":%02d", $0) } ?? ""
-                timePart = "每 \(step) 小时\(mm)"
-            } else if let m = Int(minF), let h = Int(hourF) {
-                timePart = String(format: "%02d:%02d", h, m)
-            } else if let m = Int(minF), hourF == "*" {
-                timePart = String(format: "每小时第 %02d 分", m)
-            } else {
-                timePart = "\(hourF):\(minF)"
-            }
-
-            let dayPart: String
-            if domF == "*" && monF == "*" && dowF == "*" {
-                dayPart = (timePart.hasPrefix("每")) ? "" : "每天 "
-            } else if domF == "*" && monF == "*" && (dowF == "1-5" || dowF == "MON-FRI") {
-                dayPart = "工作日 "
-            } else if domF == "*" && monF == "*" && (dowF == "0,6" || dowF == "6,0") {
-                dayPart = "周末 "
-            } else if domF == "*" && monF == "*", let dow = Int(dowF), (0...7).contains(dow) {
-                let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-                dayPart = "每\(names[dow]) "
-            } else if monF == "*" && dowF == "*", let dom = Int(domF), (1...31).contains(dom) {
-                dayPart = "每月 \(dom) 日 "
-            } else {
-                dayPart = "定时 "
-            }
-            return "\(dayPart)\(timePart)"
-        }
-
-        let timePart: String
-        let isRecurringInterval: Bool
+        let time: String
+        var repeats = true
         if minF == "*" && hourF == "*" {
-            timePart = "Every minute"
-            isRecurringInterval = true
+            time = L("Every minute", "每分钟")
         } else if minF.hasPrefix("*/"), let step = Int(minF.dropFirst(2)), step > 0, hourF == "*" {
-            timePart = "Every \(step) min"
-            isRecurringInterval = true
+            time = L("Every \(step) min", "每 \(step) 分钟")
         } else if hourF.hasPrefix("*/"), let step = Int(hourF.dropFirst(2)), step > 0 {
-            let mm = Int(minF).map { String(format: " at :%02d", $0) } ?? ""
-            timePart = "Every \(step) hr\(mm)"
-            isRecurringInterval = true
-        } else if let m = Int(minF), let h = Int(hourF) {
-            timePart = String(format: "%02d:%02d", h, m)
-            isRecurringInterval = false
+            let minute = Int(minF).map { String(format: ":%02d", $0) }
+            time = L("Every \(step) hr\(minute.map { " at \($0)" } ?? "")", "每 \(step) 小时\(minute ?? "")")
         } else if let m = Int(minF), hourF == "*" {
-            timePart = String(format: "Hourly at :%02d", m)
-            isRecurringInterval = true
+            time = L("Hourly at :\(String(format: "%02d", m))", "每小时第 \(String(format: "%02d", m)) 分")
         } else {
-            timePart = "\(hourF):\(minF)"
-            isRecurringInterval = false
+            repeats = false
+            time = if let m = Int(minF), let h = Int(hourF) { String(format: "%02d:%02d", h, m) } else { "\(hourF):\(minF)" }
         }
 
+        let day: String
         if domF == "*" && monF == "*" && dowF == "*" {
-            return isRecurringInterval ? timePart : "Daily at \(timePart)"
-        } else if domF == "*" && monF == "*" && (dowF == "1-5" || dowF == "MON-FRI") {
-            return isRecurringInterval ? "Weekdays · \(timePart)" : "Weekdays at \(timePart)"
+            return repeats ? time : L("Daily at \(time)", "每天 \(time)")
+        } else if domF == "*" && monF == "*" && dowF == "1-5" {
+            day = L("Weekdays", "工作日")
         } else if domF == "*" && monF == "*" && (dowF == "0,6" || dowF == "6,0") {
-            return isRecurringInterval ? "Weekends · \(timePart)" : "Weekends at \(timePart)"
+            day = L("Weekends", "周末")
         } else if domF == "*" && monF == "*", let dow = Int(dowF), (0...7).contains(dow) {
-            let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            return isRecurringInterval ? "Every \(names[dow]) · \(timePart)" : "Every \(names[dow]) at \(timePart)"
+            let en = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dow % 7], zh = ["日", "一", "二", "三", "四", "五", "六"][dow % 7]
+            day = L("Every \(en)", "每周\(zh)")
         } else if monF == "*" && dowF == "*", let dom = Int(domF), (1...31).contains(dom) {
-            return isRecurringInterval ? "Day \(dom) monthly · \(timePart)" : "Day \(dom) monthly at \(timePart)"
+            day = L("Day \(dom) monthly", "每月 \(dom) 日")
         } else {
-            return "Scheduled · \(timePart)"
+            return L("Scheduled · \(time)", "定时 \(time)")
         }
+        return L(repeats ? "\(day) · \(time)" : "\(day) at \(time)", "\(day) \(time)")
     }
 
     // MARK: - JSON / JWT / Base64 / URL-Decode / Code Detection

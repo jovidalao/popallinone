@@ -627,13 +627,30 @@ public enum CLIAIRunner {
             effectivePrompt = prompt
         }
 
+        // `--tools` / `--allowedTools` are variadic and swallow a trailing prompt argument (Claude exits 1), so the prompt goes in on stdin.
+        var result: String?
+        try await runEvents(of: "Claude CLI", executablePath, args, in: isolatedDir, prompt: effectivePrompt, onChunk: onChunk) { event in
+            if event["type"] as? String == "result" { result = event["result"] as? String }
+            guard event["type"] as? String == "stream_event",
+                  let delta = (event["event"] as? [String: Any])?["delta"] as? [String: Any],
+                  delta["type"] as? String == "text_delta" else { return nil }
+            return delta["text"] as? String
+        } orElse: { result }
+    }
+
+    /// Runs a tool that prints one JSON event per line. `text` gives what an event adds to the answer, `orElse` the whole answer when no event had any.
+    private static func runEvents(
+        of name: String, _ executablePath: String, _ args: [String], in dir: URL, prompt: String,
+        onChunk: @escaping @Sendable (String) -> Void,
+        text: ([String: Any]) -> String?,
+        orElse: () -> String?
+    ) async throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = args
-        process.currentDirectoryURL = isolatedDir
+        process.currentDirectoryURL = dir
         process.environment = LoginShellPathResolver.shared.mergedEnvironment()
-        // `--tools` / `--allowedTools` are variadic and swallow a trailing prompt argument (Claude exits 1), so the prompt goes in on stdin.
-        process.standardInput = try promptStdin(effectivePrompt, in: isolatedDir)
+        process.standardInput = try promptStdin(prompt, in: dir)
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -645,49 +662,28 @@ public enum CLIAIRunner {
         errDrainer.startDraining(errPipe.fileHandleForReading)
 
         try await withTaskCancellationHandler {
-            var emittedViaStreamDelta = false
-            var fallbackResultText = ""
-
+            var answered = false
             for try await line in outPipe.fileHandleForReading.bytes.lines {
                 try Task.checkCancellation()
-                guard let data = line.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    continue
-                }
-                let type = json["type"] as? String ?? ""
-                if type == "stream_event",
-                   let event = json["event"] as? [String: Any],
-                   let delta = event["delta"] as? [String: Any],
-                   (delta["type"] as? String) == "text_delta",
-                   let text = delta["text"] as? String,
-                   !text.isEmpty {
-                    emittedViaStreamDelta = true
-                    onChunk(text)
-                } else if type == "result",
-                          let res = json["result"] as? String,
-                          !res.isEmpty {
-                    fallbackResultText = res
-                }
+                guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      let chunk = text(event), !chunk.isEmpty else { continue }
+                answered = true
+                onChunk(chunk)
             }
 
             let exitCode = await waitForExitNonBlocking(process)
             let errMsg = errDrainer.finishAndRead(errPipe.fileHandleForReading)
-            if exitCode != 0 && emittedViaStreamDelta {
-                let reason = errMsg.isEmpty ? L("exit code \(exitCode)", "退出码 \(exitCode)") : errMsg
-                throw NSError(
-                    domain: "PopAllInOne.ClaudeCLI",
-                    code: Int(exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: L("Response interrupted: Claude CLI exited (\(reason))", "回复中断：Claude CLI 退出（\(reason)）")]
-                )
-            }
-            if !emittedViaStreamDelta && !fallbackResultText.isEmpty {
-                onChunk(fallbackResultText)
-            } else if exitCode != 0 && !emittedViaStreamDelta {
-                throw NSError(
-                    domain: "PopAllInOne.ClaudeCLI",
-                    code: Int(exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: errMsg.isEmpty ? L("Claude CLI exited with code \(exitCode)", "Claude CLI 退出码 \(exitCode)") : errMsg]
-                )
+            if !answered, let whole = orElse(), !whole.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                onChunk(whole)
+            } else if exitCode != 0 {
+                let message: String
+                if answered {
+                    let reason = errMsg.isEmpty ? L("exit code \(exitCode)", "退出码 \(exitCode)") : errMsg
+                    message = L("Response interrupted: \(name) exited (\(reason))", "回复中断：\(name) 退出（\(reason)）")
+                } else {
+                    message = errMsg.isEmpty ? L("\(name) exited with code \(exitCode)", "\(name) 退出码 \(exitCode)") : errMsg
+                }
+                throw NSError(domain: "PopAllInOne.CLI", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: message])
             }
         } onCancel: {
             errPipe.fileHandleForReading.readabilityHandler = nil
@@ -716,68 +712,14 @@ public enum CLIAIRunner {
             args += ["-i", stagedImagePath]
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = args
-        process.currentDirectoryURL = isolatedDir
-        process.environment = LoginShellPathResolver.shared.mergedEnvironment()
         // `-i <FILE>...` is variadic and would eat a trailing prompt; with no PROMPT argument `codex exec` reads it from stdin.
-        process.standardInput = try promptStdin(prompt, in: isolatedDir)
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-
-        let errDrainer = BoundedPipeAccumulator()
-        try process.run()
-        errDrainer.startDraining(errPipe.fileHandleForReading)
-
-        try await withTaskCancellationHandler {
-            var emittedCleanAnswer = false
-            for try await line in outPipe.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                guard let data = line.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let eventType = json["type"] as? String else {
-                    continue
-                }
-                if eventType == "item.completed",
-                   let item = json["item"] as? [String: Any],
-                   (item["type"] as? String) == "agent_message",
-                   let text = item["text"] as? String,
-                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    emittedCleanAnswer = true
-                    onChunk(text)
-                }
-            }
-            let exitCode = await waitForExitNonBlocking(process)
-            let errStr = errDrainer.finishAndRead(errPipe.fileHandleForReading)
-
-            if exitCode != 0 && emittedCleanAnswer {
-                let reason = errStr.isEmpty ? L("exit code \(exitCode)", "退出码 \(exitCode)") : errStr
-                throw NSError(
-                    domain: "PopAllInOne.CodexCLI",
-                    code: Int(exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: L("Response interrupted: Codex CLI exited (\(reason))", "回复中断：Codex CLI 退出（\(reason)）")]
-                )
-            }
-            if !emittedCleanAnswer,
-               let finalClean = try? String(contentsOf: lastMsgFile, encoding: .utf8),
-               !finalClean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                emittedCleanAnswer = true
-                onChunk(finalClean)
-            } else if exitCode != 0 && !emittedCleanAnswer {
-                throw NSError(
-                    domain: "PopAllInOne.CodexCLI",
-                    code: Int(exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: errStr.isEmpty ? L("Codex CLI exited with code \(exitCode)", "Codex CLI 退出码 \(exitCode)") : errStr]
-                )
-            }
-        } onCancel: {
-            errPipe.fileHandleForReading.readabilityHandler = nil
-            terminateProcessSafely(process)
-        }
+        try await runEvents(of: "Codex CLI", executablePath, args, in: isolatedDir, prompt: prompt, onChunk: onChunk) { event in
+            guard event["type"] as? String == "item.completed",
+                  let item = event["item"] as? [String: Any], item["type"] as? String == "agent_message",
+                  let text = item["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return text
+        } orElse: { try? String(contentsOf: lastMsgFile, encoding: .utf8) }
     }
 
     private static func runCustomCLITemplate(
@@ -874,19 +816,8 @@ public enum CLIAIRunner {
 
     /// Runs a quick headless connectivity check for a CLI tool with a bounded timeout.
     public static func testConnection(cli: CLIToolConfig, timeoutSeconds: TimeInterval = 25) async -> Result<String, Error> {
-        final class SnippetBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = ""
-            func append(_ s: String) {
-                lock.withLock {
-                    if value.count < 60 { value += s }
-                }
-            }
-            var text: String { lock.withLock { value } }
-        }
-
         let start = ProcessInfo.processInfo.systemUptime
-        let box = SnippetBox()
+        let box = ProviderStringCollector(limit: 60)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
@@ -909,7 +840,7 @@ public enum CLIAIRunner {
                 group.cancelAll()
             }
             let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-            let cleaned = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = box.value.trimmingCharacters(in: .whitespacesAndNewlines)
             return .success(L("Connected (\(ms) ms): \(cleaned.isEmpty ? "OK" : cleaned)", "连接成功（\(ms) ms）：\(cleaned.isEmpty ? "OK" : cleaned)"))
         } catch {
             return .failure(error)
@@ -1345,19 +1276,8 @@ public enum DirectAPIAIRunner {
     }
 
     public static func testConnection(provider: APIProviderConfig) async -> Result<String, Error> {
-        final class SnippetBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = ""
-            func append(_ s: String) {
-                lock.withLock {
-                    if value.count < 40 { value += s }
-                }
-            }
-            var text: String { lock.withLock { value } }
-        }
-
         let start = ProcessInfo.processInfo.systemUptime
-        let box = SnippetBox()
+        let box = ProviderStringCollector(limit: 40)
         do {
             try await stream(
                 provider: provider,
@@ -1367,7 +1287,7 @@ public enum DirectAPIAIRunner {
                 box.append(chunk)
             }
             let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
-            let cleaned = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = box.value.trimmingCharacters(in: .whitespacesAndNewlines)
             return .success(L("Connected (\(ms) ms): \(cleaned.isEmpty ? "OK" : cleaned)", "连接成功（\(ms) ms）：\(cleaned.isEmpty ? "OK" : cleaned)"))
         } catch {
             return .failure(error)

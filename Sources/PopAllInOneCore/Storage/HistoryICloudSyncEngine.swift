@@ -487,12 +487,10 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
     private let syncQueue = DispatchQueue(label: "com.popallinone.history.icloud.sync", qos: .utility)
     private let lock = NSLock()
     private var watchSources: [DispatchSourceFileSystemObject] = []
-    private var watchFDs: [Int32] = []
     private var pollTimer: DispatchSourceTimer?
     private var cachedDEK: SymmetricKey?
     private var cachedManifest: HistoryCloudVaultManifest?
     private var remoteChangeObservers: [UUID: @Sendable () -> Void] = [:]
-    private var legacyWatchToken: UUID?
 
     /// What `stat` says about a file. iCloud and this app both replace files whole, so an equal stamp means equal content.
     private struct FileStamp: Equatable {
@@ -532,7 +530,7 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
     }
 
     deinit {
-        stopWatching()
+        teardownDirectoryWatchers()
     }
 
     // MARK: - Backend Discovery
@@ -540,8 +538,7 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
     /// Resolves the best available iCloud backend:
     /// 1) Injected test directory (for deterministic tests)
     /// 2) Private iCloud Ubiquity Container (when built with Xcode iCloud entitlements)
-    /// 3) macOS iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/PopAllInOne/CloudSync`,
-    ///    automatically keeping `HistorySync` when an existing pre-upgrade vault already lives there)
+    /// 3) macOS iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/PopAllInOne/CloudSync`)
     public func resolveBackend() -> BackendResolution {
         if let custom = customSyncDirectory {
             return .available(.customDirectory(custom))
@@ -549,7 +546,7 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         let fm = FileManager.default
         if let containerURL = fm.url(forUbiquityContainerIdentifier: Self.ubiquityContainerIdentifier) {
             let docsDir = containerURL.appendingPathComponent("Documents", isDirectory: true)
-            let syncDir = Self.preferredSyncSubdirectory(in: docsDir)
+            let syncDir = docsDir.appendingPathComponent("CloudSync", isDirectory: true)
             return .available(.ubiquityContainer(syncDir))
         }
         let cloudDocs = fm.homeDirectoryForCurrentUser
@@ -569,21 +566,8 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
             ))
         }
         let appRoot = cloudDocs.appendingPathComponent("PopAllInOne", isDirectory: true)
-        let syncDir = Self.preferredSyncSubdirectory(in: appRoot)
+        let syncDir = appRoot.appendingPathComponent("CloudSync", isDirectory: true)
         return .available(.icloudDrive(syncDir))
-    }
-
-    private static func preferredSyncSubdirectory(in parent: URL) -> URL {
-        let fm = FileManager.default
-        let unified = parent.appendingPathComponent("CloudSync", isDirectory: true)
-        let legacy = parent.appendingPathComponent("HistorySync", isDirectory: true)
-        let hasUnified = fm.fileExists(atPath: unified.appendingPathComponent("vault.json").path)
-            || fm.fileExists(atPath: unified.appendingPathComponent(".vault.json.icloud").path)
-        if hasUnified { return unified }
-        let hasLegacy = fm.fileExists(atPath: legacy.appendingPathComponent("vault.json").path)
-            || fm.fileExists(atPath: legacy.appendingPathComponent(".vault.json.icloud").path)
-        if hasLegacy { return legacy }
-        return unified
     }
 
     public func currentVaultManifest() -> HistoryCloudVaultManifest? {
@@ -630,31 +614,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         }
     }
 
-    public func startWatching(onRemoteChange: @escaping @Sendable () -> Void) {
-        let old = lock.withLock { () -> UUID? in
-            let prev = legacyWatchToken
-            legacyWatchToken = nil
-            return prev
-        }
-        if let old { removeRemoteChangeObserver(old) }
-        let token = addRemoteChangeObserver(onRemoteChange)
-        lock.withLock { legacyWatchToken = token }
-    }
-
-    public func stopWatching() {
-        let old = lock.withLock { () -> UUID? in
-            let prev = legacyWatchToken
-            legacyWatchToken = nil
-            return prev
-        }
-        if let old {
-            removeRemoteChangeObserver(old)
-        } else {
-            let hasOthers = lock.withLock { !remoteChangeObservers.isEmpty }
-            if !hasOthers { teardownDirectoryWatchers() }
-        }
-    }
-
     private func notifyRemoteChangeObservers() {
         let handlers = lock.withLock { Array(remoteChangeObservers.values) }
         for handler in handlers {
@@ -675,7 +634,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         ensureDirectories(root: root)
 
         var sources: [DispatchSourceFileSystemObject] = []
-        var fds: [Int32] = []
         for dir in dirs {
             let fd = open(dir.path, O_EVTONLY)
             guard fd >= 0 else { continue }
@@ -692,7 +650,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
             }
             src.resume()
             sources.append(src)
-            fds.append(fd)
         }
 
         // Periodic fallback poll (25s) catches `.icloud` eviction downloads and deep changes missed by directory vnodes.
@@ -706,7 +663,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         let stillNeeded = lock.withLock { () -> Bool in
             guard !remoteChangeObservers.isEmpty else { return false }
             watchSources = sources
-            watchFDs = fds
             pollTimer = timer
             return true
         }
@@ -721,7 +677,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
             let s = watchSources
             let t = pollTimer
             watchSources = []
-            watchFDs = []
             pollTimer = nil
             return (s, t)
         }
@@ -1491,11 +1446,6 @@ public final class HistoryICloudSyncEngine: @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(manifest) else { return false }
         return coordinatedWrite(data, to: url)
-    }
-
-    /// Lists files matching `extensionFilter`, transparently triggering downloads for iCloud `.name.icloud` placeholders.
-    public func listLogicalFiles(in directory: URL, extensionFilter: String) -> [URL] {
-        listLogicalFilesWithPendingFlag(in: directory, extensionFilter: extensionFilter).files
     }
 
     /// `downloadEvicted`: whether to fetch a file iCloud moved off this Mac to save space, by its logical name.

@@ -28,7 +28,7 @@ final class PopAllInOneTests: XCTestCase {
             horizontalPoints.append(CGPoint(x: x, y: 200.0 + sin(x * 0.05) * 2.0))
         }
         let hRes = StrokeClassifier.classify(points: horizontalPoints, invocationMode: .smart)
-        XCTAssertEqual(hRes.gesture, .highlighter)
+        XCTAssertEqual(hRes, .highlighter)
 
         // 2) Multi-pass back-and-forth zig-zag smudge -> Highlighter
         var zigZagPoints: [CGPoint] = []
@@ -42,7 +42,7 @@ final class PopAllInOneTests: XCTestCase {
             zigZagPoints.append(CGPoint(x: x, y: 190))
         }
         let zRes = StrokeClassifier.classify(points: zigZagPoints, invocationMode: .smart)
-        XCTAssertEqual(zRes.gesture, .highlighter)
+        XCTAssertEqual(zRes, .highlighter)
 
         // 3) Hand-drawn loop around a target -> Lasso + Minimum Upright Bounding Rectangle
         var circlePoints: [CGPoint] = []
@@ -52,10 +52,11 @@ final class PopAllInOneTests: XCTestCase {
             circlePoints.append(CGPoint(x: cx + cos(theta) * rx, y: cy + sin(theta) * ry))
         }
         let cRes = StrokeClassifier.classify(points: circlePoints, invocationMode: .smart)
-        XCTAssertEqual(cRes.gesture, .lasso)
-        XCTAssertEqual(cRes.minimumBoundingRect.minX, cx - rx, accuracy: 2.0)
-        XCTAssertEqual(cRes.minimumBoundingRect.width, rx * 2, accuracy: 4.0)
-        XCTAssertEqual(cRes.minimumBoundingRect.height, ry * 2, accuracy: 4.0)
+        XCTAssertEqual(cRes, .lasso)
+        let bounds = StrokeClassifier.minimumUprightBoundingRect(for: circlePoints)
+        XCTAssertEqual(bounds.minX, cx - rx, accuracy: 2.0)
+        XCTAssertEqual(bounds.width, rx * 2, accuracy: 4.0)
+        XCTAssertEqual(bounds.height, ry * 2, accuracy: 4.0)
 
         // 3b) Narrow single-line closed loop (circling one line of text) MUST classify as Lasso, not Highlighter!
         var narrowLoopPoints: [CGPoint] = []
@@ -64,14 +65,14 @@ final class PopAllInOneTests: XCTestCase {
             narrowLoopPoints.append(CGPoint(x: 400.0 + cos(theta) * 120.0, y: 200.0 + sin(theta) * 14.0))
         }
         let narrowRes = StrokeClassifier.classify(points: narrowLoopPoints, invocationMode: .smart)
-        XCTAssertEqual(narrowRes.gesture, .lasso, "Circling a single narrow line of text must still classify as Lasso")
+        XCTAssertEqual(narrowRes, .lasso, "Circling a single narrow line of text must still classify as Lasso")
 
         // 4) Forced mode overrides
         let forcedShot = StrokeClassifier.classify(points: horizontalPoints, invocationMode: .forceScreenshot)
-        XCTAssertEqual(forcedShot.gesture, .lasso)
+        XCTAssertEqual(forcedShot, .lasso)
 
         let forcedOCR = StrokeClassifier.classify(points: circlePoints, invocationMode: .forceOCR)
-        XCTAssertEqual(forcedOCR.gesture, .highlighter)
+        XCTAssertEqual(forcedOCR, .highlighter)
     }
 
     // MARK: - 2. Vision Character-Level Highlighter OCR (Chinese Sub-Phrase & Mixed CJK/English)
@@ -707,9 +708,15 @@ final class PopAllInOneTests: XCTestCase {
 
     // MARK: - 11. Kubai Icons Registry, Fail-Closed Redaction & Non-Deadlocking CLI OCR
 
-    /// Icons are decoded one at a time from line.json (Vendor/kubai-icons-swift): each name must be found and readable.
-    func testEveryKubaiLineIconDecodesOnDemand() {
-        XCTAssertEqual(KubaiLineName.allCases.filter { $0.category.isEmpty }.map(\.rawValue), [])
+    /// Icons are decoded one at a time from line.json (Vendor/kubai-icons-swift): each must be readable, and each name the app maps to must exist.
+    func testEveryKubaiLineIconDecodesOnDemand() throws {
+        XCTAssertEqual(KubaiLineIcon.names.count, 1450)
+        XCTAssertEqual(KubaiLineIcon.names.filter { !KubaiLineIcon.isReadable($0) }, [])
+
+        let registry = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/PopAllInOneCore/UI/Icons/PopIconView.swift")
+        let mapped = try String(contentsOf: registry, encoding: .utf8).matches(of: #/kubaiLine: "([^"]+)"/#).map { String($0.output.1) }
+        XCTAssertGreaterThan(mapped.count, 50)
+        XCTAssertEqual(mapped.filter { !KubaiLineIcon.exists($0) }, [])
     }
 
     func testKubaiIconsRegistryFailClosedRedactionAndNonDeadlockingCLIOCR() async throws {
@@ -1008,370 +1015,25 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertFalse(SensitiveImageDetector.isValidChineseID("12345"))
     }
 
-    // MARK: - 12. On-Demand 2x Retina Visual Snapshot Harness (Activated only via POP_RENDER_SNAPSHOTS)
-
+    /// The card takes its bar's width, so the smart action's label is never cut to "Join…".
     @MainActor
-    func testRenderVisualSnapshotsIfRequested() throws {
-        guard let outDir = ProcessInfo.processInfo.environment["POP_RENDER_SNAPSHOTS"], !outDir.isEmpty else {
-            return
-        }
-        _ = NSApplication.shared
-        let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
-        try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
-
-        func snapshot<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name, filename: String) {
-            let colorScheme: ColorScheme = (appearance == .darkAqua) ? .dark : .light
-            let wrapped = view.environment(\.colorScheme, colorScheme)
-            let hosting = NSHostingView(rootView: wrapped)
-            hosting.appearance = NSAppearance(named: appearance)
-            hosting.frame = CGRect(origin: .zero, size: size)
-
-            let win = NSWindow(
-                contentRect: CGRect(origin: CGPoint(x: -5000, y: -5000), size: size),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            win.isOpaque = false
-            win.backgroundColor = .clear
-            win.appearance = NSAppearance(named: appearance)
-            win.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            hosting.layoutSubtreeIfNeeded()
-
-            let scale = 2
-            guard let rep = NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: Int(size.width) * scale,
-                pixelsHigh: Int(size.height) * scale,
-                bitsPerSample: 8,
-                samplesPerPixel: 4,
-                hasAlpha: true,
-                isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0,
-                bitsPerPixel: 0
-            ) else { return }
-            rep.size = size
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-            if let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: outURL.appendingPathComponent(filename))
-            }
-            win.orderOut(nil)
-        }
-
-        let darkPanelBackdrop = LinearGradient(colors: [Color(red: 0.12, green: 0.14, blue: 0.19), Color(red: 0.08, green: 0.09, blue: 0.13)], startPoint: .top, endPoint: .bottom)
-        let lightPanelBackdrop = LinearGradient(colors: [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.94, green: 0.95, blue: 0.97)], startPoint: .top, endPoint: .bottom)
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("PopSnap_\(UUID().uuidString)")
+    func testOCRCardIsAsWideAsItsBar() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("PopCard_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let settings = AppSettings(customDirectory: tempDir)
-        settings.appearancePreset = .dark
-        let controller = SettingsWindowController.shared
-        let perms = PermissionManager.shared
-        let plugins = PluginStore(directoryURL: tempDir.appendingPathComponent("Plugins"))
-        let hotKeys = HotKeyManager.shared
-        let coord = AppCoordinator.shared
-
-        // 1. Settings 8 tabs in Dark Mode + key tabs in Light Mode
-        for (tab, slug) in [
-            (SettingsWindowController.generalTab, "settings_tab0_general"),
-            (SettingsWindowController.actionsTab, "settings_tab1_actions"),
-            (SettingsWindowController.providersTab, "settings_tab2_providers"),
-            (SettingsWindowController.workshopTab, "settings_tab3_workshop"),
-            (SettingsWindowController.selectionTab, "settings_tab4_selection"),
-            (SettingsWindowController.brushTab, "settings_tab5_brush"),
-            (SettingsWindowController.historyTab, "settings_tab6_history"),
-            (SettingsWindowController.shortcutsTab, "settings_tab7_shortcuts")
-        ] {
-            controller.selectedTab = tab
-            let view = SettingsMainView(
-                controller: controller,
-                settings: settings,
-                permissions: perms,
-                pluginStore: plugins,
-                hotKeys: hotKeys,
-                coordinator: coord
-            )
-            snapshot(view, size: CGSize(width: 920, height: 660), appearance: .darkAqua, filename: "\(slug)_dark.png")
-            if tab == SettingsWindowController.generalTab
-                || tab == SettingsWindowController.selectionTab
-                || tab == SettingsWindowController.actionsTab
-                || tab == SettingsWindowController.providersTab {
-                snapshot(view, size: CGSize(width: 920, height: 660), appearance: .aqua, filename: "\(slug)_light.png")
-            }
+        func width(smartTitle: String) -> CGFloat {
+            let payload = CapturePayload(source: .brushOCR, text: "short", fallbackImageURL: URL(fileURLWithPath: "/dev/null"), anchorRectOnScreen: .zero, screenFrame: .zero)
+            let smart = ActionDescriptor(id: "special.join_lines_copy", title: smartTitle, icon: .sfSymbol("text.justify.leading"), category: .builtin, supportedKinds: [.text], isContextualSpecial: true)
+            return NSHostingView(rootView: SelectionAndOCRPopupView(
+                payload: payload, actions: [smart], aiRoutes: [], wordCountBadge: nil, showKeyboardHints: false, keyboardNavState: CapsuleKeyboardNavState(), settings: settings,
+                onUpdateOCRText: { _ in }, onSwitchOCRToImageMode: {}, onRequestPanelKeyFocus: {}, onRequestPanelResize: {}, onTriggerAction: { _ in },
+                onTriggerAIRoute: { _ in }, onTriggerSearchEngine: { _ in }, onTriggerTextTransform: { _ in }, onCopyWordCountStats: {}
+            )).fittingSize.width
         }
-
-        controller.selectedTab = 2
-        controller.requestedProviderSubTab = .notes
-        let notesSettingsView = SettingsMainView(
-            controller: controller,
-            settings: settings,
-            permissions: perms,
-            pluginStore: plugins,
-            hotKeys: hotKeys,
-            coordinator: coord
-        )
-        snapshot(notesSettingsView, size: CGSize(width: 920, height: 680), appearance: .darkAqua, filename: "settings_tab2_notes_dark.png")
-
-        settings.activeOCRProviderID = "ocr.vision_llm"
-        controller.requestedProviderSubTab = .ocr
-        let ocrSettingsView = SettingsMainView(
-            controller: controller,
-            settings: settings,
-            permissions: perms,
-            pluginStore: plugins,
-            hotKeys: hotKeys,
-            coordinator: coord
-        )
-        snapshot(ocrSettingsView, size: CGSize(width: 920, height: 680), appearance: .aqua, filename: "settings_tab2_ocr_light.png")
-
-        // Recognition history floating panel with sample rows (isolated store, never the user's history)
-        let historyStore = RecentCapturesStore(baseDirectory: tempDir.appendingPathComponent("History"))
-        let shotImage = NSImage(size: CGSize(width: 360, height: 200), flipped: false) { rect in
-            NSColor(calibratedRed: 0.16, green: 0.20, blue: 0.28, alpha: 1).setFill()
-            rect.fill()
-            ("PopAllInOne 圈选截图" as NSString).draw(at: CGPoint(x: 24, y: 90), withAttributes: [
-                .font: NSFont.systemFont(ofSize: 24, weight: .bold), .foregroundColor: NSColor.white
-            ])
-            return true
-        }.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-        let shotURL = historyStore.saveCGImage(shotImage, prefix: "lasso")
-        let historySamples = [
-            CapturePayload(timestamp: Date().addingTimeInterval(-86_400 * 2), source: .brushOCR, text: "Swift Concurrency 中 MainActor.assumeIsolated 仅在已确定处于主线程时使用。", sourceAppName: "Safari", anchorRectOnScreen: .zero, screenFrame: .zero),
-            CapturePayload(timestamp: Date().addingTimeInterval(-3_600 * 3), source: .brushLasso, imageURL: shotURL, imageSize: CGSize(width: 360, height: 200), sourceAppName: "Figma", anchorRectOnScreen: .zero, screenFrame: .zero),
-            CapturePayload(timestamp: Date().addingTimeInterval(-600), source: .brushOCR, text: "今天下午 3 点在 5 楼会议室评审识别历史面板的交互方案，请提前准备多选与批量操作的演示。", sourceAppName: "微信", anchorRectOnScreen: .zero, screenFrame: .zero),
-            CapturePayload(source: .brushOCR, text: "kubectl rollout restart deployment/popallinone-api -n production", sourceAppName: "Ghostty", anchorRectOnScreen: .zero, screenFrame: .zero)
-        ]
-        for sample in historySamples {
-            historyStore.record(sample)
-        }
-        historyStore.setStarred(true, ids: [historySamples[1].id])
-        for preset: (AppearancePreset, NSAppearance.Name, String) in [(.dark, .darkAqua, "dark"), (.light, .aqua, "light")] {
-            settings.appearancePreset = preset.0
-            let panelView = CaptureHistoryBrowserView(store: historyStore, settings: settings, chrome: .floating)
-                .frame(width: 820, height: 540)
-                .background(preset.1 == .darkAqua ? darkPanelBackdrop : lightPanelBackdrop)
-            snapshot(panelView, size: CGSize(width: 820, height: 540), appearance: preset.1, filename: "history_panel_\(preset.2).png")
-        }
-        settings.appearancePreset = .dark
-
-        // 2. Smart Floating Capsules (Color Swatch, Math, Keyboard Hints, Kubai Duotone, Kubai Layered)
-        let darkBackdrop = LinearGradient(
-            colors: [Color(red: 0.12, green: 0.14, blue: 0.19), Color(red: 0.08, green: 0.09, blue: 0.13)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        let lightBackdrop = LinearGradient(
-            colors: [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.94, green: 0.95, blue: 0.97)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-
-        let baseTextActions: [ActionDescriptor] = [
-            ActionDescriptor(id: "builtin.copy", title: "复制", icon: .sfSymbol("doc.on.doc"), category: .builtin, supportedKinds: [.text]),
-            ActionDescriptor(id: "builtin.translate", title: "翻译", icon: .sfSymbol("character.bubble"), category: .builtin, supportedKinds: [.text]),
-            ActionDescriptor(id: "builtin.ask_ai", title: "发给 AI", icon: .sfSymbol("sparkles"), category: .aiMenu, supportedKinds: [.text], hasSubmenu: true),
-            ActionDescriptor(id: "builtin.search", title: "搜索", icon: .sfSymbol("magnifyingglass"), category: .searchMenu, supportedKinds: [.text], hasSubmenu: true),
-            ActionDescriptor(id: "builtin.text_transform", title: "文本变换", icon: .sfSymbol("textformat"), category: .textTransformMenu, supportedKinds: [.text], hasSubmenu: true),
-            ActionDescriptor(id: "builtin.share", title: "系统分享", icon: .sfSymbol("square.and.arrow.up"), category: .builtin, supportedKinds: [.text])
-        ]
-
-        let colorAction = ActionDescriptor(
-            id: "special.color", title: "#5393FF", icon: .sfSymbol("paintpalette"),
-            category: .builtin, supportedKinds: [.text], isContextualSpecial: true, swatchColorHex: "#5393FF"
-        )
-        let mathAction = ActionDescriptor(
-            id: "special.math", title: "= 492", icon: .sfSymbol("equal.square"),
-            category: .builtin, supportedKinds: [.text], isContextualSpecial: true
-        )
-
-        let capsuleGallery = VStack(spacing: 16) {
-            CapsuleActionBarView(
-                actions: [colorAction] + baseTextActions.prefix(5),
-                maxPrimaryCount: 7, appearance: .dark,
-                tooltipPlacement: .bottom,
-                aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-                searchEngines: SearchEngineConfig.defaultEngines,
-                wordCountBadge: "7 字符",
-                onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-            )
-            CapsuleActionBarView(
-                actions: [mathAction] + baseTextActions.prefix(5),
-                maxPrimaryCount: 7, appearance: .dark,
-                tooltipPlacement: .bottom,
-                aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-                searchEngines: SearchEngineConfig.defaultEngines,
-                wordCountBadge: "19 字符",
-                onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-            )
-            CapsuleActionBarView(
-                actions: Array(baseTextActions.prefix(6)),
-                maxPrimaryCount: 7, appearance: .dark,
-                tooltipPlacement: .bottom,
-                aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-                searchEngines: SearchEngineConfig.defaultEngines,
-                wordCountBadge: "12 词",
-                showKeyboardIndexBadges: true,
-                highlightedIndex: 1,
-                onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-            )
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(darkBackdrop)
-        snapshot(capsuleGallery, size: CGSize(width: 580, height: 320), appearance: .darkAqua, filename: "capsules_kubai_gallery_dark.png")
-
-        let capsuleLightGallery = VStack(spacing: 16) {
-            CapsuleActionBarView(
-                actions: [colorAction] + baseTextActions.prefix(5),
-                maxPrimaryCount: 7, appearance: .light,
-                tooltipPlacement: .bottom,
-                aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-                searchEngines: SearchEngineConfig.defaultEngines,
-                wordCountBadge: "7 字符",
-                onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-            )
-            CapsuleActionBarView(
-                actions: [mathAction] + baseTextActions.prefix(5),
-                maxPrimaryCount: 7, appearance: .light,
-                tooltipPlacement: .bottom,
-                aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-                searchEngines: SearchEngineConfig.defaultEngines,
-                wordCountBadge: "19 字符",
-                onTriggerAction: { _ in }, onTriggerAIRoute: { _ in }
-            )
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(lightBackdrop)
-        snapshot(capsuleLightGallery, size: CGSize(width: 580, height: 220), appearance: .aqua, filename: "capsules_kubai_gallery_light.png")
-
-        // 3. Dedicated Bob-Style Translation Card
-        let transPayload = CapturePayload(
-            source: .mouseSelection,
-            text: "PopAllInOne 是一款采用液态玻璃质感、支持单笔桌面画笔识字与自定义服务商的原生 macOS 效率工具。",
-            isEditable: true,
-            originToken: SelectionOriginToken(pid: 1, bundleIdentifier: "com.apple.Notes", appName: "备忘录", axElement: nil, selectedRange: nil, originalText: "x"),
-            anchorRectOnScreen: .zero,
-            screenFrame: .zero
-        )
-        let transVM = TranslationSessionViewModel(payload: transPayload, settings: settings)
-        transVM.setPreviewResult(
-            translated: "PopAllInOne is a native macOS productivity tool featuring Liquid Glass aesthetics, single-stroke desktop brush OCR, and customizable service providers.",
-            detectedCode: "zh-Hans"
-        )
-        let transStage = TranslationPopoverView(vm: transVM, settings: settings, onClose: {})
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(darkBackdrop)
-        snapshot(transStage, size: CGSize(width: 490, height: 340), appearance: .darkAqua, filename: "translation_card_dark.png")
-
-        // 3b. Unified OCR card (accumulating) + keyboard filter list
-        let ocrPayload = CapturePayload(
-            source: .brushOCR,
-            text: "Quarterly revenue grew 18% while churn fell\nto 2.1%, driven by the new onboarding flow.\n\n第二段：识别结果可以直接点进来改错字。",
-            fallbackImageURL: URL(fileURLWithPath: "/dev/null"),
-            anchorRectOnScreen: .zero,
-            screenFrame: .zero
-        )
-        let ocrStage = SelectionAndOCRPopupView(
-            payload: ocrPayload,
-            actions: AppCoordinator.shared.buildOrderedActions(for: ocrPayload, using: settings),
-            aiRoutes: [],
-            wordCountBadge: nil,
-            showKeyboardHints: false,
-            keyboardNavState: CapsuleKeyboardNavState(),
-            settings: settings,
-            accumulatedCount: 2,
-            onUpdateOCRText: { _ in },
-            onSwitchOCRToImageMode: {},
-            onRequestPanelKeyFocus: {},
-            onRequestPanelResize: {},
-            onTriggerAction: { _ in },
-            onTriggerAIRoute: { _ in },
-            onTriggerSearchEngine: { _ in },
-            onTriggerTextTransform: { _ in },
-            onCopyWordCountStats: {}
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(darkBackdrop)
-        snapshot(ocrStage, size: CGSize(width: 460, height: 300), appearance: .darkAqua, filename: "ocr_card_dark.png")
-
-        let filterPayload = CapturePayload(source: .keyboardSelection, text: "keyboard summoned", anchorRectOnScreen: .zero, screenFrame: .zero)
-        let filterActions = AppCoordinator.shared.buildOrderedActions(for: filterPayload, using: settings)
-        let filterState = CapsuleKeyboardNavState(highlightedIndex: 0)
-        filterState.allActions = filterActions
-        filterState.filterQuery = "s"
-        let filterStage = SelectionAndOCRPopupView(
-            payload: filterPayload,
-            actions: filterActions,
-            aiRoutes: [],
-            wordCountBadge: nil,
-            showKeyboardHints: true,
-            keyboardNavState: filterState,
-            settings: settings,
-            onUpdateOCRText: { _ in },
-            onSwitchOCRToImageMode: {},
-            onRequestPanelKeyFocus: {},
-            onRequestPanelResize: {},
-            onTriggerAction: { _ in },
-            onTriggerAIRoute: { _ in },
-            onTriggerSearchEngine: { _ in },
-            onTriggerTextTransform: { _ in },
-            onCopyWordCountStats: {}
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(darkBackdrop)
-        snapshot(filterStage, size: CGSize(width: 460, height: 360), appearance: .darkAqua, filename: "capsule_filter_dark.png")
-
-        // 4. Top Image Card (showing applied opaque redaction + highlight box & unified single-surface card!)
-        let rawDemoImg = NSImage(size: CGSize(width: 560, height: 320), flipped: false) { rect in
-            NSColor(calibratedRed: 0.13, green: 0.15, blue: 0.19, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16).fill()
-            let tAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 24, weight: .bold), .foregroundColor: NSColor.white]
-            let sAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.systemTeal]
-            ("PopAllInOne 画圈截图示例" as NSString).draw(at: CGPoint(x: 36, y: 195), withAttributes: tAttrs)
-            ("TOKEN: [DEMO-SAMPLE-AREA]" as NSString).draw(at: CGPoint(x: 36, y: 125), withAttributes: sAttrs)
-            return true
-        }
-        let redactedCG = try ImageAnnotationRenderer.render(baseImage: rawDemoImg, annotations: [
-            NormalizedImageAnnotation(tool: .opaqueMask, normalizedRect: CGRect(x: 0.21, y: 0.49, width: 0.50, height: 0.14)),
-            NormalizedImageAnnotation(tool: .highlightBox, normalizedRect: CGRect(x: 0.05, y: 0.22, width: 0.65, height: 0.18))
-        ])
-        let demoImg = NSImage(cgImage: redactedCG, size: CGSize(width: 560, height: 320))
-        let imgPayload = CapturePayload(source: .brushLasso, imageSize: CGSize(width: 560, height: 320), anchorRectOnScreen: .zero, screenFrame: .zero)
-        let imgActions = ActionDescriptor.standardBuiltinActions.filter { $0.supportedKinds.contains(.image) }
-        let imgCardStage = TopImageFloatingCardView(
-            payload: imgPayload,
-            nsImage: demoImg,
-            stackIndex: 0,
-            stackCount: 2,
-            actions: imgActions,
-            aiRoutes: [AIRouteMenuItem(id: "r", title: "Claude", subtitle: "", symbolName: "sparkles", trustBadge: .isolatedPureQA)],
-            settings: settings,
-            onNavigateStack: { _ in },
-            onPinToDesktop: {},
-            onExplicitClose: {},
-            onTriggerAction: { _ in },
-            onTriggerAIRoute: { _ in }
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(darkBackdrop)
-        snapshot(imgCardStage, size: CGSize(width: 420, height: 320), appearance: .darkAqua, filename: "top_image_card_dark.png")
-
-        // 5. Menu Bar Popover (auto-fitted to intrinsic height)
-        let menuView = MenuBarPopoverView(
-            settings: settings,
-            permissions: perms,
-            recentCaptures: RecentCapturesStore.shared,
-            coordinator: coord,
-            lastExternalApp: ("com.apple.Safari", "Safari"),
-            onClosePopover: {},
-            onOpenSettings: { _ in }
-        )
-        let menuHost = NSHostingView(rootView: menuView.environment(\.colorScheme, .dark))
-        menuHost.layoutSubtreeIfNeeded()
-        snapshot(menuView, size: CGSize(width: 344, height: max(410, menuHost.fittingSize.height)), appearance: .darkAqua, filename: "menubar_popover_dark.png")
+        let title = String(repeating: "Join lines ", count: 8)
+        let label = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        XCTAssertEqual(width(smartTitle: "Join"), 330 + 2 * BarPlacement.margin, accuracy: 1)
+        XCTAssertGreaterThan(width(smartTitle: title), label + 2 * BarPlacement.margin)
     }
 
     // MARK: - 13. Selection Stability: Trackpad Momentum Scroll, Finger-Lift Micro-Scroll, & Fast Flick Guards
@@ -1712,10 +1374,10 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(CaptureHistoryBrowserModel.range(from: ids[3], to: ids[1], in: ids), Array(ids[1...3]))
     }
 
-    // MARK: - Global Shortcut Registry: Validation, Conflicts & Legacy Migration
+    // MARK: - Global Shortcut Registry: Validation & Conflicts
 
     @MainActor
-    func testShortcutRegistryValidationConflictsAndLegacyMigration() throws {
+    func testShortcutRegistryValidationAndConflicts() throws {
         let opt = UInt32(optionKey), cmd = UInt32(cmdKey), shift = UInt32(shiftKey), ctrl = UInt32(controlKey)
         XCTAssertNil(HotKeyShortcut(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: opt).validationError)
         XCTAssertNil(HotKeyShortcut(keyCode: UInt32(kVK_ANSI_N), carbonModifiers: ctrl | cmd).validationError)
@@ -1742,18 +1404,11 @@ final class PopAllInOneTests: XCTestCase {
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopShortcuts_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let customBrush = HotKeyShortcut(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: opt)
-        let legacy = #"{"smartBrushHotKey":{"keyCode":15,"carbonModifiers":2048},"keyboardTriggerHotKey":{"keyCode":35,"carbonModifiers":2304},"maxHistoryItems":10}"#
-        try legacy.write(to: dir.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
-        let migrated = AppSettings(customDirectory: dir)
-        XCTAssertEqual(migrated.shortcut(for: .smartBrush), customBrush, "Customized legacy brush hotkey survives")
-        XCTAssertFalse(migrated.hotKeyOverrides.keys.contains(AppShortcutAction.keyboardSummon.rawValue), "Legacy value equal to default is not pinned as an override")
-        XCTAssertEqual(migrated.maxHistoryItems, 10)
-        XCTAssertEqual(migrated.historyRetention, .session, "Upgrades keep the session-only privacy default")
-
-        migrated.setShortcut(nil, for: .showHistory)
-        migrated.saveImmediately()
+        let edited = AppSettings(customDirectory: dir)
+        edited.setShortcut(customBrush, for: .smartBrush)
+        edited.setShortcut(nil, for: .showHistory)
+        edited.saveImmediately()
         let reloaded = AppSettings(customDirectory: dir)
         XCTAssertNil(reloaded.shortcut(for: .showHistory), "An explicit unbind persists (distinct from default)")
         XCTAssertEqual(reloaded.shortcut(for: .smartBrush), customBrush)
@@ -2110,26 +1765,6 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(s.appRules.count, 1)
         s.toggleCurrentAppSelectionBlacklist(bundleID: "com.example.temp", appName: "TempApp")
         XCTAssertTrue(s.appRules.isEmpty, "Unmuting an app with no other rule flags must prune the inert entry")
-
-        // One-time migration strips untouched legacy defaultSensitiveAppRules while keeping user-added & customized rules.
-        let migDir = FileManager.default.temporaryDirectory.appendingPathComponent("PopMigRules_\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: migDir) }
-        try? FileManager.default.createDirectory(at: migDir, withIntermediateDirectories: true)
-        var legacyRules = AppRule.defaultSensitiveAppRules
-        if let termIdx = legacyRules.firstIndex(where: { $0.bundleIdentifier == "com.apple.Terminal" }) {
-            legacyRules[termIdx].disableSelectionPopup = true // User explicitly customized Terminal
-        }
-        legacyRules.append(AppRule(bundleIdentifier: "com.figma.Desktop", appName: "Figma", disableSelectionPopup: true, disableSimulatedCopy: true))
-        let legacyPayload: [String: Any] = [
-            "appRules": try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacyRules))
-        ]
-        if let rawData = try? JSONSerialization.data(withJSONObject: legacyPayload) {
-            try? rawData.write(to: migDir.appendingPathComponent("settings.json"))
-        }
-        let migrated = AppSettings(customDirectory: migDir)
-        XCTAssertEqual(Set(migrated.appRules.map(\.bundleIdentifier)), ["com.apple.Terminal", "com.figma.Desktop"],
-                       "Untouched shipped defaults must be removed while user-added & customized rules survive")
-        XCTAssertTrue(migrated.isSelectionDisabled(for: "com.1password.1password"), "Built-in protection still guards 1Password")
     }
 
     func testDoubleCopyChordAndCursorAnchoredHistoryPanel() {
@@ -2149,7 +1784,7 @@ final class PopAllInOneTests: XCTestCase {
     }
 
     @MainActor
-    func testHistoryIndexIsEncryptedAtRestMigratesLegacyAndNeverFallsBackToPlaintext() throws {
+    func testHistoryIndexIsEncryptedAtRestAndNeverFallsBackToPlaintext() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopCipher_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let indexURL = dir.appendingPathComponent("capture_history.json")
@@ -2166,17 +1801,6 @@ final class PopAllInOneTests: XCTestCase {
         let reloaded = RecentCapturesStore(baseDirectory: dir)
         reloaded.restore(retention: .oneWeek, maxItems: 20)
         XCTAssertEqual(reloaded.items.first?.text, secret, "Same key opens it again")
-
-        // Legacy plaintext index from an older build is read once, then rewritten encrypted.
-        let legacyDir = dir.appendingPathComponent("legacy")
-        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
-        let legacyIndex = legacyDir.appendingPathComponent("capture_history.json")
-        let legacyJSON = #"{"entries":[{"id":"\#(UUID().uuidString)","timestamp":\#(Date().timeIntervalSinceReferenceDate),"source":"brushOCR","text":"old note"}],"starredIDs":[]}"#
-        try Data(legacyJSON.utf8).write(to: legacyIndex)
-        let migrated = RecentCapturesStore(baseDirectory: legacyDir)
-        migrated.restore(retention: .oneWeek, maxItems: 20)
-        XCTAssertEqual(migrated.items.first?.text, "old note")
-        XCTAssertNil(try Data(contentsOf: legacyIndex).range(of: Data("old note".utf8)), "Rewritten encrypted on restore")
 
         // Keychain refused: nothing is written, history stays in memory and the UI is told.
         let lockedDir = dir.appendingPathComponent("locked")

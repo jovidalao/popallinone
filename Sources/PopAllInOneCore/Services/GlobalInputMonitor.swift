@@ -7,37 +7,11 @@ public struct SelectionGestureEvent: Sendable {
     public let gestureID: UInt64
     public let downPoint: CGPoint
     public let upPoint: CGPoint
-    public let dragDistance: CGFloat
+    public var dragDistance: CGFloat = 0
     public let originPID: pid_t
     public let originBundleID: String?
-    public let originAppName: String?
     public let windowFrameAtDown: CGRect?
     public let clickCount: Int
-    public let isShiftSelection: Bool
-
-    public init(
-        gestureID: UInt64,
-        downPoint: CGPoint,
-        upPoint: CGPoint,
-        dragDistance: CGFloat = 0,
-        originPID: pid_t,
-        originBundleID: String?,
-        originAppName: String?,
-        windowFrameAtDown: CGRect?,
-        clickCount: Int,
-        isShiftSelection: Bool = false
-    ) {
-        self.gestureID = gestureID
-        self.downPoint = downPoint
-        self.upPoint = upPoint
-        self.dragDistance = dragDistance
-        self.originPID = originPID
-        self.originBundleID = originBundleID
-        self.originAppName = originAppName
-        self.windowFrameAtDown = windowFrameAtDown
-        self.clickCount = clickCount
-        self.isShiftSelection = isShiftSelection
-    }
 }
 
 @MainActor
@@ -84,7 +58,6 @@ public final class GlobalInputMonitor {
     private var dragCountAtDown = 0
     private var originPIDAtDown: pid_t = 0
     private var originBundleIDAtDown: String?
-    private var originAppNameAtDown: String?
     private var windowFrameAtDown: CGRect?
 
     // Trackpad / Magic Mouse micro-scroll & momentum guard state
@@ -169,7 +142,7 @@ public final class GlobalInputMonitor {
             }
         }
 
-        // Local monitor allows practicing text selection inside OnboardingWindow's test field while ignoring floating panels.
+        // Selecting text in our own ordinary windows counts too; floating panels are ignored.
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mouseMask) { [weak self] event in
             let point = Self.screenLocation(for: event)
             let clicks: Int
@@ -316,7 +289,6 @@ public final class GlobalInputMonitor {
             suppressTriggeredDuringGesture = suppressMod.isPressed(in: modifierFlags)
             originPIDAtDown = front?.processIdentifier ?? 0
             originBundleIDAtDown = front?.bundleIdentifier
-            originAppNameAtDown = front?.localizedName
 
             // Snapshot the frontmost window frame for the window-drag guard. The WindowServer list costs ~1.7 ms and
             // runs on every click system-wide, so it stays off the main thread; a selection drag takes far longer.
@@ -352,7 +324,6 @@ public final class GlobalInputMonitor {
             let gestureID = activeGestureID
             let capturedDownPID = originPIDAtDown
             let capturedBundleID = originBundleIDAtDown
-            let capturedAppName = originAppNameAtDown
             let capturedDownWindowFrame = windowFrameAtDown
             let wasSuppressed = suppressTriggeredDuringGesture || suppressMod.isPressed(in: modifierFlags)
             let hadShift = mouseDownHadShift || modifierFlags.contains(.shift)
@@ -405,10 +376,8 @@ public final class GlobalInputMonitor {
                 dragDistance: finalDist,
                 originPID: pid,
                 originBundleID: currentFront?.bundleIdentifier ?? capturedBundleID,
-                originAppName: currentFront?.localizedName ?? capturedAppName,
                 windowFrameAtDown: pid == capturedDownPID ? capturedDownWindowFrame : nil,
-                clickCount: resolvedClicks,
-                isShiftSelection: hadShift
+                clickCount: resolvedClicks
             )
 
             if debounceNanoseconds > 0 {

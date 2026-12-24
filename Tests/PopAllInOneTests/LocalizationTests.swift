@@ -71,8 +71,6 @@ final class LocalizationTests: XCTestCase {
                     XCTAssertTrue(guide.contains("`\(permission.rawValue)`"), "Undocumented permission `\(permission.rawValue)` in \(lang.rawValue) guide")
                 }
 
-                let prompt = PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: "Dictionary lookup")
-                XCTAssertTrue(prompt.contains(guide))
                 if lang == .english {
                     XCTAssertFalse(containsHanCharacters(guide), "English PluginGuide.md must not contain CJK characters")
                 }

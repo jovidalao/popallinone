@@ -28,6 +28,6 @@ First public release. PopAllInOne is now free and open source under GPL-3.0.
 - **Shortcuts**: translate, ask AI, save to notes, redact an image or open Screen Brush from the Shortcuts app.
 - **Updates**: checks for new versions and installs them, once you allow it.
 - **Plugins**: one-file `.paio` plugins with a sandbox and declared permissions, installed in one click from the [plugin directory](https://popallin.one/plugins). Tells you when an installed one has an update or was taken down.
-- **Welcome guide**: turns on access, then lets you practise selecting and drawing on real examples. It follows the new permission steps of macOS 27.3.
+- **Welcome guide**: shows selecting and Screen Brush in short animations, then helps you turn on access. It follows the new permission steps of macOS 27.3.
 - **Installer window**: drag the app into Applications; the disk carries the app's icon.
 - **Local AI agents**: an opt-in bridge that lets Claude Code, Codex and others ask for a selection or a screen area.

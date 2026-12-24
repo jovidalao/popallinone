@@ -10,7 +10,6 @@ public final class HotKeyManager: ObservableObject {
     public static let shared = HotKeyManager()
 
     public var onPressed: ((AppShortcutAction) -> Void)?
-    public var onReleased: ((AppShortcutAction) -> Void)?
 
     /// Why an action's shortcut is not active (duplicate, invalid, taken by macOS or another app).
     @Published public private(set) var conflicts: [AppShortcutAction: String] = [:]
@@ -155,8 +154,7 @@ public final class HotKeyManager: ObservableObject {
     private func installHandlerIfNeeded() {
         guard eventHandlerRef == nil else { return }
         var eventTypes = [
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         ]
         let userData = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(
@@ -181,7 +179,7 @@ public final class HotKeyManager: ObservableObject {
             &hotKeyID
         )
         if status == noErr, hotKeyID.signature == Self.signature, hotKeyID.id == Self.escapeID {
-            if GetEventKind(event) == UInt32(kEventHotKeyPressed) { onEscape?() }
+            onEscape?()
             return
         }
         let actions = AppShortcutAction.allCases
@@ -190,15 +188,7 @@ public final class HotKeyManager: ObservableObject {
               hotKeyID.id >= 1, Int(hotKeyID.id) <= actions.count else {
             return
         }
-        let action = actions[Int(hotKeyID.id) - 1]
-        switch GetEventKind(event) {
-        case UInt32(kEventHotKeyPressed):
-            onPressed?(action)
-        case UInt32(kEventHotKeyReleased):
-            onReleased?(action)
-        default:
-            break
-        }
+        onPressed?(actions[Int(hotKeyID.id) - 1])
     }
 }
 

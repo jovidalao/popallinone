@@ -17,7 +17,7 @@ public enum ActionIcon: Equatable, Codable {
             let sym = String(trimmed.dropFirst("symbol:".count)).trimmingCharacters(in: .whitespaces)
             return .sfSymbol(sym.isEmpty ? "sparkles" : sym)
         }
-        if KubaiLineName(rawValue: trimmed) != nil {
+        if KubaiLineIcon.exists(trimmed) {
             return .kubai(trimmed)
         }
         if NSImage(systemSymbolName: trimmed, accessibilityDescription: nil) != nil {
@@ -51,17 +51,10 @@ public enum ActionCategory: String, Codable {
 /// One capsule slot that opens a menu of its member actions, so 30+ actions stay two clicks away
 /// without widening the bar (PopClip 2026.7 Action Submenus). Members are hidden from the top level.
 public struct ActionFolder: Codable, Equatable, Identifiable {
-    public var id: String
+    public var id: String = "folder.\(UUID().uuidString.prefix(8))"
     public var title: String
-    public var symbol: String
-    public var actionIDs: [String]
-
-    public init(id: String = "folder.\(UUID().uuidString.prefix(8))", title: String, symbol: String = "folder", actionIDs: [String] = []) {
-        self.id = id
-        self.title = title
-        self.symbol = symbol
-        self.actionIDs = actionIDs
-    }
+    public var symbol: String = "folder"
+    public var actionIDs: [String] = []
 }
 
 /// Local O(1) source-application classification used by the 3-Principle Smart Action Bar (zero network / zero AI latency).
@@ -138,35 +131,12 @@ public struct ActionDescriptor: Identifiable, Equatable {
     public var icon: ActionIcon
     public var category: ActionCategory
     public var supportedKinds: Set<PayloadKind>
-    public var requiresEditable: Bool
-    public var isContextualSpecial: Bool
-    public var hasSubmenu: Bool
+    public var requiresEditable: Bool = false
+    public var isContextualSpecial: Bool = false
     /// Optional hex color (e.g. "#5393FF") rendered as a real live color swatch inside the capsule button.
     public var swatchColorHex: String?
     /// Member actions of a `.folder` descriptor, already filtered for the current payload.
     public var children: [ActionDescriptor] = []
-
-    public init(
-        id: String,
-        title: String,
-        icon: ActionIcon,
-        category: ActionCategory,
-        supportedKinds: Set<PayloadKind>,
-        requiresEditable: Bool = false,
-        isContextualSpecial: Bool = false,
-        hasSubmenu: Bool = false,
-        swatchColorHex: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.icon = icon
-        self.category = category
-        self.supportedKinds = supportedKinds
-        self.requiresEditable = requiresEditable
-        self.isContextualSpecial = isContextualSpecial
-        self.hasSubmenu = hasSubmenu
-        self.swatchColorHex = swatchColorHex
-    }
 
     /// Default built-in action catalog ordered so universal high-frequency buttons (`Copy`, `Translate`, `Ask AI`)
     /// hold stable positions across read-only and editable contexts.
@@ -191,24 +161,21 @@ public struct ActionDescriptor: Identifiable, Equatable {
                 title: L("Ask AI", "问 AI"),
                 icon: .sfSymbol("sparkles"),
                 category: .aiMenu,
-                supportedKinds: [.text, .image],
-                hasSubmenu: true
+                supportedKinds: [.text, .image]
             ),
             ActionDescriptor(
                 id: "builtin.save_to_note",
                 title: L("Save", "收藏"),
                 icon: .sfSymbol("bookmark"),
                 category: .noteMenu,
-                supportedKinds: [.text, .image],
-                hasSubmenu: true
+                supportedKinds: [.text, .image]
             ),
             ActionDescriptor(
                 id: "builtin.search",
                 title: L("Search", "搜索"),
                 icon: .sfSymbol("magnifyingglass"),
                 category: .searchMenu,
-                supportedKinds: [.text],
-                hasSubmenu: true
+                supportedKinds: [.text]
             ),
             ActionDescriptor(
                 id: "builtin.cut",
@@ -252,8 +219,7 @@ public struct ActionDescriptor: Identifiable, Equatable {
                 title: L("Transform Text", "文本转换"),
                 icon: .sfSymbol("textformat"),
                 category: .textTransformMenu,
-                supportedKinds: [.text],
-                hasSubmenu: true
+                supportedKinds: [.text]
             ),
             ActionDescriptor(
                 id: "builtin.pin_image",

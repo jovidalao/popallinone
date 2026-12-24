@@ -431,55 +431,11 @@ public final class BrushOverlayController {
         if let payload { onCaptureCompleted?(payload, nil) }
     }
 
-    /// Tap-once trigger mode: releasing the hotkey keeps the Smart Brush armed and waiting for the user's stroke!
-    public func handleHotKeyReleased(mode: BrushInvocationMode) {
-        // Intentional no-op in tap-to-arm mode ("按一下快捷键就等用户画一笔").
-    }
-
     public func cancelSessionAnimated() {
-        guard let window = overlayWindow else {
-            cancelSession()
-            return
-        }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            cancelSession()
-            return
-        }
-        let closingSessionID = activeSessionID
-        activeSessionID = nil
-        screenshotTask?.cancel()
-        screenshotTask = nil
-        isMousePenDown = false
-        isSettlingStroke = false
-        if let escKeyMonitor {
-            NSEvent.removeMonitor(escKeyMonitor)
-            self.escKeyMonitor = nil
-        }
-        canvasView?.stopAnimations()
-        NSCursor.pop()
-        self.overlayWindow = nil
-        self.canvasView = nil
-        self.activeScreen = nil
-        self.capturedFreezeImage = nil
-        self.adjustContext = nil
-        self.ocrAdjustPayload = nil
-        forgetText()
-        VisionHelperClient.dropPrewarmed()
-        _ = closingSessionID
-        onSessionEnded?()
-
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.animator().alphaValue = 0.0
-        } completionHandler: {
-            Task { @MainActor in
-                window.orderOut(nil)
-            }
-        }
+        cancelSession(fading: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    public func cancelSession() {
+    public func cancelSession(fading: Bool = false) {
         activeSessionID = nil
         screenshotTask?.cancel()
         screenshotTask = nil
@@ -491,11 +447,9 @@ public final class BrushOverlayController {
             self.escKeyMonitor = nil
         }
         canvasView?.stopAnimations()
-        if overlayWindow != nil {
-            NSCursor.pop()
-        }
-        let hadOverlay = overlayWindow != nil
-        overlayWindow?.orderOut(nil)
+        let window = overlayWindow
+        if window != nil { NSCursor.pop() }
+        if !fading { window?.orderOut(nil) }
         overlayWindow = nil
         canvasView = nil
         activeScreen = nil
@@ -503,7 +457,18 @@ public final class BrushOverlayController {
         ocrAdjustPayload = nil
         forgetText()
         VisionHelperClient.dropPrewarmed()
-        if hadOverlay { onSessionEnded?() }
+        guard let window else { return }
+        onSessionEnded?()
+        guard fading else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 0.0
+        } completionHandler: {
+            Task { @MainActor in
+                window.orderOut(nil)
+            }
+        }
     }
 
     // MARK: - Space → Window Pick / Full-Screen Capture
@@ -755,14 +720,19 @@ public final class BrushOverlayController {
         return CGRect(x: x, y: y, width: edge(rect.maxX, goal.maxX) - x, height: edge(rect.maxY, goal.maxY) - y)
     }
 
-    /// Marked lines on their way to `goal`, top line first (y up): a line grows and shrinks at its ends, and a new one
-    /// starts at the side from which reading gets to it. The first ones are just there; they fade in.
+    /// Marks on their way to `goal`, in reading order (y up): a mark grows and shrinks at its ends, and a new one starts at
+    /// the side from which reading gets to it. The first ones are just there; they fade in.
     nonisolated static func glide(_ shown: [CGRect], to goal: [CGRect], by part: CGFloat) -> [CGRect] {
         guard !shown.isEmpty else { return goal }
-        return goal.map { line in
-            if let now = shown.first(where: { abs($0.midY - line.midY) < min($0.height, line.height) / 2 }) { return glide(now, to: line, by: part) }
-            let isBelow = shown.contains { $0.midY > line.midY }
-            return glide(CGRect(x: isBelow ? line.minX : line.maxX, y: line.minY, width: 0, height: line.height), to: line, by: part)
+        func sameLine(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < min(a.height, b.height) / 2 }
+        return goal.enumerated().map { i, mark in
+            // A line can have several marks (columns, labels), and each must follow its own, or it never arrives. After one
+            // step there are as many as there should be, in the same order.
+            let now = shown.count == goal.count && sameLine(shown[i], mark)
+                ? shown[i] : shown.first { sameLine($0, mark) && $0.minX <= mark.maxX && $0.maxX >= mark.minX }
+            if let now { return glide(now, to: mark, by: part) }
+            let comesAfter = shown.contains { sameLine($0, mark) ? $0.minX < mark.minX : $0.midY > mark.midY }
+            return glide(CGRect(x: comesAfter ? mark.minX : mark.maxX, y: mark.minY, width: 0, height: mark.height), to: mark, by: part)
         }
     }
 
@@ -887,14 +857,14 @@ public final class BrushOverlayController {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         let densePoints = StrokeClassifier.densifyStroke(viewPoints, maxStep: 5.0)
-        let classification = StrokeClassifier.classify(
+        let gesture = StrokeClassifier.classify(
             points: densePoints,
             invocationMode: mode,
             brushWidth: Self.brushWidthPt
         )
 
         // Compute visual scan target rect in view coordinates & immediately start the AI Scan Convergence animation!
-        let targetPadding: CGFloat = (classification.gesture == .highlighter) ? 14.0 : 4.0
+        let targetPadding: CGFloat = (gesture == .highlighter) ? 14.0 : 4.0
         let scanTargetViewRect = StrokeClassifier.minimumUprightBoundingRect(
             for: densePoints,
             padding: targetPadding,
@@ -902,9 +872,9 @@ public final class BrushOverlayController {
         )
         let scanAnimationTask: Task<Void, Never> = Task { @MainActor [weak self] in
             // Words marked while drawing are already where they belong: nothing to converge on.
-            guard let self, !reduceMotion, let canvas = self.canvasView, classification.gesture == .lasso || canvas.livePick.isEmpty else { return }
+            guard let self, !reduceMotion, let canvas = self.canvasView, gesture == .lasso || canvas.livePick.isEmpty else { return }
             await canvas.playSettlementScanAnimation(
-                gesture: classification.gesture,
+                gesture: gesture,
                 targetRect: scanTargetViewRect,
                 duration: 0.25
             )
@@ -930,7 +900,7 @@ public final class BrushOverlayController {
             ToastHUDController.shared.dismiss(ifShowing: slowHint)
         }
 
-        if classification.gesture == .lasso {
+        if gesture == .lasso {
             let viewRect = StrokeClassifier.minimumUprightBoundingRect(
                 for: densePoints,
                 padding: 2.0,
@@ -1879,7 +1849,7 @@ private final class BrushStrokeDrawingView: NSView {
         let now = ProcessInfo.processInfo.systemUptime
         if invocationMode == .smart && (now - lastClassifyTime) >= 0.06 {
             lastClassifyTime = now
-            liveGesture = StrokeClassifier.classify(points: points, invocationMode: .smart, brushWidth: 26.0).gesture
+            liveGesture = StrokeClassifier.classify(points: points, invocationMode: .smart, brushWidth: 26.0)
         }
 
         ensureDisplayLinkRunning()

@@ -78,17 +78,6 @@ final class SelectionNextStepTests: XCTestCase {
         XCTAssertEqual(pb.string(forType: .string), "copied while waiting")
     }
 
-    func testDoubaoIsAddedOnceForExistingUsers() throws {
-        func decoded(_ json: String) throws -> AppSettings.PersistedData { try JSONDecoder().decode(AppSettings.PersistedData.self, from: Data(json.utf8)) }
-        let old = try decoded(#"{"enabledDesktopAIAppBundleIDs":["com.anthropic.claudefordesktop"]}"#)
-        XCTAssertEqual(old.enabledDesktopAIAppBundleIDs, ["com.anthropic.claudefordesktop", "com.bot.pc.doubao"])
-        var off = old
-        off.enabledDesktopAIAppBundleIDs = ["com.anthropic.claudefordesktop"]
-        off.hasAddedDoubaoV1 = true
-        let again = try JSONDecoder().decode(AppSettings.PersistedData.self, from: JSONEncoder().encode(off))
-        XCTAssertEqual(again.enabledDesktopAIAppBundleIDs, ["com.anthropic.claudefordesktop"], "switched off stays off")
-    }
-
     func testTypedTextThatMatchesNothingBecomesAQuestion() {
         let state = CapsuleKeyboardNavState()
         state.allActions = ActionDescriptor.standardBuiltinActions.filter { $0.supportedKinds.contains(.text) }

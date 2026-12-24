@@ -1,6 +1,6 @@
 # AGENTS.md: PopAllInOne Coding Agent Guidelines
 
-Before modifying this repository, read [DEVELOPMENT.md](DEVELOPMENT.md) and [PLAN.md](PLAN.md).
+Before modifying this repository, read [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Hard Engineering Constraints (Do Not Regress)
 

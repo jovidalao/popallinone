@@ -7,19 +7,16 @@ import Combine
 public struct PreSyncBackupSnapshot: Codable, @unchecked Sendable {
     public var schemaVersion: Int = 1
     public var createdAt: Date
-    public var changedCategories: [String]
     public var settings: AppSettings.PersistedData
     /// Raw sources of locally installed plugins that were about to be removed by a remote tombstone (never auto-saved without review).
     public var removedPluginSources: [String: String]
 
     public init(
         createdAt: Date = Date(),
-        changedCategories: [String],
         settings: AppSettings.PersistedData,
         removedPluginSources: [String: String] = [:]
     ) {
         self.createdAt = createdAt
-        self.changedCategories = changedCategories
         self.settings = settings
         self.removedPluginSources = removedPluginSources
     }
@@ -27,7 +24,6 @@ public struct PreSyncBackupSnapshot: Codable, @unchecked Sendable {
 
 public struct PreSyncRestoreResult: @unchecked Sendable {
     public let didRestoreSettings: Bool
-    public let backupDate: Date?
     public let recoverablePlugins: [PluginDefinition]
 }
 
@@ -55,8 +51,6 @@ public final class CloudSyncManager: ObservableObject {
 
     @Published public private(set) var syncState: HistoryICloudSyncState = .disabled
     @Published public private(set) var pendingPlugins: [PendingSyncedPlugin] = []
-    @Published public private(set) var lastSyncedAt: Date?
-    @Published public private(set) var lastSyncedSectionsCount: Int = 0
     @Published public private(set) var lastSyncNotice: String?
     @Published public private(set) var latestPreSyncBackupAt: Date?
     @Published public private(set) var preSyncBackupCount: Int = 0
@@ -361,7 +355,7 @@ public final class CloudSyncManager: ObservableObject {
         guard let latestURL = sortedPreSyncBackupURLs().first,
               let data = try? Data(contentsOf: latestURL),
               let snap = try? ConfigICloudSyncEngine.canonicalJSONDecoder().decode(PreSyncBackupSnapshot.self, from: data) else {
-            return PreSyncRestoreResult(didRestoreSettings: false, backupDate: nil, recoverablePlugins: [])
+            return PreSyncRestoreResult(didRestoreSettings: false, recoverablePlugins: [])
         }
 
         // Restore all synced config domains back to their pre-sync values without altering sync toggles or local history retention.
@@ -401,7 +395,7 @@ public final class CloudSyncManager: ObservableObject {
         if settings.iCloudSyncEnabled {
             scheduleSync(immediate: false)
         }
-        return PreSyncRestoreResult(didRestoreSettings: true, backupDate: snap.createdAt, recoverablePlugins: recoverable)
+        return PreSyncRestoreResult(didRestoreSettings: true, recoverablePlugins: recoverable)
     }
 
     // MARK: - Pending Synced Plugins Review (AGENTS.md Rule 5)
@@ -598,8 +592,6 @@ public final class CloudSyncManager: ObservableObject {
 
         if !scope.hasAnyConfigCategory && !syncHistory {
             syncState = .synced(lastSyncedAt: Date(), remoteItemCount: 0)
-            lastSyncedAt = Date()
-            lastSyncedSectionsCount = 0
             pendingPlugins = []
             return syncState
         }
@@ -654,10 +646,6 @@ public final class CloudSyncManager: ObservableObject {
 
         let finalState = combineStates(configState: configState, historyState: historyState, configSectionCount: configSectionCount)
         syncState = finalState
-        if case .synced(let ts, _) = finalState {
-            lastSyncedAt = ts
-            lastSyncedSectionsCount = configSectionCount
-        }
         if shouldRetryDownload && activeSyncTask == nil {
             scheduleSync(immediate: false, delay: 4.0)
         }
@@ -733,13 +721,6 @@ public final class CloudSyncManager: ObservableObject {
         let fm = FileManager.default
         try? fm.createDirectory(at: backupsDirectoryURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-        var changed: [String] = []
-        if pulled.aiConfig != nil { changed.append(CloudSyncCategory.aiConfig.displayName) }
-        if pulled.serviceProviders != nil { changed.append(CloudSyncCategory.serviceProviders.displayName) }
-        if pulled.actionsAndSmart != nil { changed.append(CloudSyncCategory.actionsAndSmart.displayName) }
-        if pulled.preferences != nil { changed.append(CloudSyncCategory.preferences.displayName) }
-        if pulled.shortcuts != nil { changed.append(CloudSyncCategory.shortcuts.displayName) }
-
         var removedSources: [String: String] = [:]
         if settings.iCloudSyncPlugins {
             for deadID in pulled.pluginIDsToDelete {
@@ -747,12 +728,10 @@ public final class CloudSyncManager: ObservableObject {
                     removedSources[deadID] = existing.rawSource
                 }
             }
-            if !removedSources.isEmpty { changed.append(CloudSyncCategory.plugins.displayName) }
         }
 
         let snap = PreSyncBackupSnapshot(
             createdAt: Date(),
-            changedCategories: changed,
             settings: settings.makeSnapshot(),
             removedPluginSources: removedSources
         )
@@ -912,7 +891,6 @@ public final class CloudSyncManager: ObservableObject {
             case .synced(let d, _):
                 if case .synced(_, let count) = syncState {
                     syncState = .synced(lastSyncedAt: d, remoteItemCount: count)
-                    lastSyncedAt = d
                 }
             default:
                 break

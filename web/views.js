@@ -1,17 +1,11 @@
 // Page templates. Everything interpolated by `html` is escaped.
-import { readFileSync, existsSync } from 'node:fs'
-import { html, raw, icon, pluginIcon, safeURL, markdown, esc } from './html.js'
+import { html, raw, icon, pluginIcon, safeURL, markdown, esc, shared } from './html.js'
 
-// In the image these sit next to the server; in a checkout they are read from the repository.
-const doc = (name, path) => {
-  const local = new URL(`docs/${name}`, import.meta.url)
-  return readFileSync(existsSync(local) ? local : new URL(`../${path}`, import.meta.url), 'utf8')
-}
 const guides = {
-  en: markdown(doc('PluginGuide.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.md')),
-  zh: markdown(doc('PluginGuide.zh-Hans.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md'))
+  en: markdown(shared('Sources/PopAllInOneCore/Plugins/PluginGuide.md')),
+  zh: markdown(shared('Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md'))
 }
-const changes = { en: markdown(doc('CHANGELOG.md', 'CHANGELOG.md')), zh: markdown(doc('CHANGELOG.zh-CN.md', 'CHANGELOG.zh-CN.md')) }
+const changes = { en: markdown(shared('CHANGELOG.md')), zh: markdown(shared('CHANGELOG.zh-CN.md')) }
 
 const day = (ctx, ms) => html`<time datetime="${new Date(ms).toISOString()}">${new Intl.DateTimeFormat(ctx.lang === 'zh' ? 'zh-CN' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(ms)}</time>`
 const moment = ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' ')

@@ -8,7 +8,6 @@ public struct HistoryItemIndex: Sendable {
     public let listTitle: String
     public let expandedTitle: String
     public let metaLine: String
-    public let detailLine: String
     public let linkURL: URL?
     public let foldedSearchBlob: String
 
@@ -29,16 +28,6 @@ public struct HistoryItemIndex: Sendable {
             metaParts.append("\(Int(size.width))×\(Int(size.height))")
         }
         self.metaLine = metaParts.joined(separator: " · ")
-
-        var detailParts: [String] = []
-        if let app = item.sourceAppName, !app.isEmpty {
-            detailParts.append(L("From \(app)", "来源：\(app)"))
-        }
-        if item.primaryKind != .image, let text = item.text {
-            let lineCount = max(1, Self.fastLineCount(in: text))
-            detailParts.append(L("\(text.count) chars · \(lineCount) lines", "\(text.count) 字 · \(lineCount) 行"))
-        }
-        self.detailLine = detailParts.joined(separator: PopLocalization.isChinese ? "　" : "  ·  ")
 
         var searchParts: [String] = Self.bilingualSearchLabels(for: item)
         if let text = item.text, !text.isEmpty { searchParts.append(text) }
@@ -142,14 +131,6 @@ public struct HistoryItemIndex: Sendable {
               url.host != nil else { return nil }
         return url
     }
-
-    private static func fastLineCount(in text: String) -> Int {
-        var lines = 1
-        for byte in text.utf8 where byte == 0x0A {
-            lines += 1
-        }
-        return lines
-    }
 }
 
 /// Capture history: every selection, OCR and screenshot that popped a capsule or card (apps where selection is
@@ -203,7 +184,6 @@ public final class RecentCapturesStore: ObservableObject {
     public let tempCapturesDirectory: URL
     private let storage: HistoryStorageEngine
     private let syncEngine: HistoryICloudSyncEngine
-    public var sharedSyncEngine: HistoryICloudSyncEngine { syncEngine }
     private let indexKeyProvider: () -> SymmetricKey?
     private let imageTextRecognizer: (@Sendable (URL, SymmetricKey?) -> String?)?
     private var imageTextIndexing: Task<Void, Never>?
@@ -563,12 +543,6 @@ public final class RecentCapturesStore: ObservableObject {
     public func imageDecryptionKey(for url: URL) -> SymmetricKey? {
         if ephemeralEncryptedURLs.contains(url) { return ephemeralSessionKey }
         if !encryptionEnabled && !CaptureImageCodec.isEncryptedImage(at: url) { return nil }
-        return indexKey()
-    }
-
-    /// Active encryption key of this store (nil when encryption is disabled or Keychain unavailable).
-    public var activeEncryptionKey: SymmetricKey? {
-        guard encryptionEnabled else { return nil }
         return indexKey()
     }
 
@@ -1121,20 +1095,6 @@ public final class RecentCapturesStore: ObservableObject {
         syncEngine.currentRecoveryKeyString()
     }
 
-    public var iCloudKeyFingerprint: String? {
-        syncEngine.currentKeyShortFingerprint()
-    }
-
-    public var iCloudVaultHasPassphrase: Bool {
-        syncEngine.currentVaultManifest()?.hasPassphrase ?? false
-    }
-
-    public func revealICloudFolderInFinder() {
-        guard let dir = iCloudBackend?.syncDirectory else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.activateFileViewerSelecting([dir])
-    }
-
     public func syncNow(forceRewriteEncryptionMode: Bool = false) {
         guard iCloudSyncEnabled, retention.persistsAcrossLaunch else {
             iCloudSyncState = .disabled
@@ -1188,21 +1148,6 @@ public final class RecentCapturesStore: ObservableObject {
         switch res {
         case .success:
             bumpRevision()
-            return .success(())
-        case .failure(let err):
-            return .failure(err)
-        }
-    }
-
-    public func resetICloudVault() async -> Result<Void, HistoryEnvelopeError> {
-        let engine = syncEngine
-        let enc = iCloudCloudEncryptionEnabled
-        let res = await Task.detached(priority: .userInitiated) {
-            engine.resetCloudVault(encryptionEnabled: enc)
-        }.value
-        switch res {
-        case .success:
-            _ = await syncNowAndWait(forceRewriteEncryptionMode: true)
             return .success(())
         case .failure(let err):
             return .failure(err)

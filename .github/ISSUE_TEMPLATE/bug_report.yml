@@ -22,7 +22,7 @@ body:
     id: versions
     attributes:
       label: Diagnostics
-      description: Settings > General > Selection Diagnostics > Copy Diagnostics (No Content). If the app does not start, write the app and macOS versions.
+      description: Settings > About > Selection Diagnostics > Copy Diagnostics (No Content). If the app does not start, write the app and macOS versions.
       render: text
     validations: { required: true }
   - type: textarea
