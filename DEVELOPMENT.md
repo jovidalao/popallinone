@@ -136,7 +136,7 @@ PopAllInOne/
 │           ├── Panels/StreamingResultPanel.swift    # Multi-turn streaming Markdown panel (generation-ID isolation, code copy, safe replace)
 │           ├── Panels/AgentCapturePrompt.swift      # Top/bottom banner prompting the user to approve or decline an AI agent screen capture
 │           ├── MenuBar/MenuBarPopoverView.swift     # Status bar popover (master toggle, Screen Brush, pause, mute current app, latest capture)
-│           ├── Onboarding/OnboardingFlow.swift      # Welcome guide: access, select, brush, finish. Its practice text and picture are real targets
+│           ├── Onboarding/OnboardingFlow.swift      # Welcome guide: access, select, brush, AI, finish. Its practice text and picture are real targets
 │           ├── Onboarding/OnboardingWindow.swift    # Mandatory sequential plugin source review window
 │           └── Settings/
 │               ├── SettingsWindow.swift             # Custom frameless 9-tab Settings window (with ⌘F bilingual settings search & language picker)
@@ -204,6 +204,9 @@ PopAllInOne/
 ### 3.5 Shell `$PATH`, CLI Sandboxing, and `.paio` Plugin Security
 
 - **Preventing `SIGTTOU` Hangs** (`LoginShellPathResolver.swift`): Spawning `zsh -ilc` from a background process hangs on `SIGTTOU` because interactive job control (`monitor`) fights over terminal process groups. Always pass `+o monitor` and `DISABLE_AUTO_UPDATE=true` (~0.21s resolution including `pnpm`, `mise`, `~/.local/bin`).
+- **Which AI Gets It**: "Command line first" means first, not only: with no CLI and no connected API the AI app on this Mac is simply used, without a warning (`AppSettings.defaultAIRoute`). A local model needs no key and is therefore always listed as ready, even when nothing runs there, so it is never picked automatically (`isUnchosenLocalModel`). The welcome guide lets the user choose among what was found on the Mac.
+- **Handing Over to a Desktop AI** goes through the clipboard. What the user had there comes back once the content has arrived, unless it is still needed for a manual ⌘V, or something new was copied meanwhile (`DesktopAppAIRunner.restoreClipboard`). The fixed wait after ⌘N stays: polling for the input box right away finds the one of the old chat.
+- **CLI Start-Up Is Not the Bottleneck**: `claude -p` is ready in ~0.1 s (2 to 3 s only when its 340 MB binary is not in the disk cache) and the first words come after ~1.1 s; a process kept open for follow-ups would save ~0.4 s. The waiting line therefore names who is awaited and counts the seconds instead.
 - **Claude Code & Codex CLI Isolation** (`AIRunners.swift`):
   - Prompts are always piped via **`stdin`** (`CLIAIRunner.promptStdin`), never appended to `argv` (variadic flags like `--tools`, `--allowedTools`, and `-i` swallow trailing positional arguments).
   - `claude` text mode runs in an empty temp directory with `claude -p --restricted --tools ""`. Vision mode stages only `capture.png` in that temp directory and passes `--restricted --tools "Read" --allowedTools "Read"`.

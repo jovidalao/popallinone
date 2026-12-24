@@ -31,7 +31,7 @@ final class SelectionNextStepTests: XCTestCase {
         XCTAssertTrue(menu("TypeError: Cannot read properties of undefined (reading 'map')\n    at App.render (app.js:42:13)", editable: true, engine: "Stub").inPlace.isEmpty)
     }
 
-    func testAQuestionGoesToAnAppOnThisMacAndARewriteToAnAIThatAnswersHere() {
+    func testAQuestionGoesToAnAppOnThisMacAndARewriteToAnAIThatAnswersHere() throws {
         let settings = throwawaySettings()
         settings.preferredAIRoute = .directAPI
         settings.activeAPIProviderID = "a"
@@ -48,6 +48,34 @@ final class SelectionNextStepTests: XCTestCase {
         settings.preferredAIRoute = .desktopApp
         XCTAssertEqual(settings.inPlaceRoute(in: all)?.id, api.id, "an app cannot write back; the first that answers here does")
         XCTAssertNil(settings.inPlaceRoute(in: [web, app]))
+
+        // "Command line first": without one the next best AI is simply used, the app on this Mac before a website.
+        settings.preferredAIRoute = .autoCLI
+        XCTAssertEqual(settings.defaultAIRoute(in: [web, app])?.id, app.id)
+        XCTAssertEqual(settings.defaultAIRoute(in: [web, app, api])?.id, api.id)
+        XCTAssertEqual(settings.inPlaceRoute(in: [web, app, route("route.api.b", here: true)])?.id, "route.api.b")
+
+        let ollama = try XCTUnwrap(settings.apiProviders.first { $0.baseURL.contains("127.0.0.1") })
+        let local = route("route.api.\(ollama.id)", here: true)
+        XCTAssertNil(settings.inPlaceRoute(in: [web, app, local]), "listed without anyone knowing that it runs")
+        settings.setDefaultAIRoute(local.id)
+        XCTAssertEqual(settings.inPlaceRoute(in: [web, app, local])?.id, local.id)
+    }
+
+    func testClipboardComesBackAfterSendingUnlessTheUserCopiedSomething() throws {
+        let pb = NSPasteboard(name: .init("PopSend_\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        func put(_ s: String) -> Int { pb.clearContents(); pb.setString(s, forType: .string); return pb.changeCount }
+        _ = put("the user's")
+        let saved = try XCTUnwrap(AXService.shared.snapshotPasteboard(pb))
+        let sent = put("sent to the AI")
+        DesktopAppAIRunner.restoreClipboard(saved, to: pb, ifStill: sent)
+        XCTAssertEqual(pb.string(forType: .string), "the user's")
+
+        let again = put("sent to the AI")
+        _ = put("copied while waiting")
+        DesktopAppAIRunner.restoreClipboard(saved, to: pb, ifStill: again)
+        XCTAssertEqual(pb.string(forType: .string), "copied while waiting")
     }
 
     func testDoubaoIsAddedOnceForExistingUsers() throws {
