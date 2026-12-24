@@ -19,7 +19,7 @@ final class AgentAccessTests: XCTestCase {
         settings = AppSettings(customDirectory: dir)
         store = RecentCapturesStore(baseDirectory: dir.appendingPathComponent("history"), indexKeyProvider: { nil })
         plugins = PluginStore(directoryURL: settings.pluginsDirectoryURL)
-        service = AgentAccessService(settings: settings, store: store, plugins: plugins)
+        service = AgentAccessService(settings: settings, store: store, plugins: plugins) { _ in true }
     }
 
     override func tearDown() async throws {
@@ -93,6 +93,50 @@ final class AgentAccessTests: XCTestCase {
         let direct = await call("history_get", ["id": hidden.id.uuidString])
         XCTAssertTrue(direct.isError)
         XCTAssertFalse(direct.text.contains("普通记录"))
+    }
+
+    /// `settings.json` is a plain file: another program can switch these on before the next launch.
+    func testSwitchesInTheSettingsFileAloneDoNotOpenHistory() async throws {
+        let item = recordText("季度预算")
+        settings.agentAccessEnabled = true
+        settings.agentCapabilities = [.historyText]
+        XCTAssertTrue(settings.saveImmediately())
+        settings = AppSettings(customDirectory: dir)
+        XCTAssertEqual(settings.agentCapabilities, [.historyText])
+        var asked = 0
+        var answer = false
+        service = AgentAccessService(settings: settings, store: store, plugins: plugins) { _ in
+            asked += 1
+            await Task.yield()
+            return answer
+        }
+        for (tool, arguments) in [("history_search", [:]), ("history_get", ["id": item.id.uuidString])] {
+            let reply = await call(tool, arguments)
+            XCTAssertTrue(reply.isError)
+            XCTAssertFalse(reply.text.contains("季度预算"))
+        }
+        XCTAssertEqual(asked, 1, "A refusal must not be followed by another question right away")
+        XCTAssertNil(service.historyAllowedUntil)
+
+        // Allowed: one question for calls that arrive together, none for the next ones, and off means off.
+        answer = true
+        asked = 0
+        service = AgentAccessService(settings: settings, store: store, plugins: plugins) { _ in
+            asked += 1
+            await Task.yield()
+            return answer
+        }
+        async let first = call("history_search")
+        async let second = call("history_get", ["id": item.id.uuidString])
+        let replies = await [first, second]
+        XCTAssertTrue(replies.allSatisfy { $0.text.contains("季度预算") })
+        XCTAssertEqual(asked, 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(service.historyAllowedUntil).timeIntervalSinceNow, 3600)
+        service.stopSharingHistory()
+        answer = false
+        let after = await call("history_search")
+        XCTAssertTrue(after.isError)
+        XCTAssertEqual(asked, 2)
     }
 
     // MARK: Masking

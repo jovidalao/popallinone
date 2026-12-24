@@ -241,8 +241,9 @@ public enum HistoryIndexKey {
     static let processKey = SymmetricKey(size: .bits256)
 }
 
-/// 256-bit Data Encryption Key (DEK) for end-to-end encrypted iCloud history sync.
-/// Stored in local Keychain (and opportunistically mirrored to iCloud Keychain when entitled).
+/// 256-bit Data Encryption Key (DEK) for end-to-end encrypted iCloud sync.
+/// This Mac's copy is in the login Keychain. In a build signed with a provisioning profile, iCloud Keychain carries
+/// another copy to the user's other Macs, so nobody has to move the key by hand.
 public enum HistorySyncKeychain {
     private static let service = "com.popallinone.history.sync"
     private static let account = "icloud-sync-dek-v1"
@@ -250,18 +251,28 @@ public enum HistorySyncKeychain {
     private static let testLock = NSLock()
     nonisolated(unsafe) private static var testMemoryKey: SymmetricKey?
 
+    /// False in builds without a provisioning profile (contributors): the system then refuses iCloud Keychain (-34018).
+    /// Whether the user has iCloud Keychain turned on cannot be asked.
+    public static let usesICloudKeychain: Bool = {
+        guard Bundle.main.bundleIdentifier == appBundleID, let task = SecTaskCreateFromSelf(nil) else { return false }
+        let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String]
+        return groups?.isEmpty == false
+    }()
+
     public static func load() -> SymmetricKey? {
         guard Bundle.main.bundleIdentifier == appBundleID else {
             return testLock.withLock { testMemoryKey }
         }
-        if let local = readKey(synchronizable: false) {
-            return local
-        }
-        if let synced = readKey(synchronizable: true) {
-            _ = writeKey(synced, synchronizable: false)
-            return synced
-        }
-        return nil
+        guard let local = read(localQuery) else { return nil }
+        // Keys made before the app could use iCloud Keychain are only on this Mac.
+        writeToICloud(local)
+        return local
+    }
+
+    /// The key of one particular vault, if iCloud Keychain has brought it to this Mac.
+    public static func loadFromICloud(fingerprint: String) -> SymmetricKey? {
+        guard usesICloudKeychain else { return nil }
+        return read(iCloudQuery(fingerprint))
     }
 
     @discardableResult
@@ -270,33 +281,46 @@ public enum HistorySyncKeychain {
             testLock.withLock { testMemoryKey = key }
             return true
         }
-        let localOK = writeKey(key, synchronizable: false)
-        // Best-effort iCloud Keychain mirror when running with Data Protection Keychain entitlements.
-        _ = writeKey(key, synchronizable: true)
-        return localOK
+        writeToICloud(key)
+        return write(key, to: localQuery)
     }
 
+    /// This Mac's copy only. Other Macs may still need the one in iCloud Keychain.
     public static func delete() {
         guard Bundle.main.bundleIdentifier == appBundleID else {
             testLock.withLock { testMemoryKey = nil }
             return
         }
-        deleteKey(synchronizable: false)
-        deleteKey(synchronizable: true)
+        SecItemDelete(localQuery as CFDictionary)
     }
 
-    private static func readKey(synchronizable: Bool) -> SymmetricKey? {
-        var query: [String: Any] = [
+    private static func writeToICloud(_ key: SymmetricKey) {
+        guard usesICloudKeychain else { return }
+        // Named after the key itself, so an item that exists already is the same one.
+        add(key, to: iCloudQuery(HistorySyncCrypto.keyFingerprint(for: key)))
+    }
+
+    private static var localQuery: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecAttrAccount as String: account
         ]
-        if synchronizable {
-            query[kSecAttrSynchronizable as String] = kCFBooleanTrue
-            query[kSecUseDataProtectionKeychain as String] = kCFBooleanTrue
-        }
+    }
+
+    /// One item per key, so a Mac that starts a new vault never overwrites the key other Macs still use.
+    private static func iCloudQuery(_ fingerprint: String) -> [String: Any] {
+        var query = localQuery
+        query[kSecAttrAccount as String] = "\(account).\(fingerprint)"
+        query[kSecAttrSynchronizable as String] = true
+        query[kSecUseDataProtectionKeychain as String] = true
+        return query
+    }
+
+    private static func read(_ base: [String: Any]) -> SymmetricKey? {
+        var query = base
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data, data.count == 32 else { return nil }
@@ -304,38 +328,18 @@ public enum HistorySyncKeychain {
     }
 
     @discardableResult
-    private static func writeKey(_ key: SymmetricKey, synchronizable: Bool) -> Bool {
+    private static func write(_ key: SymmetricKey, to base: [String: Any]) -> Bool {
         let raw = key.withUnsafeBytes { Data($0) }
-        var baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        if synchronizable {
-            baseQuery[kSecAttrSynchronizable as String] = kCFBooleanTrue
-            baseQuery[kSecUseDataProtectionKeychain as String] = kCFBooleanTrue
-        }
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: raw] as CFDictionary)
-        if updateStatus == errSecSuccess { return true }
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = raw
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
-        }
-        return false
+        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: raw] as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        return add(key, to: base)
     }
 
-    private static func deleteKey(synchronizable: Bool) {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        if synchronizable {
-            query[kSecAttrSynchronizable as String] = kCFBooleanTrue
-            query[kSecUseDataProtectionKeychain as String] = kCFBooleanTrue
-        }
-        SecItemDelete(query as CFDictionary)
+    @discardableResult
+    private static func add(_ key: SymmetricKey, to base: [String: Any]) -> Bool {
+        var item = base
+        item[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }

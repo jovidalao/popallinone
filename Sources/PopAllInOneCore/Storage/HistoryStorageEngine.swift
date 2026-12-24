@@ -530,6 +530,15 @@ public final class HistoryStorageEngine: @unchecked Sendable {
         }
     }
 
+    /// Whether any file `load` could read from is encrypted.
+    func hasEncryptedData() -> Bool {
+        ioQueue.sync {
+            if [primaryURL, backupURL].contains(where: { (try? Data(contentsOf: $0)).map(HistoryEnvelope.looksEncrypted) ?? false }) { return true }
+            guard let log = try? Data(contentsOf: walURL) else { return false }
+            do { return try HistoryWALCodec.decodeFrames(from: log, key: nil).hadEncryptedFrames } catch { return true }
+        }
+    }
+
     /// Loads primary snapshot (falling back to `.bak` on corruption, never on locked Keychain) and replays `.wal`.
     public func load(key: SymmetricKey?, targetEncryptionEnabled: Bool) -> LoadResult {
         ioQueue.sync {

@@ -22,6 +22,7 @@ First public release. PopAllInOne is now free and open source under GPL-3.0.
 - **Room for other toolbars**: when an app or a website shows its own toolbar for selected text, the bar moves to the other side, and starts there next time. To choose the place yourself, drag the bar by •••: each app and website remembers its own.
 - **Quiet websites**: turn the bar off for one website from •••, and the rest of the browser keeps it.
 - **Links**: open in the browser they were selected in, several at once if you like.
+- **iCloud sync**: settings, plugins and history on all your Macs, end-to-end encrypted. iCloud Keychain carries the key, so there is nothing to write down.
 - **Offline translation**: Apple Translation needs no key (macOS 26 or later). Local Hy-MT3 through Ollama is set up in advance, and so is local Kokoro speech.
 - **Tables in screenshots**: Extract Text keeps rows and columns, so a table pastes into a spreadsheet (macOS 26 or later).
 - **Web clipping**: save the page a link points to as Markdown, with its formulas, code, tables and comments. Notion entries include the screenshot.
