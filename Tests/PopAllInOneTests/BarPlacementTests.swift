@@ -67,45 +67,44 @@ final class BarPlacementTests: XCTestCase {
     // MARK: Seeing a popup
 
     func testOnlyAGroupOrANewButtonIsAPopup() {
-        let bar = CGRect(x: 560, y: 438, width: 280, height: 38)
+        let bar = CGRect(x: 560, y: 438, width: 280, height: 38), across = CGRect(x: 560, y: 344, width: 280, height: 38)
         let bold = CGRect(x: 600, y: 445, width: 24, height: 24), link = CGRect(x: 640, y: 445, width: 40, height: 24)
         let farA = CGRect(x: 600, y: 350, width: 24, height: 24), farB = CGRect(x: 640, y: 350, width: 24, height: 24)
+        func found(_ watch: inout PopupWatch, _ frames: [CGRect], in areas: [CGRect] = [.infinite]) -> Int {
+            watch.obstacles(PopupLook(controls: PopupControls(frames: frames, areas: areas)), bar: bar, across: across).count
+        }
 
         var watch = PopupWatch()
-        XCTAssertEqual(watch.obstacles(windows: [], controls: [bold, link], bar: bar).count, 2, "a toolbar that was faster than the bar")
+        XCTAssertEqual(found(&watch, [bold, link]), 2, "a toolbar that was faster than the bar")
 
         watch = PopupWatch()
-        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold], bar: bar).isEmpty, "one button may belong to the page")
-        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold], bar: bar).isEmpty)
-        XCTAssertEqual(watch.obstacles(windows: [], controls: [bold, link], bar: bar).count, 1, "one that appears is a popup")
+        XCTAssertEqual(found(&watch, [bold]), 0, "one button may belong to the page")
+        XCTAssertEqual(found(&watch, [bold.offsetBy(dx: 1, dy: -2)]), 0, "a page that settles is not a popup")
+        XCTAssertEqual(found(&watch, [bold, link]), 1, "one that appears is a popup")
 
         watch = PopupWatch()
-        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold, link, farA, farB], bar: bar).isEmpty, "buttons on both sides are the page")
+        XCTAssertEqual(found(&watch, [bold, link, farA, farB]), 0, "buttons on both sides are the page")
 
+        // With the page from before the popup, a single button and a busy page are clear too.
+        watch = PopupWatch(before: PopupControls(frames: [farA, farB]))
+        XCTAssertEqual(found(&watch, [bold, farA, farB]), 1)
+        XCTAssertEqual(found(&watch, [bold, farA, farB]), 0, "it is known now")
+        watch = PopupWatch(before: PopupControls(frames: [bold]))
+        XCTAssertEqual(found(&watch, [bold]), 0)
+
+        // The bar went somewhere nobody had looked before, so its buttons are not known to be new.
         watch = PopupWatch()
-        XCTAssertTrue(watch.obstacles(windows: [], controls: nil, bar: bar).isEmpty)
-        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold, link], bar: bar).isEmpty, "without a first look nothing is known to be new")
-        XCTAssertEqual(watch.obstacles(windows: [link], controls: nil, bar: bar), [link])
-    }
+        XCTAssertEqual(found(&watch, [], in: [across]), 0)
+        XCTAssertEqual(found(&watch, [bold, link], in: [bar]), 0)
 
-    func testASideIsLearnedFromAPopupAndNotFromTheToolbarOfAPage() {
-        var sides = FreeSides()
-        sides.learn(true, for: "late", cameLater: true, distance: 10, y: 400)
-        XCTAssertEqual(sides.isBelow["late"], true)
-
-        // There before the bar: the same distance from two selections is a popup, another distance is a fixed toolbar.
-        sides.learn(true, for: "fast", cameLater: false, distance: 10, y: 400)
-        XCTAssertNil(sides.isBelow["fast"])
-        sides.learn(true, for: "fast", cameLater: false, distance: 10, y: 401)
-        XCTAssertNil(sides.isBelow["fast"], "the same line again says nothing")
-        sides.learn(true, for: "fast", cameLater: false, distance: 12, y: 300)
-        XCTAssertEqual(sides.isBelow["fast"], true)
-        sides.learn(true, for: "page", cameLater: false, distance: 4, y: 400)
-        sides.learn(true, for: "page", cameLater: false, distance: 24, y: 380)
-        XCTAssertNil(sides.isBelow["page"])
-
-        sides.forget("late")
-        XCTAssertNil(sides.isBelow["late"])
+        // A page that was asleep: the first answer is the first look. An app that never answers is left alone.
+        watch = PopupWatch()
+        watch.gotNoAnswer()
+        XCTAssertTrue(watch.readsControls)
+        XCTAssertEqual(found(&watch, [bold, link]), 2)
+        watch.gotNoAnswer()
+        XCTAssertFalse(watch.readsControls)
+        XCTAssertEqual(watch.obstacles(PopupLook(windows: [link]), bar: bar, across: across), [link])
     }
 
     func testPopupWindowsAreTheSmallOnesInFrontOfTheDocument() {
@@ -171,10 +170,10 @@ final class BarPlacementTests: XCTestCase {
 
     func testTheBarMovesOffAPopupOnceAndStartsThereNextTime() throws {
         _ = NSApplication.shared
-        let coordinator = AppCoordinator.shared, real = coordinator.popupTraces, kept = coordinator.settings.barPlacements
+        let coordinator = AppCoordinator.shared, real = (coordinator.popupWindows, coordinator.popupControls), kept = coordinator.settings.barPlacements
         defer {
             coordinator.dismissSelectionPanel()
-            coordinator.popupTraces = real
+            (coordinator.popupWindows, coordinator.popupControls) = real
             coordinator.settings.barPlacements = kept
         }
         coordinator.settings.barPlacements = [:]
@@ -186,7 +185,8 @@ final class BarPlacementTests: XCTestCase {
         // The app's toolbar comes up 120 ms after the bar, above the text.
         let popup = CGRect(x: anchor.midX - 100, y: anchor.maxY + 10, width: 200, height: 36)
         var began = Date()
-        coordinator.popupTraces = { _, _, _ in (Date().timeIntervalSince(began) > 0.12 ? [popup] : [], []) }
+        coordinator.popupControls = { _, _, _, _ in PopupControls(frames: []) }
+        coordinator.popupWindows = { _, _ in Date().timeIntervalSince(began) > 0.12 ? [popup] : [] }
         present(app: app, at: anchor)
         XCTAssertGreaterThan(try XCTUnwrap(bar).frame.minY, anchor.maxY)
         pump(0.9)
@@ -201,17 +201,76 @@ final class BarPlacementTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(bar).frame.origin.y, moved.origin.y, accuracy: 0.5)
 
         // Another app has no popup, and nothing of the slide before is left in the shared window.
-        coordinator.popupTraces = { _, _, _ in ([], []) }
+        coordinator.popupWindows = { _, _ in [] }
         coordinator.dismissSelectionPanel()
         present(app: app + ".other", at: anchor)
         pump(0.4)
         XCTAssertGreaterThan(try XCTUnwrap(bar).frame.minY, anchor.maxY)
     }
 
+    /// What the user saw as a flash: the bar came up in one place and jumped to another while it was still fading in.
+    func testAPopupThatIsThereFirstNeverSeesTheBarInItsPlace() throws {
+        _ = NSApplication.shared
+        let coordinator = AppCoordinator.shared, real = (coordinator.popupWindows, coordinator.popupControls), kept = coordinator.settings.barPlacements
+        defer {
+            coordinator.dismissSelectionPanel()
+            (coordinator.popupWindows, coordinator.popupControls) = real
+            coordinator.settings.barPlacements = kept
+        }
+        coordinator.settings.barPlacements = [:]
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let x = NSEvent.mouseLocation.x > screen.midX ? screen.minX + screen.width * 0.25 : screen.minX + screen.width * 0.75
+        let anchor = CGRect(x: x - 60, y: screen.midY, width: 120, height: 20)
+        let popup = CGRect(x: anchor.midX - 100, y: anchor.maxY + 10, width: 200, height: 36)
+        let buttons = (0..<5).map { CGRect(x: popup.minX + 10 + CGFloat($0) * 36, y: popup.minY + 6, width: 28, height: 24) }
+
+        /// Every height the bar was seen at, in order, and how long it took to come up.
+        func heights(_ seconds: Double) -> (seen: [CGFloat], delay: Double) {
+            coordinator.dismissSelectionPanel()
+            pump(0.2)
+            let began = Date()
+            present(app: "test.\(UUID().uuidString)", at: anchor)
+            let delay = Date().timeIntervalSince(began), end = Date().addingTimeInterval(seconds)
+            var seen: [CGFloat] = []
+            while Date() < end {
+                if let y = bar?.frame.minY, y != seen.last { seen.append(y) }
+                pump(0.003)
+            }
+            return (seen, delay)
+        }
+
+        coordinator.popupControls = { _, _, _, _ in PopupControls(frames: []) }
+        coordinator.popupWindows = { _, _ in [popup] }
+        var bars = heights(0.4).seen
+        XCTAssertEqual(bars.count, 1, "a window: \(bars)")
+        XCTAssertLessThan(bars[0], anchor.minY)
+
+        coordinator.popupWindows = { _, _ in [] }
+        coordinator.popupControls = { _, _, _, _ in
+            try? await Task.sleep(nanoseconds: 15_000_000)
+            return PopupControls(frames: buttons)
+        }
+        bars = heights(0.4).seen
+        XCTAssertEqual(bars.count, 1, "buttons in the page: \(bars)")
+        XCTAssertLessThan(bars[0], anchor.minY)
+
+        // An app that takes long to answer does not hold up the bar, and a move that has to be seen is a glide.
+        coordinator.popupControls = { _, _, _, _ in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            return PopupControls(frames: buttons)
+        }
+        let slow = heights(0.9)
+        XCTAssertLessThan(slow.delay, 0.14)
+        XCTAssertGreaterThan(slow.seen[0], anchor.maxY)
+        XCTAssertLessThan(try XCTUnwrap(slow.seen.last), anchor.minY)
+        XCTAssertEqual(slow.seen, slow.seen.sorted(by: >), "one way only")
+        XCTAssertGreaterThan(slow.seen.count, 5, "\(slow.seen)")
+    }
+
     /// Real mouse events through the bar's own window: `•••` is a handle when the pointer moves and a button when it does not.
     func testTheMenuButtonDragsTheBarAndTheNextBarComesUpThere() throws {
         _ = NSApplication.shared
-        let coordinator = AppCoordinator.shared, real = coordinator.popupTraces, kept = coordinator.settings.barPlacements
+        let coordinator = AppCoordinator.shared, real = (coordinator.popupWindows, coordinator.popupControls), kept = coordinator.settings.barPlacements
         var pointer = CGPoint.zero, titles: [String] = []
         WindowHandle.pointer = { pointer }
         let menus = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
@@ -225,11 +284,12 @@ final class BarPlacementTests: XCTestCase {
             NotificationCenter.default.removeObserver(menus)
             WindowHandle.pointer = { NSEvent.mouseLocation }
             coordinator.dismissSelectionPanel()
-            coordinator.popupTraces = real
+            (coordinator.popupWindows, coordinator.popupControls) = real
             coordinator.settings.barPlacements = kept
         }
         coordinator.settings.barPlacements = [:]
-        coordinator.popupTraces = { _, _, _ in ([], []) }
+        coordinator.popupWindows = { _, _ in [] }
+        coordinator.popupControls = { _, _, _, _ in PopupControls(frames: []) }
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
         let anchor = CGRect(x: screen.midX - 60, y: screen.midY, width: 120, height: 20)
         let app = "test.\(UUID().uuidString)"

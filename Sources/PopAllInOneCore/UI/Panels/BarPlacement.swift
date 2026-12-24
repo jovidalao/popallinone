@@ -59,54 +59,63 @@ public struct BarPlacement: Codable, Equatable, Sendable {
     }
 
     static func collides(_ window: CGRect, with obstacles: [CGRect]) -> Bool {
-        let bar = window.insetBy(dx: margin - clearance, dy: margin - clearance)
-        return obstacles.contains { $0.intersects(bar) }
+        obstacles.contains { $0.intersects(reach(of: window)) }
     }
+
+    /// The bar in its window, with the free space it wants around it.
+    static func reach(of window: CGRect) -> CGRect {
+        window.insetBy(dx: margin - clearance, dy: margin - clearance)
+    }
+}
+
+/// The buttons an app shows inside its own window, and where they were looked for.
+struct PopupControls: Sendable {
+    var frames: [CGRect]
+    var areas: [CGRect] = [.infinite]
+}
+
+/// What an app shows around the selection at one moment.
+struct PopupLook: Sendable {
+    /// Small windows in front of the document.
+    var windows: [CGRect] = []
+    /// Nil when the app was not asked, or does not say.
+    var controls: PopupControls?
 }
 
 /// Tells an app's own popup from the page around it, by looking at the buttons near the selection more than once.
 struct PopupWatch {
-    /// The page's own buttons, from the first look. Without one the buttons say nothing.
-    private var known: [CGRect]?
-    private var hasLooked = false
+    /// The page's own buttons, as far as is known.
+    private var known: PopupControls?
+    private(set) var hasLooked = false
+    private var silences = 0
+    /// Asked twice, because a page can be asleep the first time. After that the app has nothing to say.
+    var readsControls: Bool { silences < 2 }
 
-    /// `controls` are the buttons found under the bar and in the same place on the other side of the selection.
-    /// The first look takes a group of them under the bar for a popup, unless the other side is just as busy: then it is the page.
-    /// After that only a button that was not there before counts, a single one too.
-    mutating func obstacles(windows: [CGRect], controls: [CGRect]?, bar: CGRect) -> [CGRect] {
-        defer { hasLooked = true }
-        var popup: [CGRect] = []
-        if let controls {
-            let here = controls.filter { $0.intersects(bar) }
-            if let known {
-                popup = here.filter { !known.contains($0) }
-            } else if !hasLooked {
-                known = controls
-                if here.count > 1, controls.count - here.count < 2 { popup = here }
-            }
+    /// `before` is the page when the mouse was let go, too early for a popup.
+    init(before: PopupControls? = nil) { known = before }
+
+    /// A button that was not there before is a popup, a single one too, but only where somebody has looked before.
+    /// The first look also takes a group of buttons under the bar for one, unless there are as many `across` the
+    /// selection: then it is the page.
+    mutating func obstacles(_ look: PopupLook, bar: CGRect, across: CGRect) -> [CGRect] {
+        guard let controls = look.controls else { return look.windows }
+        let here = controls.frames.filter { $0.intersects(bar) }
+        var popup = here.filter { new in
+            guard let known else { return false }
+            return known.areas.contains { $0.intersects(new) } && !known.frames.contains { Self.isSame($0, new) }
+        }
+        if !hasLooked {
+            if here.count > 1, controls.frames.filter({ $0.intersects(across) }).count < 2 { popup = here }
+            (known, hasLooked) = (controls, true)
         }
         // A toolbar's own padding is not a button.
-        return windows + popup.map { $0.insetBy(dx: -6, dy: -6) }
-    }
-}
-
-/// The side of the selection that is free of an app's own popup, by app or website, so that the bar comes up there at once
-/// instead of moving away every time. Kept until the app quits: saved, it would be a list of visited websites.
-struct FreeSides {
-    /// True is below.
-    private(set) var isBelow: [String: Bool] = [:]
-    private var early: [String: (distance: CGFloat, y: CGFloat)] = [:]
-
-    /// The bar moved off something `distance` away from a selection at height `y`. Something that came after the bar is a
-    /// popup. What was there first can be a toolbar of the page; it is a popup if it keeps its distance to another selection.
-    mutating func learn(_ below: Bool, for key: String, cameLater: Bool, distance: CGFloat, y: CGFloat) {
-        let last = early[key]
-        early[key] = (distance, y)
-        if cameLater || last.map({ abs($0.distance - distance) < 6 && abs($0.y - y) > 16 }) == true { isBelow[key] = below }
+        return look.windows + popup.map { $0.insetBy(dx: -6, dy: -6) }
     }
 
-    mutating func forget(_ key: String) {
-        isBelow[key] = nil
-        early[key] = nil
+    mutating func gotNoAnswer() { silences += 1 }
+
+    /// A page can settle by a pixel or two without anything new on it.
+    private static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 3 && abs(a.maxX - b.maxX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.maxY - b.maxY) < 3
     }
 }
