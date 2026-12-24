@@ -66,9 +66,20 @@ struct AgentAccessSettingsTab: View {
                 "交出前会遮盖识别出的密钥、密码、验证码、身份证号和银行卡号，但不保证找全。"
             )
         ) {
+            if let until = service.historyAllowedUntil, until > Date() {
+                let time = until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: settings.effectiveLocale))
+                PopSettingsRow(
+                    L("AI Agents Can Read History Now", "AI 助手正可读取历史记录"),
+                    subtitle: L("Until \(time), then they have to ask again", "到 \(time) 为止，之后要重新询问你")
+                ) {
+                    Button(L("Stop Now", "立即停止")) { service.stopSharingHistory() }
+                        .buttonStyle(PopSecondaryButtonStyle())
+                        .controlSize(.small)
+                }
+            }
             capability(.requestCapture, L("Agent states why and summons Screen Brush; nothing is sent until you circle and click Send", "助手说明原因并唤起屏幕画笔，你圈好、点「发送」后才交出"))
-            capability(.historyText, L("Search and read text items in History", "搜索和读取历史记录里的文字"))
-            capability(.historyImages, L("Search and read screenshots in History", "搜索和读取历史记录里的截图"))
+            capability(.historyText, L("Search and read text items in History, after asking you once an hour", "搜索和读取历史记录里的文字，每小时先问你一次"))
+            capability(.historyImages, L("Search and read screenshots in History, after asking you once an hour", "搜索和读取历史记录里的截图，每小时先问你一次"))
             PopSettingsRow(
                 L("Pinned Items Only", "只开放置顶记录"),
                 subtitle: L("AI agents can only see items you pinned in History", "AI 助手只能看到你在历史记录里置顶的条目"),

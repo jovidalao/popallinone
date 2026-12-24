@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// Answers `popagent` (MCP / command line) for other AI agents on this Mac.
 /// - Nothing listens while the master switch is off, and there is never a network port: one Unix socket, owner only.
 /// - Every permission is checked here on every call; the helper is only a messenger, so it needs no trust.
+/// - History also needs the user's yes in a window, once an hour: the switches live in a file anyone can edit.
 /// - Not offered at all: API keys, settings, writing back into other apps, deleting history, running plugins,
 ///   or anything an agent can do with its own tools (notes, translation, pop-ups).
 @MainActor
@@ -38,10 +39,22 @@ public final class AgentAccessService: ObservableObject {
     /// One plugin window at a time, so an agent cannot stack them up.
     private var isPluginDecisionPending = false
 
-    public init(settings: AppSettings, store: RecentCapturesStore, plugins: PluginStore) {
+    /// Agents may read history until then. In memory only, so nothing on disk can grant it, and one answer for all
+    /// agents: the name a caller gives proves nothing.
+    @Published public private(set) var historyAllowedUntil: Date?
+    private var historyRefusedAt: Date?
+    private var historyQuestion: Task<Bool, Never>?
+    private let askForHistory: (@MainActor (String) async -> Bool)?
+
+    /// `askForHistory` replaces the confirmation window in tests.
+    public init(
+        settings: AppSettings, store: RecentCapturesStore, plugins: PluginStore,
+        askForHistory: (@MainActor (String) async -> Bool)? = nil
+    ) {
         self.settings = settings
         self.store = store
         self.plugins = plugins
+        self.askForHistory = askForHistory
     }
 
     public func start() {
@@ -54,6 +67,7 @@ public final class AgentAccessService: ObservableObject {
     }
 
     private func setListening(_ on: Bool) {
+        if !on { stopSharingHistory() }
         guard on != (server != nil) else { return }
         server?.stop()
         server = nil
@@ -107,6 +121,7 @@ public final class AgentAccessService: ObservableObject {
             throw AgentSocketError(L("Unknown tool: \(request.tool)", "未知工具：\(request.tool)"))
         }
         guard tool.capabilities.isEmpty || tool.capabilities.contains(where: allows) else { throw denied(tool.capabilities) }
+        if tool.capabilities.contains(.historyText) { try await requireHistoryConsent(client: client) }
         let args = request.arguments
 
         switch tool.name {
@@ -129,6 +144,69 @@ public final class AgentAccessService: ObservableObject {
         default:
             throw AgentSocketError(L("Unknown tool: \(tool.name)", "未知工具：\(tool.name)"))
         }
+    }
+
+    // MARK: - Consent for history
+
+    public func stopSharingHistory() { historyAllowedUntil = nil }
+
+    private func requireHistoryConsent(client: String) async throws {
+        if let until = historyAllowedUntil, until > Date() { return }
+        // No second window right after a no, however often an agent retries.
+        if let refused = historyRefusedAt, Date().timeIntervalSince(refused) < 60 { throw Self.historyRefused }
+        let question = historyQuestion ?? Task {
+            let isAllowed = await (askForHistory ?? showHistoryQuestion)(client)
+            historyQuestion = nil
+            if isAllowed { historyAllowedUntil = Date().addingTimeInterval(3600) } else { historyRefusedAt = Date() }
+            return isAllowed
+        }
+        historyQuestion = question
+        guard await question.value else { throw Self.historyRefused }
+    }
+
+    private static var historyRefused: AgentSocketError {
+        AgentSocketError(L(
+            "The user did not allow reading History. Do not retry on your own; PopAllInOne can ask again after a minute if the user wants to share it.",
+            "用户没有允许读取历史记录。请勿自行重试；如果用户愿意开放，一分钟后再调用会重新询问。"
+        ))
+    }
+
+    /// From the run loop for the reason given in `deletePlugin`. Closes itself as a no before callers give up waiting.
+    private func showHistoryQuestion(client: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    let alert = Self.historyAlert(client: client, starredOnly: self.settings.agentStarredOnly)
+                    let timer = Timer(timeInterval: 50, repeats: false) { _ in
+                        MainActor.assumeIsolated { alert.buttons[1].performClick(nil) }
+                    }
+                    RunLoop.main.add(timer, forMode: .common)
+                    NSApp.activate(ignoringOtherApps: true)
+                    let answer = alert.runModal()
+                    timer.invalidate()
+                    continuation.resume(returning: answer == .alertFirstButtonReturn)
+                }
+            }
+        }
+    }
+
+    static func historyAlert(client: String, starredOnly: Bool) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Allow AI agents to read your History?", "允许 AI 助手读取历史记录？")
+        let scope = starredOnly
+            ? L("your pinned items", "你置顶的记录")
+            : L("the text and screenshots you turned on in Settings", "设置中已开放的文字和截图")
+        alert.informativeText = L(
+            "The request says it comes from \"\(client)\". If you allow it, every agent on this Mac can read \(scope) for one hour. Recognized secrets stay hidden.",
+            "请求方自称「\(client)」。允许后一小时内，这台 Mac 上的 AI 助手都能读取\(scope)。识别出的密钥等敏感内容仍会遮盖。"
+        )
+        alert.addButton(withTitle: L("Allow for 1 Hour", "允许 1 小时"))
+        alert.addButton(withTitle: L("Don't Allow", "不允许"))
+        // The user may be typing somewhere else when this appears: Return must not allow.
+        alert.buttons[0].keyEquivalent = ""
+        alert.buttons[1].keyEquivalent = "\r"
+        return alert
     }
 
     // MARK: - History

@@ -88,8 +88,8 @@ public struct AgentTool: Sendable {
                 name: "history_search",
                 title: L("Search History", "搜索记录"),
                 description: L(
-                    "Search the user's recent selected text, OCR extractions, and screenshots (newest first). When the user refers to 'what I just selected' or 'that screenshot', omit `query`, set `kind` to `text` or `image`, and take the first item. Returns summaries; call `history_get` for full text or image.",
-                    "搜索用户最近划选、提取的文字和截图，按时间倒序排列。用户说「我刚选的」「刚才那张图」时，不传 query，用 kind 指明文字或图片，取第一条。返回摘要，全文或原图请用 history_get 读取。"
+                    "Search the user's recent selected text, OCR extractions, and screenshots (newest first). When the user refers to 'what I just selected' or 'that screenshot', omit `query`, set `kind` to `text` or `image`, and take the first item. Returns summaries; call `history_get` for full text or image. The user may first be asked to allow this, so the call can take up to a minute.",
+                    "搜索用户最近划选、提取的文字和截图，按时间倒序排列。用户说「我刚选的」「刚才那张图」时，不传 query，用 kind 指明文字或图片，取第一条。返回摘要，全文或原图请用 history_get 读取。可能要先等用户同意，最长约一分钟。"
                 ),
                 parameters: [
                     .init(name: "query", kind: .string, description: L("Space-separated keywords (all must match); matches screenshot text and source app names too. Omit to list recent captures.", "关键词，空格分隔表示同时满足；也会匹配截图内文字和来源 App 名称。省略则列出最近记录")),

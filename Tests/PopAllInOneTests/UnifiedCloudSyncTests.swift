@@ -64,7 +64,7 @@ final class UnifiedCloudSyncTests: XCTestCase {
     }
 
     @MainActor
-    private func makeMac(name: String, root: URL, cloudDir: URL) -> SimulatedMac {
+    private func makeMac(name: String, root: URL, cloudDir: URL, iCloudKeychain: ICloudKeychainBox? = nil) -> SimulatedMac {
         let dir = root.appendingPathComponent(name, isDirectory: true)
         let settings = AppSettings(customDirectory: dir)
         let plugins = PluginStore(directoryURL: dir.appendingPathComponent("Plugins", isDirectory: true))
@@ -73,8 +73,9 @@ final class UnifiedCloudSyncTests: XCTestCase {
         let vault = HistoryICloudSyncEngine(
             customSyncDirectory: cloudDir,
             syncKeyLoader: { dekBox.load() },
-            syncKeySaver: { dekBox.save($0) },
-            syncKeyDeleter: { dekBox.delete() }
+            syncKeySaver: { iCloudKeychain?.add($0); return dekBox.save($0) },
+            syncKeyDeleter: { dekBox.delete() },
+            iCloudKeyLoader: { iCloudKeychain?.key($0) }
         )
         let history = RecentCapturesStore(baseDirectory: dir, indexKeyProvider: { localHistoryKey }, syncEngine: vault)
         let apiKeys = MemoryAPIKeyStore()
@@ -87,6 +88,87 @@ final class UnifiedCloudSyncTests: XCTestCase {
             stateDirectory: dir
         )
         return SimulatedMac(dir: dir, settings: settings, plugins: plugins, history: history, vaultEngine: vault, apiKeys: apiKeys, sync: sync)
+    }
+
+    /// Stands in for iCloud Keychain: what one Mac saves reaches the others once `hasArrived` is set.
+    private final class ICloudKeychainBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var keys: [String: SymmetricKey] = [:]
+        private var arrived = false
+
+        var hasArrived: Bool {
+            get { lock.withLock { arrived } }
+            set { lock.withLock { arrived = newValue } }
+        }
+
+        func add(_ key: SymmetricKey) {
+            lock.withLock { keys[HistorySyncCrypto.keyFingerprint(for: key)] = key }
+        }
+
+        func key(_ fingerprint: String) -> SymmetricKey? {
+            lock.withLock { arrived ? keys[fingerprint] : nil }
+        }
+    }
+
+    // MARK: - 0. The Sync Key Travels by iCloud Keychain
+
+    @MainActor
+    func testSecondMacUnlocksByItselfOnceICloudKeychainBringsTheKey() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PopSyncKeychain_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloudDir = root.appendingPathComponent("Cloud", isDirectory: true)
+        let keychain = ICloudKeychainBox()
+        let macA = makeMac(name: "MacA", root: root, cloudDir: cloudDir, iCloudKeychain: keychain)
+        let macB = makeMac(name: "MacB", root: root, cloudDir: cloudDir, iCloudKeychain: keychain)
+
+        macA.settings.iCloudSyncEnabled = true
+        macA.settings.maxPrimaryActions = 7
+        _ = await macA.sync.syncNowAndWait()
+
+        // The key has not arrived: wait, and leave the cloud alone.
+        let vaultFile = cloudDir.appendingPathComponent("vault.json")
+        let vaultBefore = try Data(contentsOf: vaultFile)
+        macB.settings.iCloudSyncEnabled = true
+        guard case .needsUnlock = await macB.sync.syncNowAndWait() else { return XCTFail("Expected Mac B to wait for the key") }
+        XCTAssertNotEqual(macB.settings.maxPrimaryActions, 7)
+        XCTAssertEqual(try Data(contentsOf: vaultFile), vaultBefore)
+
+        // It arrives: the next pass syncs without anybody typing anything.
+        keychain.hasArrived = true
+        guard case .synced = await macB.sync.syncNowAndWait() else { return XCTFail("Expected Mac B to sync") }
+        XCTAssertEqual(macB.settings.maxPrimaryActions, 7)
+        XCTAssertEqual(macB.sync.recoveryKey, macA.sync.recoveryKey)
+
+        // Mac A starts a new vault: Mac B holds the old key and has to take the new one.
+        let oldKey = macB.sync.recoveryKey
+        if case .failure(let error) = await macA.sync.resetCloudVault() { XCTFail("Reset failed: \(error)") }
+        guard case .synced = await macB.sync.syncNowAndWait() else { return XCTFail("Expected Mac B to follow the new vault") }
+        XCTAssertNotEqual(macB.sync.recoveryKey, oldKey)
+        XCTAssertEqual(macB.sync.recoveryKey, macA.sync.recoveryKey)
+    }
+
+    @MainActor
+    func testKeyWithTheWrongFingerprintIsRefused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PopSyncWrongKey_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cloudDir = root.appendingPathComponent("Cloud", isDirectory: true)
+        let macA = makeMac(name: "MacA", root: root, cloudDir: cloudDir)
+        macA.settings.iCloudSyncEnabled = true
+        _ = await macA.sync.syncNowAndWait()
+
+        let saved = KeyBox()
+        let engine = HistoryICloudSyncEngine(
+            customSyncDirectory: cloudDir,
+            syncKeyLoader: { saved.load() },
+            syncKeySaver: { saved.save($0) },
+            syncKeyDeleter: {},
+            iCloudKeyLoader: { _ in SymmetricKey(size: .bits256) }
+        )
+        let locked = engine.runVaultOperationSync(encryptionEnabled: true) { access in
+            if case .needsUnlock = access { return true } else { return false }
+        }
+        XCTAssertTrue(locked)
+        XCTAssertNil(saved.load(), "A key that does not open the vault must not replace this Mac's own")
     }
 
     // MARK: - 1. Settings Migration, Toggle Coherence & Backup Import Isolation

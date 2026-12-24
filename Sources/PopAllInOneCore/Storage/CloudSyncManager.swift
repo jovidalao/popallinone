@@ -604,7 +604,8 @@ public final class CloudSyncManager: ObservableObject {
             return syncState
         }
 
-        syncState = .syncing
+        // Every retry would otherwise swap the unlock form out from under someone typing in it.
+        if case .needsUnlock = syncState {} else { syncState = .syncing }
 
         // 1. Sync Config, Plugins & (E2EE-only) API Keys first so vault.json + DEK are resolved cleanly.
         var configState: HistoryICloudSyncState?
