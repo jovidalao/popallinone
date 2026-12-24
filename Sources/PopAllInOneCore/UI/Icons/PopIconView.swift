@@ -17,15 +17,17 @@ enum PopSourceAppIcon {
     }
 }
 
-/// The packaged icon includes a macOS inset. Keep its visible tile in the 28 pt header slot.
+/// The packaged icon includes a macOS inset. Keep its visible tile in the slot (28 pt in headers).
 struct PopAppIcon: View {
+    var side: CGFloat = 28
+
     var body: some View {
         Image(nsImage: NSApplication.shared.applicationIconImage)
             .renderingMode(.original)
             .resizable()
             .interpolation(.high)
-            .frame(width: 35, height: 35)
-            .frame(width: 28, height: 28)
+            .frame(width: side * 1.25, height: side * 1.25)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 }
@@ -283,6 +285,8 @@ public enum PopIconRegistry {
             return PopIconMapping(sfSymbol: "bolt.horizontal.circle", kubaiLine: .zap)
         case "trash":
             return PopIconMapping(sfSymbol: "trash", kubaiLine: .trash)
+        case "info":
+            return PopIconMapping(sfSymbol: "info.circle", kubaiLine: .info)
         case "bot":
             return PopIconMapping(sfSymbol: "cpu", kubaiLine: .bot)
         case "play.fill":

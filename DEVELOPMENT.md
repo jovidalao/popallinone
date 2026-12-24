@@ -100,7 +100,7 @@ PopAllInOne/
 │       │   ├── SmartContentDetector.swift     # 16+ local offline semantic detectors (URLs, JSON, JWT, timestamps, math, cron, code/errors, etc.)
 │       │   ├── EntityDetector.swift           # Dates, addresses, flights, parcels, units via DataDetection (macOS 26+), with the limits that keep it quiet
 │       │   ├── ShortcutActions.swift          # What the Shortcuts actions do (declared in Sources/PopAllInOne/ShortcutIntents.swift)
-│       │   └── AppUpdater.swift               # Sparkle; active only in published builds that carry the public key
+│       │   └── AppUpdater.swift               # Sparkle; active only in published builds that carry the public key. Its window can open behind others, so the menu bar panel and About show the new version too
 │       ├── Brush/
 │       │   ├── StrokeClassifier.swift         # Real-time geometric stroke classifier (highlight/underline vs closed/semi-closed circle lasso)
 │       │   ├── BrushOverlayController.swift   # Single-press Screen Brush overlay, edge glow, smooth Bezier stardust trail, settlement scan animation
@@ -141,11 +141,12 @@ PopAllInOne/
 │           ├── Onboarding/OnboardingDemos.swift     # The guide's self-playing demos, each a function of the time in its loop
 │           ├── Onboarding/OnboardingWindow.swift    # Mandatory sequential plugin source review window
 │           └── Settings/
-│               ├── SettingsWindow.swift             # Custom frameless 9-tab Settings window (with ⌘F bilingual settings search & language picker)
-│               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings
+│               ├── SettingsWindow.swift             # Custom frameless 10-tab Settings window (with ⌘F bilingual settings search & language picker)
+│               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings: one switch, details folded
 │               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, starter templates, Form/Code studio, Test dock, guide sheet
 │               ├── ShortcutsAndHistorySettingsTabs.swift # Shortcuts recorder tab & History retention/encryption tab
 │               ├── AgentAccessSettingsTab.swift     # AI Agents tab: master switch, capabilities, skill installer, AGENTS.md writer, request log
+│               ├── AboutSettingsTab.swift           # About tab: version, app updates, welcome guide, diagnostics, project links
 │               ├── ActionInlineEditors.swift        # Expandable inline editors for Ask AI and Save to Notes inside the Action Bar tab
 │               └── ServiceProvidersSettingsView.swift # 6-category provider hub (OCR, Translation, Search, AI Connections, Speech, Notes)
 └── Tests/
@@ -224,6 +225,7 @@ PopAllInOne/
 
 ### 3.6 UI Performance, Design Tokens, and Window Lifecycle
 
+- **Long Settings Stay Folded**: a feature with a master switch shows only that switch; its details open with a button in the same row and are folded again on the next visit. Whatever needs the user (locked vault, paused sync, plugins to review) is never folded away. Help and troubleshooting live in About, not General.
 - **Frameless Sidebar Settings Window**: Do **not** replace the custom `HStack` sidebar in `SettingsWindow.swift` with `NavigationSplitView + List` (which renders unselected rows upside-down inside manual `NSWindow` instances on macOS 27). Closing Settings or the menu bar popover releases `contentViewController` immediately so hidden SwiftUI trees consume zero background CPU.
 - **Reusable Action Bar & Non-Activating Panels**: Mouse selection reuses a single `reusableCapsulePanel` (`orderFrontRegardless`) guarded by `presentationEpoch`. Transient panels inherit `FloatingTransientPanel` (`allowsToolTipsWhenApplicationIsInactive = true` and `CGRect.shifted(into:)` bottom-edge clamping).
 - **Motion** (`WindowMotion.swift`, durations in `PopMotion`): every borderless window is a `FadingPanel`. Opening and closing are Core Animation on the content layer, so the render server plays them even while the main thread builds the next view. A closed panel is closed at once for everybody else: `isVisible` is false, clicks go through, and it gives up the keyboard before it fades, because writing into a selection needs the source app's focus. Never delay `orderOut` for an animation. Let content go with `orderOutReleasingContent()`, not by setting `contentView = nil`, which blanks the fade. Panels with `isLeaving` are left out of screenshots. `NSWindow.animationBehavior` is no substitute (its fade cannot be interrupted), except `.none`, which turns the fade off, and for titled windows, where the system's own is used. Settings pages use `PageEntrance`, not a SwiftUI transition, which would lay out both pages. The welcome guide has only four light pages, so it keeps them all and moves them (`PopMotion.pageTurn`); its demos show one still moment with Reduce Motion. Reduce Motion turns all of it off.

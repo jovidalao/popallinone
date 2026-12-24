@@ -23,16 +23,18 @@ struct AgentAccessSettingsTab: View {
                 )
             )
             masterSwitch
-            Group {
+            // Off means nothing here applies, except removing a Skill that is still installed.
+            if settings.agentAccessEnabled {
                 readableData
                 manageableContent
             }
-            .disabled(!settings.agentAccessEnabled)
-            .saturation(settings.agentAccessEnabled ? 1 : 0)
-            .opacity(settings.agentAccessEnabled ? 1 : 0.6)
-            agents
-            rules
-            recentCalls
+            if settings.agentAccessEnabled || isInstalled {
+                agents
+            }
+            if settings.agentAccessEnabled {
+                rules
+                recentCalls
+            }
         }
         .onAppear { isInstalled = setup.isInstalled }
     }
@@ -45,7 +47,7 @@ struct AgentAccessSettingsTab: View {
                 L("Allow Local AI Agents to Connect", "允许本机 AI 助手接入"),
                 subtitle: settings.agentAccessEnabled
                     ? L("Programs running under your macOS user account can call the capabilities enabled below.", "这台 Mac 上以你的账户运行的程序，都能调用下面打开的项目。")
-                    : L("When off, all incoming calls are rejected and capability toggles are locked.", "关闭时不接受任何调用，下面的开关也不能调整。"),
+                    : L("When off, all incoming calls are rejected. Turn on to choose what agents can use and to connect them.", "关闭时不接受任何调用。打开后可选择开放的内容并接入助手。"),
                 showDivider: service.listenError != nil
             ) {
                 toggle(L("Allow Local AI Agents to Connect", "允许本机 AI 助手接入"), $settings.agentAccessEnabled)

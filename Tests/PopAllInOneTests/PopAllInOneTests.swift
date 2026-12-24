@@ -1094,7 +1094,7 @@ final class PopAllInOneTests: XCTestCase {
         let hotKeys = HotKeyManager.shared
         let coord = AppCoordinator.shared
 
-        // 1. Settings 8 tabs in Dark Mode + key tabs in Light Mode
+        // 1. Settings tabs in Dark Mode + key tabs in Light Mode
         for (tab, slug) in [
             (SettingsWindowController.generalTab, "settings_tab0_general"),
             (SettingsWindowController.actionsTab, "settings_tab1_actions"),
@@ -1103,7 +1103,8 @@ final class PopAllInOneTests: XCTestCase {
             (SettingsWindowController.selectionTab, "settings_tab4_selection"),
             (SettingsWindowController.brushTab, "settings_tab5_brush"),
             (SettingsWindowController.historyTab, "settings_tab6_history"),
-            (SettingsWindowController.shortcutsTab, "settings_tab7_shortcuts")
+            (SettingsWindowController.shortcutsTab, "settings_tab7_shortcuts"),
+            (SettingsWindowController.aboutTab, "settings_tab9_about")
         ] {
             controller.selectedTab = tab
             let view = SettingsMainView(
@@ -1118,10 +1119,35 @@ final class PopAllInOneTests: XCTestCase {
             if tab == SettingsWindowController.generalTab
                 || tab == SettingsWindowController.selectionTab
                 || tab == SettingsWindowController.actionsTab
-                || tab == SettingsWindowController.providersTab {
+                || tab == SettingsWindowController.providersTab
+                || tab == SettingsWindowController.aboutTab {
                 snapshot(view, size: CGSize(width: 920, height: 660), appearance: .aqua, filename: "\(slug)_light.png")
             }
         }
+
+        // Folded sections, open and closed, on a window tall enough to show the whole page
+        settings.iCloudSyncEnabled = true
+        for (tab, open, agents, slug) in [
+            (SettingsWindowController.generalTab, false, false, "settings_general_folded"),
+            (SettingsWindowController.generalTab, true, false, "settings_general_unfolded"),
+            (SettingsWindowController.agentsTab, false, false, "settings_agents_off"),
+            (SettingsWindowController.agentsTab, false, true, "settings_agents_on"),
+            (SettingsWindowController.aboutTab, false, false, "settings_about_full")
+        ] {
+            settings.agentAccessEnabled = agents
+            controller.showsCloudSyncDetails = open
+            controller.selectedTab = tab
+            let view = SettingsMainView(
+                controller: controller,
+                settings: settings,
+                permissions: perms,
+                pluginStore: plugins,
+                hotKeys: hotKeys,
+                coordinator: coord
+            )
+            snapshot(view, size: CGSize(width: 920, height: 1500), appearance: .aqua, filename: "\(slug).png")
+        }
+        controller.showsCloudSyncDetails = false
 
         controller.selectedTab = 2
         controller.requestedProviderSubTab = .notes
