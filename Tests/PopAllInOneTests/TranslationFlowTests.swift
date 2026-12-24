@@ -145,8 +145,7 @@ final class TranslationFlowTests: XCTestCase {
 
     func testOtherEnginesOnlyCostARequestWhenAskedFor() async throws {
         let settings = threeEngines()
-        settings.translationProviders[1].comparison = .always
-        settings.translationProviders[2].comparison = .onDemand
+        settings.translationProviders[1].staysOpen = true
         let asked = ["a", "b", "c"].reduce(into: [String: Counter]()) { $0[$1] = Counter() }
         StubProtocol.install { url in
             let host = String(url.host!.prefix(1))
@@ -182,6 +181,10 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertNil(vm.comparisons["c"]?.text, "An answer for the old text must not stay under the new one")
         try await wait("new text") { !vm.isTranslating && vm.comparisons["c"]?.text != nil }
         XCTAssertEqual(counts(), [1, 3, 2])
+
+        XCTAssertEqual(settings.translationProviders[2].staysOpen, true, "The next window opens the way this one was left")
+        settings.translationProviders[2].isEnabled = false
+        XCTAssertEqual(vm.comparisonEngines(settings: settings).map(\.id), ["a"], "Only ticked engines are shown")
     }
 
     func testAnEditedOriginalCannotUseTheOldTranslation() async throws {
