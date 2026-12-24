@@ -217,6 +217,27 @@ final class BrushIntentTests: XCTestCase {
         XCTAssertEqual(StrokeTextPicker.pick(rows, from: try caret(0, 5), to: try caret(0, 5)).text, "")
     }
 
+    /// Labels with gaps between them stay separate rows, but read and drag as one line.
+    func testLabelsOnOneLineSelectLikeText() throws {
+        func label(_ text: String, _ x: CGFloat, _ y: CGFloat) -> VisionHelperReply.Line {
+            let boxes = text.indices.enumerated().map { CGRect(x: (x + CGFloat($0.offset) * 24) / 1000, y: 1 - (y + 24) / 1000, width: 0.024, height: 0.024) }
+            return .init(text: text, box: boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }, characterBoxes: boxes)
+        }
+        // Vision's boxes on one line differ by a pixel or two.
+        let rows = StrokeTextPicker.rows([
+            label("提问", 100, 101), label("图片", 200, 99), label("固定最右", 300, 102), label("旁边", 600, 100),
+            label("收藏", 100, 200), label("链接", 200, 202), label("文字", 300, 199)
+        ], imageSize: CGSize(width: 1000, height: 1000))
+        XCTAssertEqual(rows.count, 7)
+        func caret(_ x: CGFloat, _ y: CGFloat) throws -> StrokeTextPicker.Caret { try XCTUnwrap(StrokeTextPicker.caret(at: CGPoint(x: x, y: y), in: rows)) }
+
+        let whole = StrokeTextPicker.pick(rows, stroke: line(CGPoint(x: 102, y: 112), CGPoint(x: 394, y: 114)), brushRadius: 26)
+        XCTAssertEqual(whole.text, "提问 图片 固定最右")
+        XCTAssertEqual(try XCTUnwrap(whole.rects.last).maxX, 396, accuracy: 1)
+        XCTAssertEqual(StrokeTextPicker.pick(rows, from: whole.start, to: try caret(349, 112)).text, "提问 图片 固定")
+        XCTAssertEqual(StrokeTextPicker.pick(rows, from: try caret(200, 112), to: try caret(248, 212)).text, "图片 固定最右\n收藏 链接", "onto the next line, without the next column")
+    }
+
     /// A service that reads whole pictures gets the picked text and none of its neighbours.
     func testCutOutHidesTheOtherLines() throws {
         let page = Self.chinese, image = try page.image(), rows = try page.rows()

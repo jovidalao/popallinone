@@ -267,8 +267,26 @@ enum StrokeTextPicker {
         let (top, start, bottom, end) = down ? (rowA, a.x, rowB, b.x) : (rowB, b.x, rowA, a.x)
         add(top, start, max(rows[top].box.maxX, start))
         add(bottom, min(rows[bottom].box.minX, end), end)
-        let column = rows[top].box.union(rows[bottom].box)
-        for i in rows.indices where i != top && i != bottom && rows[i].box.midY > rows[top].box.midY && rows[i].box.midY < rows[bottom].box.midY {
+        // The rest of the first line and the beginning of the last can be pieces of their own, like labels in a row. A wide
+        // gap is the next column.
+        var column = rows[top].box.union(rows[bottom].box)
+        let sorted = rows.indices.sorted { rows[$0].box.minX < rows[$1].box.minX }
+        var edge = rows[top].box
+        for i in sorted where i != top && sameLine(rows[i], rows[top]) && rows[i].box.midX > edge.midX {
+            guard rows[i].box.minX - edge.maxX < rows[top].height * 2.5 else { break }
+            edge = rows[i].box
+            add(i, edge.minX, edge.maxX)
+            column = column.union(edge)
+        }
+        edge = rows[bottom].box
+        for i in sorted.reversed() where i != bottom && sameLine(rows[i], rows[bottom]) && rows[i].box.midX < edge.midX {
+            guard edge.minX - rows[i].box.maxX < rows[bottom].height * 2.5 else { break }
+            edge = rows[i].box
+            add(i, edge.minX, edge.maxX)
+            column = column.union(edge)
+        }
+        for i in rows.indices where rows[i].box.midY > rows[top].box.midY && rows[i].box.midY < rows[bottom].box.midY
+            && !sameLine(rows[i], rows[top]) && !sameLine(rows[i], rows[bottom]) {
             let box = rows[i].box
             if min(box.maxX, column.maxX) - max(box.minX, column.minX) > box.width * 0.5 { add(i, box.minX, box.maxX) }
         }
