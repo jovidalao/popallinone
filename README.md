@@ -16,24 +16,38 @@
 
 **[Website](https://popallin.one)** · **[Download](https://github.com/jovidalao/popallinone/releases/latest)** · **[Plugins](https://popallin.one/plugins)** · **[Changelog](CHANGELOG.md)**
 
-PopAllInOne is a native Mac app. Select text in any app, or mark something on screen with one stroke, and the action bar pops up beside the pointer: copy, translate, search, ask AI, read aloud, save a note, or run a plugin.
+Select text in any Mac app, and the action bar pops up beside the pointer. Free and open source, with no account and no tracking.
 
-- **It stays out of the way.** The action bar appears when you select and disappears when you do not need it. Hold ⌥ to keep it hidden, or press ⌥⌘P to open it from the keyboard.
-- **It recognizes what you selected.** Links, dates, colors, math, JSON, JWT, file paths, timestamps and more, all offline.
-- **It reads what you cannot select.** Press ⌥S to highlight text in a video or image, or circle an area to take a screenshot with private details covered.
-- **It uses your services.** Bring your own translation, search, OCR, speech, notes and AI providers. Keys stay in the macOS Keychain.
-- **You can extend it.** A plugin is one readable text file that runs in a sandbox.
-- **It is yours.** Free, open source, no account, no analytics.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="Resources/readme/translate.webp" alt="Translate it"><br><b>Translate it</b><br>Translations from several engines, one below another.</td>
+    <td width="50%" valign="top"><img src="Resources/readme/ask.webp" alt="Ask about it"><br><b>Ask about it</b><br>Send your own question and the text to Claude, ChatGPT or a model on your Mac.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="Resources/readme/fix.webp" alt="Fix it"><br><b>Fix it</b><br>Proofread, polish or shorten what you are writing. ⌘Z undoes it.</td>
+    <td width="50%" valign="top"><img src="Resources/readme/detect.webp" alt="It knows what you selected"><br><b>It knows what you selected</b><br>Links, colors, math, JSON and more, recognized offline. Dates and units need macOS 26 or later.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="Resources/readme/brush.webp" alt="Can’t select it? Draw on it"><br><b>Can’t select it? Draw on it</b><br>Press ⌥S and highlight words in a video, an image or a locked PDF. Circle an area to take a screenshot.</td>
+    <td width="50%" valign="top"><img src="Resources/readme/redact.webp" alt="Cover it before you share it"><br><b>Cover it before you share it</b><br>Phone numbers, email addresses and card numbers are found offline and covered in one click.</td>
+  </tr>
+</table>
+
+It also reads text aloud, translates images, saves web pages as Markdown, and keeps an encrypted history you can search and sync over iCloud. The [changelog](CHANGELOG.md) lists everything.
+
+**Bring the services you already use** for translation, AI, search, OCR, speech and notes: Google Translate, DeepL, ChatGPT, Claude, Gemini, Ollama, Obsidian, Notion and more. API keys stay in the macOS Keychain.
 
 ## Install
 
-Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest), open it and drag the app to Applications. Requires macOS 14 or later on Apple silicon or Intel.
+1. Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest) and drag the app into Applications. It needs macOS 14 or later, on Apple silicon or Intel.
+2. Open it and allow **Accessibility** so it can read the text you select. On macOS 27.3 and later, this is called **System & App Protection Override**, and [the install page](https://popallin.one/download) shows each step.
+3. Select some text.
 
-On first launch it asks for **Accessibility** access to read the text you select. macOS 27.3 and later call it **System & App Protection Override**: click +, choose PopAllInOne, then **Override System Protections**, and confirm each item. It asks for **Screen Recording** only when you first use Screen Brush.
+**Screen Recording** is only requested the first time you use Screen Brush (⌥S).
 
 ## Plugins
 
-Browse the [plugin directory](https://popallin.one/plugins) and click Install. The app downloads the file, checks its signature and shows you the full source before anything is saved.
+Missing a button? A plugin is one text file. Here is a complete one:
 
 ```
 paio 1
@@ -48,82 +62,51 @@ icon: kubai:git-branch
 https://github.com/search?q={text}
 ```
 
-That is a complete plugin. The [plugin guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md) covers AI prompts and scripts, and you can [submit yours](https://popallin.one/plugins/submit). Every submission is checked automatically, read by a person and signed before it is listed.
+Find more in the [plugin directory](https://popallin.one/plugins), or [write your own](Sources/PopAllInOneCore/Plugins/PluginGuide.md) with a link, an AI prompt or a script. Scripts run in a sandbox, and you see the full source before you install anything.
 
-## Everything it does
+## AI agents
 
-- **Text Selection & Keyboard Summoning**:
-  - Works with drag selection, double-click word, triple-click paragraph, `Shift`-extend, double-press `⌘C`, and global keyboard summon (`⌥ ⌘ P`) with `1-9`, arrow keys, `/` type-to-filter, `↩`, and `Esc`.
-  - **Ask your own question** about the selection in an AI app on your Mac or the AI you connected; **proofread, polish or shorten in place** where the text can be edited; offline spelling fixes; copy with formatting or as plain text; a speech strip with pause and speed; quiet rules per app and per website.
-  - Built-in **Text Transformations** (case styles, `camelCase` / `snake_case` / `kebab-case`, CJK-Latin spacing, Simplified/Traditional Chinese conversion, blank-line cleanup, line sort/deduplicate, quotes and Markdown wrapping), word/character count badge, and macOS Share sheet.
-- **Interface Localization (i18n)**:
-  - Full **English** (primary/fallback) and **Simplified Chinese (`zh-Hans`)** interface and plugin documentation, following macOS preferred language by default with an instant override in **Settings > General > Language**.
-- **12+ Offline Smart Content Detectors**:
-  - Instant local detection for **URLs & bare domains**, **emails**, **phone numbers**, **existing local paths** (Reveal in Finder), **colors** (`#HEX`, `rgb()`, `hsl()` swatch + format converter), **math expressions** (inline `= result`), **Unix timestamps & ISO dates**, **JSON** (pretty-print / replace), **JWT** (offline header/payload/expiry inspector), **Base64 & URL encoding**, **Cron expressions**, and **code snippets / stack traces**.
-  - On macOS 26+ also **dates** (add to Calendar), **addresses** (Maps), **flights**, **parcels** and **units** (converted to your region's).
-- **Single-Stroke Screen Brush & Redacted Screenshot Cards**:
-  - `⌥ S` Screen Brush (highlight or underline text for offline character-level OCR; circle any region for a pinned screenshot card, which can be translated in place), `⌥ ⇧ S` Circle Screenshot, `⌥ ⌘ S` Highlight Text (OCR).
-  - Persistent screenshot cards support multi-shot stacks, drag-and-drop export, desktop pinning, an **annotation window** (arrow, box, text, numbers, pixelation, solid mask), and one-click offline **Auto-Redact** via Apple Vision + `NSDataDetector` (fail-closed rendering; the card is out of reach while its image is being edited).
-- **Customizable AI & Service Providers (Keychain-backed)**:
-  - **OCR**: Apple Vision (isolated short-lived helper process; keeps table rows and columns on macOS 26+), Multimodal Vision AI, Baidu Cloud OCR, custom HTTP REST, and local CLI (`tesseract`, `paddleocr`).
-  - **Translation**: A window at the selection that translates between your first and second language, with an editable original, back-translation, other engines below the result, and safe in-place replacement. Google Translate, offline Apple Translation (macOS 26+), AI Translation (each engine can use its own model, such as local Hy-MT3), DeepL API, and custom HTTP REST.
-  - **Search**: Web URL templates + inline Search APIs (Firecrawl, Tavily, Exa, Brave, Serper, custom HTTP / SearXNG).
-  - **AI Connections**: Desktop AI apps (ChatGPT, Claude, Cursor, custom web AI), local CLI tools (`claude --restricted`, `codex exec -s read-only`, custom CLI), direct SSE APIs (OpenAI-compatible, Anthropic, Gemini, local Ollama, magpie gateway), and reusable Quick Prompts.
-  - **Speech (TTS) & Notes**: Offline macOS System Voices that follow the language of the text + OpenAI-compatible TTS (including local Kokoro); one-click capture and full-page web clipping (via [Defuddle](https://github.com/kepano/defuddle); keeps formulas, code and tables) to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
-- **Shortcuts**: translate, ask AI, save to notes, redact an image, or open Screen Brush from Apple's Shortcuts app.
-- **Plugins (`.paio`)**:
-  - One readable UTF-8 `.paio` file per plugin. Install via Finder double-click or drag-and-drop after reviewing full source and permissions.
-  - Script plugins run inside a macOS `sandbox-exec` profile with explicit `permissions` (`network`, `files`, `full`) and optional Ed25519 official review signatures. See the [Plugin Developer Guide](Sources/PopAllInOneCore/Plugins/PluginGuide.md).
-- **Encrypted History & End-to-End Encrypted iCloud Sync**:
-  - Frame-level WAL history storage with AES-256-GCM local encryption by default, plus optional end-to-end encrypted iCloud sync between Macs. iCloud Keychain carries the key, so there is nothing to write down.
+Claude Code, Codex, Cursor and other agents on your Mac can ask for the text you just selected or an area of your screen. Turn it on in **Settings > AI Agents**.
 
-## Connecting Local AI Coding Agents (`popagent`)
+- It is off by default, and you choose what to share.
+- You circle and send every new capture yourself. Agents cannot take silent screenshots.
+- Reading your history needs your approval, which lasts one hour.
+- Keys, passwords, ID numbers and card numbers are redacted first.
 
-In **Settings > AI Agents**, turn on **Allow Local AI Agents to Connect**, choose which capabilities to share, and click **Install**. PopAllInOne installs a shared Agent Skill (`~/.agents/skills/popallinone/SKILL.md`, symlinked for Claude Code) discovered automatically by Claude Code, Codex, Antigravity, Gemini CLI, Grok Build, Cursor, GitHub Copilot, OpenCode, and Muse Code. Desktop MCP clients without terminal access can paste the stdio MCP config from the same page.
+<details>
+<summary>Command line and URLs</summary>
 
-You can also invoke the bundled helper directly:
+<br>
+
+The helper that agents use:
 
 ```bash
 /Applications/PopAllInOne.app/Contents/MacOS/popagent help
-/Applications/PopAllInOne.app/Contents/MacOS/popagent history_search limit=1
 ```
 
-Security boundaries:
+URLs for Raycast, Alfred or a script, each opened with `open "<URL>"`:
 
-- Exposes only two scopes: user screen content (history excerpts, screenshots, or interactive Screen Brush capture) and plugin management.
-- History and screenshots are off by default. Once on, PopAllInOne still asks you before agents read them, and one yes lasts an hour. Every returned text snippet and image passes through mandatory `AgentPrivacy` redaction for API keys, passwords, verification codes, ID and passport numbers, and bank cards and accounts (fail-closed on error).
-- Live screen capture (`request_capture`) always prompts the user to circle a region and click **Send**; silent screenshots are never supported.
-- Creating, updating, or deleting plugins always requires interactive user confirmation.
+| URL | What it does |
+| --- | --- |
+| `popallinone://brush?mode=smart` | Opens Screen Brush. Other modes: `screenshot`, `ocr` |
+| `popallinone://repeatocr` | Reads the last screen area again |
+| `popallinone://history` | Shows or hides the history |
+| `popallinone://menubar` | Shows or hides the menu bar window |
+| `popallinone://onboarding` | Opens the welcome guide |
+| `popallinone://settings?tab=0` | Opens Settings: `0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents |
 
-## URL Schemes (Raycast / Alfred / Shortcuts)
-
-- `open "popallinone://brush?mode=smart"` (modes: `smart`, `screenshot`, `ocr`)
-- `open "popallinone://settings?tab=0"` (`0` General, `1` Action Bar, `2` AI & Services, `3` Plugins, `4` Selection, `5` Screen Brush, `6` History, `7` Shortcuts, `8` AI Agents)
-- `open "popallinone://history"` / `open "popallinone://menubar"` / `open "popallinone://onboarding"`
-- `open "popallinone://repeatocr"` (re-run OCR on the previous screen region)
+</details>
 
 ## Build from source
 
-```bash
-swift test
-```
+You need Xcode 26 or later and an Apple Development certificate, which you can create with a free Apple ID.
 
 ```bash
 ./Scripts/bundle_app.sh && open dist/PopAllInOne.app
 ```
 
-You need Xcode 26 or later and an Apple Development certificate, which a free Apple ID can create. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-| Document | What is in it |
-| --- | --- |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How to build, test, propose changes and release |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Architecture, and why things are the way they are |
-| [AGENTS.md](AGENTS.md) | Rules that people and coding agents must not break |
-| [PLAN.md](PLAN.md) | What the product promises |
-| [PLUGIN_REVIEW.md](PLUGIN_REVIEW.md) | How plugins are reviewed, signed and removed |
-| [web/](web/README.md) | The website and plugin directory |
-| [SECURITY.md](SECURITY.md) | How to report a security problem |
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). See also the [architecture](DEVELOPMENT.md), the [rules for coding agents](AGENTS.md), [what the product promises](PLAN.md), [how plugins are reviewed](PLUGIN_REVIEW.md), [the website](web/README.md) and [how to report a security problem](SECURITY.md).
 
 ## License
 
-[GPL-3.0](LICENSE). You may use, change and share PopAllInOne; if you distribute a changed version, share its source under the same license. Icons and fonts by others are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[GPL-3.0](LICENSE). If you distribute a changed version, share its source under the same license. Icons and fonts by others are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
