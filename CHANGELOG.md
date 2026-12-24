@@ -15,7 +15,7 @@ First public release. PopAllInOne is now free and open source under GPL-3.0.
 - **Screen Brush** (⌥S): highlight to extract text, circle to take a screenshot. Offline automatic redaction for phone numbers, emails, addresses, plates, cards, bank accounts, ID and passport numbers, keys and recovery phrases.
 - **Annotate a screenshot**: arrows, boxes, text, numbers, mosaic and solid masks in a window of its own. After circling, arrow keys move the frame and ⌘C copies.
 - **Your own services**: translation, search, OCR, speech, notes and AI providers, with keys in the macOS Keychain. A translation engine can have its own AI connection and model.
-- **Translation window**: other languages go into your first language and that one into your second. Edit the original or type your own text, correct the detected language, and show other engines below the result, each translating every time or only when opened. Lines wrapped in a PDF are joined first.
+- **Translation window**: other languages go into your first language and that one into your second. Edit the original or type your own text, correct the detected language, and show other engines below the result: each translates once you open it, and stays open next time. Lines wrapped in a PDF are joined first.
 - **Translate and Replace**: a shortcut that swaps the selected text for its translation without opening a window. Set it in Settings, next to the one for the translation window.
 - **Translate Image**: puts the translation over the text of a screenshot, in the same place, on a new card.
 - **Reading aloud**: a small strip with pause, speed and stop.
@@ -29,6 +29,6 @@ First public release. PopAllInOne is now free and open source under GPL-3.0.
 - **Shortcuts**: translate, ask AI, save to notes, redact an image or open Screen Brush from the Shortcuts app.
 - **Updates**: checks for new versions and installs them, once you allow it.
 - **Plugins**: one-file `.paio` plugins with a sandbox and declared permissions, installed in one click from the [plugin directory](https://popallin.one/plugins). Tells you when an installed one has an update or was taken down.
-- **Welcome guide**: turns on access, then lets you practise selecting and drawing on real examples. It follows the new permission steps of macOS 27.3.
+- **Welcome guide**: shows selecting and Screen Brush in short animations, then helps you turn on access. It follows the new permission steps of macOS 27.3.
 - **Installer window**: drag the app into Applications; the disk carries the app's icon.
-- **Local AI agents**: an opt-in bridge that lets Claude Code, Codex and others ask for a selection or a screen area.
+- **Local AI agents**: an opt-in bridge that lets Claude Code, Codex and others ask for a selection or a screen area. Before they read your history, you are asked in a window; a yes lasts one hour.
