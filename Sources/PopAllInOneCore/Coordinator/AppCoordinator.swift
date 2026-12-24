@@ -947,7 +947,7 @@ public final class AppCoordinator: ObservableObject {
         let stats = precomputedStats
 
         self.capsuleKeyNavState = CapsuleKeyboardNavState(highlightedIndex: enableKeyboardNavigation ? 0 : nil)
-        capsuleKeyNavState.sourceBundleID = payload.sourceBundleID
+        capsuleKeyNavState.sourceApp = payload.sourceBundleID ?? payload.sourceAppName
         if let host = websiteHost {
             capsuleKeyNavState.sourceWebsite = .init(host: AppRule.normalizedHost(host), isQuiet: settings.isWebsiteQuiet(host))
         } else if SourceAppCategory.classify(bundleID: payload.sourceBundleID) == .browserOrReader, let token = payload.originToken {
@@ -1188,7 +1188,7 @@ public final class AppCoordinator: ObservableObject {
         guard let pid = payload.originToken?.pid, pid != getpid(), !(place.isFixed && place.isAbove != place.placement.isBelow) else { return }
         let anchor = payload.anchorRectOnScreen
         barWatch = Task { [weak self, weak panel] in
-            var watch = PopupWatch()
+            var watch = PopupWatch(), readsButtons = true
             for (look, delay) in [0, 90, 130, 180, 250, 350].enumerated() {
                 if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) }
                 guard !Task.isCancelled, let bar = panel?.frame else { return }
@@ -1196,8 +1196,9 @@ public final class AppCoordinator: ObservableObject {
                 if look == 0 { areas.append(BarPlacement(isBelow: place.isAbove, shift: place.placement.shift).frame(size: bar.size, anchor: anchor, visible: visible)) }
                 let inset = BarPlacement.margin - BarPlacement.clearance
                 areas = areas.map { $0.insetBy(dx: inset, dy: inset) }
-                let seen = await self?.popupTraces(pid, CGPoint(x: anchor.midX, y: anchor.midY), areas)
+                let seen = await self?.popupTraces(pid, CGPoint(x: anchor.midX, y: anchor.midY), readsButtons ? areas : [])
                 guard !Task.isCancelled, let self, let panel, let seen else { return }
+                if look == 0, seen.controls == nil { readsButtons = false } // no use without a first look, and slow
                 let obstacles = watch.obstacles(windows: seen.windows, controls: seen.controls, bar: areas[0])
                 guard BarPlacement.collides(panel.frame, with: obstacles) else { continue }
                 let target = place.frame(size: panel.frame.size, anchor: anchor, visible: visible, avoiding: obstacles)

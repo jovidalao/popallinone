@@ -202,31 +202,45 @@ public final class AXService: @unchecked Sendable {
                 let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
                 continuation.resume(returning: (
                     Self.popupWindows(in: list, over: pid, at: selection),
-                    self?.controlsOnQueue(pid: pid, areas: areas)?.filter { !$0.contains(selection) }
+                    self?.controlsOnQueue(pid: pid, at: selection, areas: areas)?.filter { !$0.contains(selection) }
                 ))
             }
         }
     }
 
-    private func controlsOnQueue(pid: pid_t, areas: [CGRect]) -> [CGRect]? {
-        guard AXIsProcessTrusted() else { return nil }
+    private func controlsOnQueue(pid: pid_t, at selection: CGPoint, areas: [CGRect]) -> [CGRect]? {
+        guard AXIsProcessTrusted(), !areas.isEmpty else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeoutSeconds)
+        func element(at point: CGPoint) -> AXUIElement? {
+            let cg = Self.cgPointFromAppKitScreenPoint(point)
+            var hit: AXUIElement?
+            return AXUIElementCopyElementAtPosition(app, Float(cg.x), Float(cg.y), &hit) == .success ? hit : nil
+        }
+        // Chrome and Edge show a page only after somebody has read the role of the app itself (`AXManualAccessibility` is for
+        // Electron). Until then all of it is one scroll area, ~10 ms after that it is there. Buttons of a page that is still
+        // waking up would look new on the next look, so nothing is said about them.
+        _ = copyStringAttribute(app, kAXRoleAttribute)
+        var tries = 0
+        while [nil, "AXScrollArea", "AXWindow"].contains(element(at: selection).flatMap { copyStringAttribute($0, kAXRoleAttribute) }) {
+            tries += 1
+            guard tries < 10 else { return nil }
+            usleep(8_000)
+        }
         // A hit test takes ~0.4 ms. An app that is slower than this would hold up the next selection.
         let deadline = ProcessInfo.processInfo.systemUptime + 0.08
         var found: [CGRect] = []
-        var plain: [AXUIElement] = [] // looked at already: a paragraph is hit many times
-        for area in areas {
+        // Twice: Chromium answers the first hit test at a point from memory, and a button that is only seen later would look new.
+        for (pass, area) in areas.map({ (1, $0) }) + areas.map({ (2, $0) }) {
+            var plain: [AXUIElement] = [] // looked at already: a paragraph is hit many times
             for y in stride(from: area.minY + 2, to: area.maxY, by: max(8, (area.height - 4) / 3)) { // closer than a button is high
                 for x in stride(from: area.minX + 8, to: area.maxX, by: 26) {
                     let point = CGPoint(x: x, y: y)
                     if found.contains(where: { $0.contains(point) }) { continue }
-                    guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-                    let cg = Self.cgPointFromAppKitScreenPoint(point)
-                    var hit: AXUIElement?
-                    guard AXUIElementCopyElementAtPosition(app, Float(cg.x), Float(cg.y), &hit) == .success, let first = hit,
-                          !plain.contains(where: { CFEqual($0, first) }) else { continue }
+                    guard ProcessInfo.processInfo.systemUptime < deadline else { return pass == 1 ? nil : found }
+                    guard let first = element(at: point), !plain.contains(where: { CFEqual($0, first) }) else { continue }
                     plain.append(first)
+                    var hit: AXUIElement? = first
                     // The hit is often the label or icon inside the button.
                     for _ in 0..<3 {
                         guard let element = hit, let role = copyStringAttribute(element, kAXRoleAttribute) else { break }
