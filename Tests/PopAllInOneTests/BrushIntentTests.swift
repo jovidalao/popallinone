@@ -49,8 +49,8 @@ final class BrushIntentTests: XCTestCase {
                 let top = baseline(i) - font.capHeight - 1, bottom = baseline(i) + 3
                 return CGRect(x: x0 / size.width, y: 1 - bottom / size.height, width: (x1 - x0) / size.width, height: (bottom - top) / size.height)
             }
-            let lines = lines.indices.map { i -> VisionHelperReply.Line in
-                let text = lines[i], spaced = text.contains(" ")
+            let lines = self.lines.indices.map { i -> VisionHelperReply.Line in
+                let text = self.lines[i], spaced = text.contains(" ")
                 let characters: [CGRect?] = text.indices.map { c in
                     if text[c] == " " { return .zero }
                     let word = spaced
