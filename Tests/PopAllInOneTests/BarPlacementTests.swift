@@ -159,7 +159,7 @@ final class BarPlacementTests: XCTestCase {
     private var bar: NSWindow? { NSApp.windows.first { $0.isVisible && $0 is FloatingTransientPanel } }
 
     /// The selection is put in the half of the screen the pointer is not in: a bar under the pointer stays where it is.
-    private func present(app: String, at anchor: CGRect) {
+    private func present(app: String?, at anchor: CGRect) {
         AppCoordinator.shared.presentCapturedPayload(CapturePayload(
             source: .mouseSelection, text: "Some selected words", isEditable: false,
             originToken: SelectionOriginToken(pid: 1, bundleIdentifier: app, appName: "Test", axElement: nil, selectedRange: nil, originalText: "Some selected words"),
@@ -237,16 +237,13 @@ final class BarPlacementTests: XCTestCase {
         /// Presses `•••`, moves by each step in turn and lets go.
         func press(_ steps: [CGSize]) throws {
             let window = try XCTUnwrap(bar)
-            func handle(in view: NSView) -> NSView? { view is WindowHandle.HandleView ? view : view.subviews.lazy.compactMap(handle).first }
-            let content = try XCTUnwrap(window.contentView), view = try XCTUnwrap(handle(in: content))
-            let spot = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-            XCTAssertTrue(content.hitTest(spot) === view, "nothing lies over the handle")
+            let start = try XCTUnwrap(WindowHandle.centre(in: window)), spot = window.convertPoint(fromScreen: start)
+            XCTAssertTrue(window.contentView?.hitTest(spot) is WindowHandle.HandleView, "nothing lies over the handle")
             func event(_ type: NSEvent.EventType) throws -> NSEvent {
                 try XCTUnwrap(NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }
-            let start = window.convertPoint(toScreen: spot)
-            var places = [start] + steps.map { CGPoint(x: start.x + $0.width, y: start.y + $0.height) } + [CGPoint(x: start.x + (steps.last?.width ?? 0), y: start.y + (steps.last?.height ?? 0))]
+            var places = steps.map { CGPoint(x: start.x + $0.width, y: start.y + $0.height) } + [CGPoint(x: start.x + (steps.last?.width ?? 0), y: start.y + (steps.last?.height ?? 0))]
             pointer = start
             WindowHandle.pointer = { pointer = places.isEmpty ? pointer : places.removeFirst(); return pointer }
             for _ in steps { NSApp.postEvent(try event(.leftMouseDragged), atStart: false) }
@@ -280,5 +277,19 @@ final class BarPlacementTests: XCTestCase {
         try press([])
         XCTAssertTrue(titles.contains(L("Reset Bar Position", "动作栏恢复默认位置")))
         XCTAssertTrue(titles.contains(L("Use This Position in All Apps", "所有 App 都用这个位置")))
+
+        coordinator.dismissSelectionPanel()
+        present(app: nil, at: anchor)
+        pump(0.3)
+        try press([CGSize(width: 0, height: 60)])
+        XCTAssertEqual(coordinator.settings.barPlacements["Test"]?.gap ?? 0, BarPlacement.defaultGap + 60, accuracy: 1, "a program without a bundle ID goes by its name")
+    }
+}
+
+extension WindowHandle {
+    /// Where `•••` is on the screen. The window can be wider than the bar, with the key hint under it.
+    static func centre(in window: NSWindow) -> CGPoint? {
+        func handle(in view: NSView) -> NSView? { view is HandleView ? view : view.subviews.lazy.compactMap(handle).first }
+        return window.contentView.flatMap(handle).map { window.convertPoint(toScreen: $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil)) }
     }
 }
