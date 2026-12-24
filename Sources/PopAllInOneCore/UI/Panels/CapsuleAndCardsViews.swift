@@ -962,14 +962,10 @@ public struct SelectionAndOCRPopupView: View {
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
     /// The user dragged the bar; called with its window's frame from before.
     public let onMoved: ((CGRect) -> Void)?
-    /// Toggles brush-OCR accumulation; returns the new excerpt count (nil = off).
-    public let onToggleAccumulate: (String) -> Int?
     public let onClose: () -> Void
 
     @State private var editableOCRText: String
     @State private var isEditingOCR: Bool = false
-    @State private var didCopyPreview: Bool = false
-    @State private var accumulatedCount: Int?
     @FocusState private var isEditorFocused: Bool
 
     private static let ocrFont = NSFont.systemFont(ofSize: 13)
@@ -985,7 +981,6 @@ public struct SelectionAndOCRPopupView: View {
         showKeyboardHints: Bool,
         keyboardNavState: CapsuleKeyboardNavState,
         settings: AppSettings,
-        accumulatedCount: Int? = nil,
         onUpdateOCRText: @escaping (String) -> Void,
         onSwitchOCRToImageMode: @escaping () -> Void,
         onRequestPanelKeyFocus: @escaping () -> Void,
@@ -996,7 +991,6 @@ public struct SelectionAndOCRPopupView: View {
         onTriggerNoteTarget: @escaping (NoteTargetConfig) -> Void = { _ in },
         onTriggerTextTransform: @escaping (TextTransformOperation) -> Void,
         onCopyWordCountStats: @escaping () -> Void,
-        onToggleAccumulate: @escaping (String) -> Int? = { _ in nil },
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
         onMoved: ((CGRect) -> Void)? = nil,
         onClose: @escaping () -> Void = {}
@@ -1023,9 +1017,7 @@ public struct SelectionAndOCRPopupView: View {
         self.onTriggerTextTransform = onTriggerTextTransform
         self.onCopyWordCountStats = onCopyWordCountStats
         self.onDisableForSourceApp = onDisableForSourceApp
-        self.onToggleAccumulate = onToggleAccumulate
         self._editableOCRText = State(initialValue: payload.text ?? "")
-        self._accumulatedCount = State(initialValue: accumulatedCount)
     }
 
     private var isOCR: Bool { payload.source == .brushOCR }
@@ -1098,7 +1090,7 @@ public struct SelectionAndOCRPopupView: View {
         )
     }
 
-    /// Short codes shrink the card to 330pt (default bar plus a 6-character smart label), paragraphs grow to 360pt (measured, not guessed).
+    /// The width the text wants: 330pt for short codes, up to 360pt for paragraphs (measured, not guessed). A longer bar widens the card.
     private var cardWidth: CGFloat {
         let sample = String(editableOCRText.prefix(2000)) as NSString
         let longestLine = sample.size(withAttributes: [.font: Self.ocrFont]).width
@@ -1119,19 +1111,14 @@ public struct SelectionAndOCRPopupView: View {
 
     private var ocrCard: some View {
         let fg = popForegroundColor(for: settings.appearancePreset)
-        let width = cardWidth
-        let textWidth = width - 24
+        let textWidth = cardWidth - 24
         let height = bodyHeight(width: textWidth)
 
         return VStack(alignment: .leading, spacing: 0) {
+            // Only what this card adds; everything for text in general is on the bar below, the same one a selection gets.
             HStack(spacing: 6) {
-                if let accumulatedCount {
-                    Text(L("Appending · \(accumulatedCount) clips", "累加中 · \(accumulatedCount) 段"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.popAccent)
-                }
                 if settings.activeOCRProvider.kind != .appleVision {
-                    Text("· \(settings.activeOCRProvider.kind.shortLabel)")
+                    Text(settings.activeOCRProvider.kind.shortLabel)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color.popAccent.opacity(0.85))
                 }
@@ -1142,30 +1129,10 @@ public struct SelectionAndOCRPopupView: View {
                     headerButton("check", help: L("Done Editing (⌘↩)", "完成修改（⌘↩）"), tint: .popAccent) { finishEditing() }
                         .keyboardShortcut(.return, modifiers: .command)
                 } else {
-                    headerButton("special.join_lines_copy", help: L("Join Line Breaks (PDF columns / OCR unwrap)", "合并断行（PDF 双栏 / OCR 去换行）"), tint: fg.opacity(0.75)) {
-                        editableOCRText = TextTransformations.joinWrappedLines(editableOCRText)
-                        onUpdateOCRText(editableOCRText)
-                        onRequestPanelResize()
-                    }
-                    headerButton(
-                        "layers-plus",
-                        help: accumulatedCount == nil
-                            ? L("Append Mode: subsequent highlights append to this card", "累加：之后每次涂抹都追加到这张卡")
-                            : L("Stop Appending", "停止累加"),
-                        tint: accumulatedCount == nil ? fg.opacity(0.75) : .accentColor
-                    ) {
-                        accumulatedCount = onToggleAccumulate(editableOCRText)
-                    }
-                    headerButton(didCopyPreview ? "check" : "copy", help: L("Copy All Recognized Text", "复制全部识别文本"), tint: didCopyPreview ? .green : fg.opacity(0.75)) {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(editableOCRText, forType: .string)
-                        didCopyPreview = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { didCopyPreview = false }
-                    }
-                    if payload.fallbackImageURL != nil {
-                        headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
-                    }
+                    headerButton("pencil", help: L("Edit Recognized Text", "修改识别文字"), tint: fg.opacity(0.75)) { beginEditing() }
+                }
+                if payload.fallbackImageURL != nil {
+                    headerButton("image", help: L("Switch to Screenshot Card", "转为图片卡处理该区域"), tint: fg.opacity(0.75), action: onSwitchOCRToImageMode)
                 }
                 PopCloseButton(label: L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), action: onClose)
                     .popHoverTip(L("Close OCR Result (⌘W)", "关闭识别结果（⌘W）"), appearance: settings.appearancePreset)
@@ -1201,7 +1168,8 @@ public struct SelectionAndOCRPopupView: View {
                     .popHoverTip(L("Click to edit recognized text directly", "可直接在这里改正识别错字"), appearance: settings.appearancePreset)
                 }
             }
-            .frame(width: textWidth, height: height)
+            .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity)
+            .frame(height: height)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
@@ -1214,7 +1182,8 @@ public struct SelectionAndOCRPopupView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .frame(width: width)
+        // As wide as the text wants or the bar needs, so the bar's labels are never cut off.
+        .fixedSize(horizontal: true, vertical: false)
         .popNativeSurface(preset: settings.appearancePreset, shape: .roundedCard(PopRadius.lg))
     }
 
