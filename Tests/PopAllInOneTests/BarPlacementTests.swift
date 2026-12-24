@@ -1,0 +1,210 @@
+import AppKit
+import XCTest
+@testable import PopAllInOneCore
+
+/// Where the action bar comes up: out of the way of an app's own selection popup, or where the user dragged it.
+@MainActor
+final class BarPlacementTests: XCTestCase {
+    private let visible = CGRect(x: 0, y: 0, width: 1440, height: 870)
+    private let size = CGSize(width: 300, height: 58)
+    private let anchor = CGRect(x: 600, y: 400, width: 200, height: 20)
+
+    // MARK: The rules
+
+    func testUsualPlaceIsCentredAboveAndBelowWhereTheScreenEnds() {
+        XCTAssertEqual(BarPlacement().frame(size: size, anchor: anchor, visible: visible), CGRect(x: 550, y: 428, width: 300, height: 58))
+        let top = CGRect(x: 600, y: 840, width: 200, height: 20)
+        XCTAssertEqual(BarPlacement().frame(size: size, anchor: top, visible: visible).maxY, 832)
+        let left = CGRect(x: 0, y: 400, width: 40, height: 20)
+        XCTAssertEqual(BarPlacement().frame(size: size, anchor: left, visible: visible).minX, 8)
+        let everything = CGRect(x: 0, y: 0, width: 1440, height: 870)
+        XCTAssertTrue(visible.contains(BarPlacement().frame(size: size, anchor: everything, visible: visible)))
+    }
+
+    func testAPopupSendsTheBarToTheOtherSideAndPastItWhereThereIsNoRoom() {
+        let popup = CGRect(x: 620, y: 430, width: 260, height: 40)
+        let below = BarPlacement().frame(size: size, anchor: anchor, visible: visible, avoiding: [popup])
+        XCTAssertEqual(below.maxY, anchor.minY - 8)
+        XCTAssertFalse(BarPlacement.collides(below, with: [popup]))
+
+        // A selection in the last line: no room below, so the bar goes on top of the popup.
+        let low = CGRect(x: 600, y: 30, width: 200, height: 20), over = CGRect(x: 620, y: 60, width: 260, height: 40)
+        let stacked = BarPlacement().frame(size: size, anchor: low, visible: visible, avoiding: [over])
+        XCTAssertGreaterThanOrEqual(stacked.minY + BarPlacement.margin, over.maxY + BarPlacement.clearance)
+        XCTAssertLessThan(stacked.minY + BarPlacement.margin, over.maxY + 20)
+
+        // One beside the bar is not in the way.
+        XCTAssertEqual(BarPlacement().frame(size: size, anchor: anchor, visible: visible, avoiding: [CGRect(x: 900, y: 430, width: 200, height: 40)]),
+                       BarPlacement().frame(size: size, anchor: anchor, visible: visible))
+    }
+
+    func testADragIsRememberedAsSideDistanceAndShift() {
+        let start = BarPlacement().frame(size: size, anchor: anchor, visible: visible)
+        func drag(_ dx: CGFloat, _ dy: CGFloat, from start: CGRect? = nil, anchor other: CGRect? = nil) -> BarPlacement {
+            let start = start ?? BarPlacement().frame(size: size, anchor: anchor, visible: visible)
+            return BarPlacement().dragged(from: start, to: start.offsetBy(dx: dx, dy: dy), anchor: other ?? anchor)
+        }
+        XCTAssertEqual(drag(30, 50), BarPlacement(gap: 68, shift: 30))
+        XCTAssertEqual(drag(0, -100).isBelow, true)
+        XCTAssertEqual(drag(5, -96), BarPlacement(isBelow: true, gap: BarPlacement.defaultGap), "close to the usual spot is the usual spot")
+        XCTAssertEqual(drag(-5, 4), BarPlacement())
+        // Dropped on the selected text: it goes next to it.
+        XCTAssertFalse(drag(0, -30).frame(size: size, anchor: anchor, visible: visible).insetBy(dx: 10, dy: 10).intersects(anchor))
+        // The screen edge had pushed the bar aside; that is not something the user chose.
+        let left = CGRect(x: 0, y: 400, width: 40, height: 20)
+        XCTAssertEqual(drag(0, 40, from: BarPlacement().frame(size: size, anchor: left, visible: visible), anchor: left).shift, 0)
+        // What is remembered is what the user saw.
+        XCTAssertEqual(drag(30, 50).frame(size: size, anchor: anchor, visible: visible), start.offsetBy(dx: 30, dy: 50))
+    }
+
+    func testWhereTheUserPutTheBarNothingMovesItUnlessItIsOffTheScreen() {
+        let mine = BarPlacement(gap: 60), popup = CGRect(x: 620, y: 430, width: 260, height: 80)
+        XCTAssertEqual(mine.frame(size: size, anchor: anchor, visible: visible, avoiding: [popup], isFixed: true), mine.frame(size: size, anchor: anchor, visible: visible))
+        let top = CGRect(x: 600, y: 800, width: 200, height: 20)
+        XCTAssertLessThan(mine.frame(size: size, anchor: top, visible: visible, isFixed: true).maxY, top.minY)
+    }
+
+    // MARK: Seeing a popup
+
+    func testOnlyAGroupOrANewButtonIsAPopup() {
+        let bar = CGRect(x: 560, y: 438, width: 280, height: 38)
+        let bold = CGRect(x: 600, y: 445, width: 24, height: 24), link = CGRect(x: 640, y: 445, width: 40, height: 24)
+        let farA = CGRect(x: 600, y: 350, width: 24, height: 24), farB = CGRect(x: 640, y: 350, width: 24, height: 24)
+
+        var watch = PopupWatch()
+        XCTAssertEqual(watch.obstacles(windows: [], controls: [bold, link], bar: bar).count, 2, "a toolbar that was faster than the bar")
+
+        watch = PopupWatch()
+        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold], bar: bar).isEmpty, "one button may belong to the page")
+        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold], bar: bar).isEmpty)
+        XCTAssertEqual(watch.obstacles(windows: [], controls: [bold, link], bar: bar).count, 1, "one that appears is a popup")
+
+        watch = PopupWatch()
+        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold, link, farA, farB], bar: bar).isEmpty, "buttons on both sides are the page")
+
+        watch = PopupWatch()
+        XCTAssertTrue(watch.obstacles(windows: [], controls: nil, bar: bar).isEmpty)
+        XCTAssertTrue(watch.obstacles(windows: [], controls: [bold, link], bar: bar).isEmpty, "without a first look nothing is known to be new")
+        XCTAssertEqual(watch.obstacles(windows: [link], controls: nil, bar: bar), [link])
+    }
+
+    func testASideIsLearnedFromAPopupAndNotFromTheToolbarOfAPage() {
+        var sides = FreeSides()
+        sides.learn(true, for: "late", cameLater: true, distance: 10, y: 400)
+        XCTAssertEqual(sides.isBelow["late"], true)
+
+        // There before the bar: the same distance from two selections is a popup, another distance is a fixed toolbar.
+        sides.learn(true, for: "fast", cameLater: false, distance: 10, y: 400)
+        XCTAssertNil(sides.isBelow["fast"])
+        sides.learn(true, for: "fast", cameLater: false, distance: 10, y: 401)
+        XCTAssertNil(sides.isBelow["fast"], "the same line again says nothing")
+        sides.learn(true, for: "fast", cameLater: false, distance: 12, y: 300)
+        XCTAssertEqual(sides.isBelow["fast"], true)
+        sides.learn(true, for: "page", cameLater: false, distance: 4, y: 400)
+        sides.learn(true, for: "page", cameLater: false, distance: 24, y: 380)
+        XCTAssertNil(sides.isBelow["page"])
+
+        sides.forget("late")
+        XCTAssertNil(sides.isBelow["late"])
+    }
+
+    func testPopupWindowsAreTheSmallOnesInFrontOfTheDocument() {
+        func window(_ pid: pid_t, _ rect: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let toolbar = CGRect(x: 300, y: 200, width: 280, height: 44), other = CGRect(x: 100, y: 300, width: 200, height: 60)
+        let found = AXService.popupWindows(in: [
+            window(1, CGRect(x: 0, y: 0, width: 1440, height: 33), layer: 24), // the menu bar
+            window(9, toolbar, layer: 101), // ours
+            window(5, toolbar, layer: 101, alpha: 0),
+            window(5, CGRect(x: 0, y: 0, width: 1, height: 1), layer: 8),
+            window(5, other, layer: 3), // another selection tool
+            window(7, toolbar, layer: 101), // the app's own
+            window(7, CGRect(x: 0, y: 33, width: 1200, height: 800)),
+            window(7, CGRect(x: 10, y: 10, width: 200, height: 100)) // behind the document
+        ], over: 7, at: AXService.cgPointFromAppKitScreenPoint(CGPoint(x: 400, y: 400)), ownPID: 9)
+        XCTAssertEqual(found, [other, toolbar].map(AXService.appKitRectFromCGRect))
+
+        // Text in a small window: that window is where the text is, not a popup.
+        let note = [window(7, CGRect(x: 300, y: 300, width: 400, height: 160)), window(7, toolbar)]
+        XCTAssertTrue(AXService.popupWindows(in: note, over: 7, at: AXService.cgPointFromAppKitScreenPoint(CGPoint(x: 400, y: 400)), ownPID: 9).isEmpty)
+    }
+
+    // MARK: Remembering
+
+    func testPlacesAreKeptPerAppAndSurviveARestart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = AppSettings(customDirectory: folder)
+        XCTAssertNil(settings.barPlacement(for: ["a.b"]).key)
+        settings.barPlacements = ["website:docs.test": BarPlacement(gap: 70), "a.b": BarPlacement(isBelow: true)]
+        XCTAssertTrue(settings.saveImmediately())
+
+        let again = AppSettings(customDirectory: folder)
+        XCTAssertEqual(again.barPlacement(for: ["website:docs.test", "a.b"]).placement.gap, 70, "the website before its browser")
+        XCTAssertTrue(again.barPlacement(for: ["website:other.test", "a.b"]).placement.isBelow)
+        XCTAssertNil(again.barPlacement(for: ["c.d"]).key)
+        again.barPlacements[AppSettings.everywhere] = BarPlacement(shift: 40)
+        XCTAssertEqual(again.barPlacement(for: ["c.d"]).placement.shift, 40)
+
+        // A damaged or older file is no reason to lose the other settings or to put the bar out of reach.
+        XCTAssertEqual(try JSONDecoder().decode(BarPlacement.self, from: Data(#"{"isBelow":true,"gap":9000,"shift":-9000}"#.utf8)), BarPlacement(isBelow: true, gap: 240, shift: -240))
+        XCTAssertTrue(try JSONDecoder().decode(AppSettings.PersistedData.self, from: Data(#"{"barPlacements":{"a":3}}"#.utf8)).barPlacements.isEmpty)
+    }
+
+    // MARK: The bar itself
+
+    private func pump(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    private var bar: NSWindow? { NSApp.windows.first { $0.isVisible && $0 is FloatingTransientPanel } }
+
+    /// The selection is put in the half of the screen the pointer is not in: a bar under the pointer stays where it is.
+    private func present(app: String, at anchor: CGRect) {
+        AppCoordinator.shared.presentCapturedPayload(CapturePayload(
+            source: .mouseSelection, text: "Some selected words", isEditable: false,
+            originToken: SelectionOriginToken(pid: 1, bundleIdentifier: app, appName: "Test", axElement: nil, selectedRange: nil, originalText: "Some selected words"),
+            sourceBundleID: app, sourceAppName: "Test", anchorRectOnScreen: anchor, screenFrame: NSScreen.main?.frame ?? .zero
+        ))
+        let end = Date().addingTimeInterval(3)
+        while bar == nil, Date() < end { pump(0.005) }
+    }
+
+    func testTheBarMovesOffAPopupOnceAndStartsThereNextTime() throws {
+        _ = NSApplication.shared
+        let coordinator = AppCoordinator.shared, real = coordinator.popupTraces, kept = coordinator.settings.barPlacements
+        defer {
+            coordinator.dismissSelectionPanel()
+            coordinator.popupTraces = real
+            coordinator.settings.barPlacements = kept
+        }
+        coordinator.settings.barPlacements = [:]
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let x = NSEvent.mouseLocation.x > screen.midX ? screen.minX + screen.width * 0.25 : screen.minX + screen.width * 0.75
+        let anchor = CGRect(x: x - 60, y: screen.midY, width: 120, height: 20)
+        let app = "test.\(UUID().uuidString)"
+
+        // The app's toolbar comes up 120 ms after the bar, above the text.
+        let popup = CGRect(x: anchor.midX - 100, y: anchor.maxY + 10, width: 200, height: 36)
+        var began = Date()
+        coordinator.popupTraces = { _, _, _ in (Date().timeIntervalSince(began) > 0.12 ? [popup] : [], []) }
+        present(app: app, at: anchor)
+        XCTAssertGreaterThan(try XCTUnwrap(bar).frame.minY, anchor.maxY)
+        pump(0.9)
+        let moved = try XCTUnwrap(bar).frame
+        XCTAssertEqual(moved.maxY, anchor.minY - 8, accuracy: 0.5)
+
+        began = Date()
+        coordinator.dismissSelectionPanel()
+        present(app: app, at: anchor)
+        XCTAssertEqual(try XCTUnwrap(bar).frame.origin.y, moved.origin.y, accuracy: 0.5, "it starts on the free side")
+        pump(0.5)
+        XCTAssertEqual(try XCTUnwrap(bar).frame.origin.y, moved.origin.y, accuracy: 0.5)
+
+        // Another app has no popup, and nothing of the slide before is left in the shared window.
+        coordinator.popupTraces = { _, _, _ in ([], []) }
+        coordinator.dismissSelectionPanel()
+        present(app: app + ".other", at: anchor)
+        pump(0.4)
+        XCTAssertGreaterThan(try XCTUnwrap(bar).frame.minY, anchor.maxY)
+    }
+}

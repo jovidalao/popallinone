@@ -102,6 +102,8 @@ public final class AppSettings: ObservableObject {
         // Action Bar Studio & Tweaks
         public var actionFolders: [ActionFolder] = []
         public var keepPastedTextOnClipboard: Bool = false
+        /// Where the user dragged the action bar to, by app or website (`AppRule` IDs), or `everywhere`. This Mac only, not synced.
+        public var barPlacements: [String: BarPlacement] = [:]
 
         // External AI access: this Mac only, never taken from a backup or iCloud
         public var agentAccessEnabled: Bool = false
@@ -230,6 +232,7 @@ public final class AppSettings: ObservableObject {
             promptActions = (try? c.decodeIfPresent([CustomPromptAction].self, forKey: .promptActions)) ?? d.promptActions
             actionFolders = (try? c.decodeIfPresent([ActionFolder].self, forKey: .actionFolders)) ?? d.actionFolders
             keepPastedTextOnClipboard = (try? c.decodeIfPresent(Bool.self, forKey: .keepPastedTextOnClipboard)) ?? d.keepPastedTextOnClipboard
+            barPlacements = (try? c.decodeIfPresent([String: BarPlacement].self, forKey: .barPlacements)) ?? d.barPlacements
             agentAccessEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .agentAccessEnabled)) ?? d.agentAccessEnabled
             agentCapabilities = (try? c.decodeIfPresent([String].self, forKey: .agentCapabilities)) ?? d.agentCapabilities
             agentStarredOnly = (try? c.decodeIfPresent(Bool.self, forKey: .agentStarredOnly)) ?? d.agentStarredOnly
@@ -406,6 +409,7 @@ public final class AppSettings: ObservableObject {
 
     @Published public var actionFolders: [ActionFolder] { didSet { save() } }
     @Published public var keepPastedTextOnClipboard: Bool { didSet { save() } }
+    @Published public var barPlacements: [String: BarPlacement] { didSet { save() } }
 
     /// Default OFF. While off, nothing listens for external AI agents at all.
     @Published public var agentAccessEnabled: Bool { didSet { save() } }
@@ -585,6 +589,7 @@ public final class AppSettings: ObservableObject {
         var seenFolderIDs: Set<String> = []
         self.actionFolders = loaded.actionFolders.filter { seenFolderIDs.insert($0.id).inserted }
         self.keepPastedTextOnClipboard = loaded.keepPastedTextOnClipboard
+        self.barPlacements = loaded.barPlacements
         self.agentAccessEnabled = loaded.agentAccessEnabled
         self.agentCapabilities = Set(loaded.agentCapabilities.compactMap(AgentCapability.init(rawValue:)))
         self.agentStarredOnly = loaded.agentStarredOnly
@@ -773,6 +778,7 @@ public final class AppSettings: ObservableObject {
         snapshot.promptActions = promptActions
         snapshot.actionFolders = actionFolders
         snapshot.keepPastedTextOnClipboard = keepPastedTextOnClipboard
+        snapshot.barPlacements = barPlacements
         snapshot.agentAccessEnabled = agentAccessEnabled
         snapshot.agentCapabilities = agentCapabilities.map(\.rawValue).sorted()
         snapshot.agentStarredOnly = agentStarredOnly
@@ -1173,6 +1179,7 @@ public final class AppSettings: ObservableObject {
         var seenFolderIDs: Set<String> = []
         self.actionFolders = loaded.actionFolders.filter { seenFolderIDs.insert($0.id).inserted }
         self.keepPastedTextOnClipboard = loaded.keepPastedTextOnClipboard
+        self.barPlacements = loaded.barPlacements
         self.isRestoring = false
         report.savedToDisk = saveImmediately()
         onHotKeysChanged?()
@@ -1258,6 +1265,19 @@ public final class AppSettings: ObservableObject {
     public func setWebsiteQuiet(_ on: Bool, host: String) {
         appRules.removeAll { $0.covers(host: host) }
         if on { appRules.append(.website(host)) }
+    }
+
+    // MARK: Place of the Action Bar
+
+    /// The key of a placement for every app that has none of its own.
+    static let everywhere = "*"
+
+    /// `places` are the IDs of where the selection is, most exact first. The key is nil while the user has not moved the bar.
+    func barPlacement(for places: [String]) -> (key: String?, placement: BarPlacement) {
+        for key in places + [Self.everywhere] {
+            if let placement = barPlacements[key] { return (key, placement) }
+        }
+        return (nil, BarPlacement())
     }
 
     public var isSelectionPaused: Bool {

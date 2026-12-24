@@ -19,6 +19,7 @@ First public release. PopAllInOne is now free and open source under GPL-3.0.
 - **Translate and Replace**: a shortcut that swaps the selected text for its translation without opening a window. Set it in Settings, next to the one for the translation window.
 - **Translate Image**: puts the translation over the text of a screenshot, in the same place, on a new card.
 - **Reading aloud**: a small strip with pause, speed and stop.
+- **Room for other toolbars**: when an app or a website shows its own toolbar for selected text, the bar moves to the other side, and starts there next time. To choose the place yourself, drag the bar by •••: each app and website remembers its own.
 - **Quiet websites**: turn the bar off for one website from •••, and the rest of the browser keeps it.
 - **Links**: open in the browser they were selected in, several at once if you like.
 - **Offline translation**: Apple Translation needs no key (macOS 26 or later). Local Hy-MT3 through Ollama is set up in advance, and so is local Kokoro speech.

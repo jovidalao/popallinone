@@ -282,6 +282,100 @@ final class LiveFlowTests: XCTestCase {
         coordinator.closeTopImageCardExplicitly()
     }
 
+    func testTheBarStaysClearOfTheAppsOwnToolbarAndWhereItIsDragged() throws {
+        let settings = AppSettings.shared, pointer = NSEvent.mouseLocation, top = NSScreen.screens[0].frame.height
+        defer {
+            settings.barPlacements = [:]
+            coordinator.dismissSelectionPanel()
+            CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: top - pointer.y))
+        }
+        var bar: NSWindow? { panel(where: { $0.frame.height < 120 }) }
+        /// Selects the sentence and summons the bar at once, as it is with the mouse: the toolbar comes after it.
+        func summon() throws -> CGFloat {
+            coordinator.dismissSelectionPanel()
+            try select("")
+            CGWarpMouseCursorPosition(CGPoint(x: 340, y: top - 300))
+            try select(sentence)
+            coordinator.handleShortcut(.keyboardSummon)
+            try wait("the bar") { bar != nil }
+            return try XCTUnwrap(bar).frame.minY
+        }
+        func write(_ kind: String) {
+            AXUIElementSetAttributeValue(editorField()!, kAXValueAttribute as CFString, "\(kind)\n\n\n\n\(sentence)\nThe end." as CFString)
+        }
+
+        // 1. A toolbar with a window of its own: the bar comes up above, slides below, and starts there next time.
+        write("Window")
+        let above = try summon()
+        try wait("the bar to move", seconds: 2) { bar!.frame.minY < above - 60 }
+        pump(0.3)
+        let below = bar!.frame.minY
+        try picture("avoid-window")
+        XCTAssertEqual(try summon(), below, accuracy: 1, "it starts on the free side")
+        try picture("avoid-window-again", after: 0.6)
+        XCTAssertEqual(bar!.frame.minY, below, accuracy: 1)
+
+        // 2. Buttons drawn inside the document.
+        coordinator.forgetFreeSides()
+        write("Inside")
+        XCTAssertEqual(try summon(), above, accuracy: 1)
+        try wait("the bar to move", seconds: 2) { bar!.frame.minY < above - 60 }
+        try picture("avoid-inside", after: 0.5)
+
+        // 3. Dragged by •••: it stays there, now and next time, toolbar or not.
+        coordinator.forgetFreeSides()
+        write("Window")
+        _ = try summon()
+        try wait("the bar to move", seconds: 2) { bar!.frame.minY < above - 60 }
+        pump(0.3)
+        let from = CGPoint(x: bar!.frame.maxX - BarPlacement.margin - 18, y: bar!.frame.maxY - BarPlacement.margin - 19)
+        let post: @Sendable (CGEventType, CGPoint) -> Void = { type, point in
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: point.x, y: top - point.y), mouseButton: .left)?.post(tap: .cghidEventTap)
+        }
+        // The drag runs in a loop of its own, so its events are sent from elsewhere.
+        let steps = 20, by = CGSize(width: 60, height: 150)
+        DispatchQueue.global().async {
+            post(.leftMouseDown, from)
+            for step in 1...steps {
+                usleep(12_000)
+                post(.leftMouseDragged, CGPoint(x: from.x + by.width * CGFloat(step) / CGFloat(steps), y: from.y + by.height * CGFloat(step) / CGFloat(steps)))
+            }
+            usleep(12_000)
+            post(.leftMouseUp, CGPoint(x: from.x + by.width, y: from.y + by.height))
+        }
+        try wait("the place to be saved") { settings.barPlacements.count == 1 }
+        pump(0.4)
+        let mine = bar!.frame
+        XCTAssertEqual(mine.minY, below + by.height, accuracy: 3)
+        XCTAssertEqual(settings.barPlacements.values.first?.isBelow, false)
+        XCTAssertEqual(settings.barPlacements.values.first?.shift ?? 0, by.width, accuracy: 3)
+        try picture("dragged")
+        _ = try summon()
+        pump(0.6)
+        XCTAssertEqual(bar!.frame.minY, mine.minY, accuracy: 1)
+        XCTAssertEqual(bar!.frame.minX, mine.minX, accuracy: 1)
+
+        // 4. A press without a move is still a click: the menu opens, now with the way back.
+        var titles: [String] = []
+        let watcher = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            titles = (note.object as? NSMenu)?.items.map(\.title) ?? []
+        }
+        defer { NotificationCenter.default.removeObserver(watcher) }
+        let close = Timer(timeInterval: 0.8, repeats: false) { [folder] _ in
+            let tool = Process()
+            tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            tool.arguments = ["-x", "-R", "330,180,720,480", folder!.appendingPathComponent("menu.png").path]
+            try? tool.run()
+            tool.waitUntilExit()
+            for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }
+        }
+        RunLoop.main.add(close, forMode: .common)
+        click(CGPoint(x: bar!.frame.maxX - BarPlacement.margin - 18, y: bar!.frame.maxY - BarPlacement.margin - 19))
+        try wait("the menu") { !titles.isEmpty }
+        XCTAssertTrue(titles.contains(L("Reset Bar Position", "动作栏恢复默认位置")), titles.joined(separator: ", "))
+        XCTAssertTrue(titles.contains(L("Use This Position in All Apps", "所有 App 都用这个位置")))
+    }
+
     // MARK: - Helpers
 
     /// How many separate horizontal bands of an image were drawn on.
@@ -322,6 +416,34 @@ final class LiveFlowTests: XCTestCase {
         view.font = .systemFont(ofSize: 18)
         view.textContainerInset = CGSize(width: 16, height: 16)
         window.contentView = view
+        // Its own selection toolbar, a moment late: a window of its own for a text that starts with "Window",
+        // buttons inside the document for one that starts with "Inside".
+        func toolbar() -> NSStackView {
+            let bar = NSStackView(views: ["B", "I", "Link", "Comment"].map { NSButton(title: $0, target: nil, action: nil) })
+            bar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+            bar.wantsLayer = true
+            bar.layer!.backgroundColor = NSColor.systemYellow.cgColor
+            bar.setFrameSize(CGSize(width: 260, height: 36))
+            return bar
+        }
+        let own = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 260, height: 36), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        own.contentView = toolbar()
+        own.level = .floating
+        let inside = toolbar()
+        inside.isHidden = true
+        view.addSubview(inside)
+        NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: view, queue: .main) { _ in
+            own.orderOut(nil)
+            inside.isHidden = true
+            let range = view.selectedRange()
+            guard range.length > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                let text = view.firstRect(forCharacterRange: range, actualRange: nil)
+                let place = CGRect(x: text.midX - 130, y: text.maxY + 8, width: 260, height: 36)
+                if view.string.hasPrefix("Window") { own.setFrame(place, display: true); own.orderFrontRegardless() }
+                if view.string.hasPrefix("Inside") { inside.frame = view.convert(window.convertFromScreen(place), from: nil); inside.isHidden = false }
+            }
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         app.activate(ignoringOtherApps: true)

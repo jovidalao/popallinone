@@ -77,6 +77,11 @@ public final class AppCoordinator: ObservableObject {
     private var currentPrecomputedStatistics: TextStatistics?
     private var currentPrimaryActions: [ActionDescriptor] = []
     private var capsuleKeyNavState = CapsuleKeyboardNavState()
+    private var freeSides = FreeSides()
+    /// What the app in front shows near the bar; tests put their own answer here.
+    var popupTraces: (pid_t, CGPoint, [CGRect]) async -> (windows: [CGRect], controls: [CGRect]?) = { await AXService.shared.popupTraces(pid: $0, at: $1, areas: $2) }
+    private var barWatch: Task<Void, Never>?
+    private var barSlide: Task<Void, Never>?
     private struct OCRAccumulation { var text: String; var count: Int }
     /// Frame to restore while the top image card is collapsed into an edge tab.
     /// Non-nil while 「累加」 is on: brush OCR excerpts collected into one card.
@@ -874,6 +879,7 @@ public final class AppCoordinator: ObservableObject {
         let textSnapshot = payload.text
         let wantsStats = settings.showsWordCountBadge
         let category = SourceAppCategory.classify(bundleID: payload.sourceBundleID)
+        let websiteMatters = category == .browserOrReader && (Array(settings.barPlacements.keys) + freeSides.isBelow.keys).contains { $0.hasPrefix(AppRule.websitePrefix) }
         let checksSpelling = prefs.isEnabled && payload.isEditable && payload.originToken != nil && category != .ideOrCodeEditor && category != .terminal
 
         // Off-Main-Actor smart semantic analysis AND text statistics (never stalls MainActor on large selections or network paths!)
@@ -890,6 +896,7 @@ public final class AppCoordinator: ObservableObject {
                 analysis.spellingGuesses = await spelling
                 return (analysis, await stats)
             }.value
+            let host = websiteMatters ? await AXService.shared.sourceReference(for: payload.originToken)?.url?.host : nil
             guard let self, !Task.isCancelled, self.presentationEpoch == myPresentationEpoch else { return }
             if let reqGen = requiredOCRGeneration, self.ocrExtractGenerationID != reqGen {
                 return
@@ -898,6 +905,7 @@ public final class AppCoordinator: ObservableObject {
                 payload: payload,
                 analysis: computed.0,
                 precomputedStats: computed.1,
+                websiteHost: host,
                 latencyMs: latencyMs,
                 enableKeyboardNavigation: enableKeyboardNavigation
             )
@@ -908,6 +916,7 @@ public final class AppCoordinator: ObservableObject {
         payload: CapturePayload,
         analysis: SmartContentAnalysis,
         precomputedStats: TextStatistics?,
+        websiteHost: String?,
         latencyMs: Int,
         enableKeyboardNavigation: Bool
     ) {
@@ -938,7 +947,10 @@ public final class AppCoordinator: ObservableObject {
         let stats = precomputedStats
 
         self.capsuleKeyNavState = CapsuleKeyboardNavState(highlightedIndex: enableKeyboardNavigation ? 0 : nil)
-        if SourceAppCategory.classify(bundleID: payload.sourceBundleID) == .browserOrReader, let token = payload.originToken {
+        capsuleKeyNavState.sourceBundleID = payload.sourceBundleID
+        if let host = websiteHost {
+            capsuleKeyNavState.sourceWebsite = .init(host: AppRule.normalizedHost(host), isQuiet: settings.isWebsiteQuiet(host))
+        } else if SourceAppCategory.classify(bundleID: payload.sourceBundleID) == .browserOrReader, let token = payload.originToken {
             Task { [settings, state = capsuleKeyNavState] in
                 guard let host = await AXService.shared.sourceReference(for: token)?.url?.host else { return }
                 state.sourceWebsite = .init(host: AppRule.normalizedHost(host), isQuiet: settings.isWebsiteQuiet(host))
@@ -949,7 +961,8 @@ public final class AppCoordinator: ObservableObject {
         let screen = AXService.screenContaining(appKitPoint: CGPoint(x: payload.anchorRectOnScreen.midX, y: payload.anchorRectOnScreen.midY))
             ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? payload.screenFrame
-        let placementFlag = CapsulePlacementFlag()
+        let isSelection = payload.source == .mouseSelection || payload.source == .keyboardSelection
+        let place = isSelection ? barPlace() : CapsulePlace()
 
         // Reused: a new NSPanel costs 7–21 ms (WindowServer round trip), about half of the capsule latency.
         let panel = reusableCapsulePanel ?? FloatingTransientPanel(contentRect: CGRect(x: 0, y: 0, width: 320, height: 60))
@@ -1006,7 +1019,7 @@ public final class AppCoordinator: ObservableObject {
                     let newSize = content.fittingSize
                     var frame = panel.frame
                     // Keep the edge closest to the selected text pinned based on ACTUAL final placement!
-                    if placementFlag.isAbove {
+                    if place.isAbove {
                         let oldMinY = frame.minY
                         frame.size = newSize
                         frame.origin.y = oldMinY
@@ -1068,8 +1081,12 @@ public final class AppCoordinator: ObservableObject {
             onToggleAccumulate: { [weak self] currentText in
                 self?.toggleOCRAccumulation(currentText: currentText)
             },
-            onDisableForSourceApp: { [weak self] option in
+            onDisableForSourceApp: { [weak self, weak panel] option in
                 guard let self else { return }
+                if let panel, [.resetPlace, .usePlaceEverywhere].contains(option) {
+                    self.changeBarPlace(option, panel: panel, anchor: payload.anchorRectOnScreen, visible: visible, place: place)
+                    return
+                }
                 self.dismissSelectionPanel()
                 let summon = self.settings.shortcutDisplay(for: .keyboardSummon)
                 if option == .pause15Minutes {
@@ -1108,6 +1125,10 @@ public final class AppCoordinator: ObservableObject {
                     duration: 3.2
                 )
             },
+            onMoved: { [weak self, weak panel] start in
+                guard let self, let panel, self.presentationEpoch == ownEpoch else { return }
+                self.keepDraggedBar(panel, from: start, payload: payload, visible: visible, place: place)
+            },
             onClose: { [weak self] in
                 guard let self, self.presentationEpoch == ownEpoch else { return }
                 self.dismissSelectionPanel()
@@ -1122,21 +1143,17 @@ public final class AppCoordinator: ObservableObject {
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
 
-        var originX = payload.anchorRectOnScreen.midX - size.width * 0.5
-        originX = min(max(originX, visible.minX + 8), max(visible.minX + 8, visible.maxX - size.width - 8))
-
-        var originY = payload.anchorRectOnScreen.maxY + 8
-        if originY + size.height > visible.maxY - 6 {
-            originY = max(visible.minY + 8, payload.anchorRectOnScreen.minY - size.height - 8)
-        }
-        placementFlag.isAbove = originY >= payload.anchorRectOnScreen.maxY - 1
-
-        panel.setFrame(CGRect(origin: CGPoint(x: originX, y: originY), size: size), display: true)
+        let frame = place.frame(size: size, anchor: payload.anchorRectOnScreen, visible: visible)
+        place.isAbove = frame.midY > payload.anchorRectOnScreen.midY
+        panel.setFrame(frame, display: true)
         panel.contentView = hosting
         // Same as the image card: above the brush overlay while the recognised stroke can still be refined there,
         // and touching the card ends that phase so its menus/popovers are not hidden behind the overlay.
         panel.level = brushController.isAdjustingCapture ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .popUpMenu
-        panel.onMouseDown = { [weak self] in self?.brushController.finishAdjusting() }
+        panel.onMouseDown = { [weak self] in
+            self?.barSlide?.cancel()
+            self?.brushController.finishAdjusting()
+        }
         if enableKeyboardNavigation {
             // Make keyboard-summoned capsule key & consume navigation keystrokes locally so ZERO keys leak to the source document!
             panel.makeKeyAndOrderFront(nil)
@@ -1145,7 +1162,122 @@ public final class AppCoordinator: ObservableObject {
             panel.orderFrontRegardless()
         }
         self.selectionPanel = panel
+        if isSelection { keepBarClear(panel, payload: payload, visible: visible, place: place) }
         startAIRecognition(payload: payload, analysis: analysis, shown: matchingActions)
+    }
+
+    // MARK: - Place of the Bar
+
+    /// Where the bar belongs for the current selection: where the user put it, else above, or below where that was in the way.
+    private func barPlace() -> CapsulePlace {
+        let places = capsuleKeyNavState.places
+        let (key, placement) = settings.barPlacement(for: places)
+        let place = CapsulePlace()
+        place.isFixed = key != nil && key != AppSettings.everywhere
+        place.placement = placement
+        if !place.isFixed, let below = places.first.flatMap({ freeSides.isBelow[$0] }), below != placement.isBelow {
+            place.placement = BarPlacement(isBelow: below, shift: placement.shift)
+        }
+        return place
+    }
+
+    /// Moves the bar off an app's own selection popup. That comes up together with the bar or a moment later, when the page
+    /// has drawn it, so this looks for about a second. The user sees the bar move once at most; next time it starts there.
+    private func keepBarClear(_ panel: FloatingTransientPanel, payload: CapturePayload, visible: CGRect, place: CapsulePlace) {
+        // Where the user put it, it stays; if that is off the screen here, it is on the other side and has to look too.
+        guard let pid = payload.originToken?.pid, pid != getpid(), !(place.isFixed && place.isAbove != place.placement.isBelow) else { return }
+        let anchor = payload.anchorRectOnScreen
+        barWatch = Task { [weak self, weak panel] in
+            var watch = PopupWatch()
+            for (look, delay) in [0, 90, 130, 180, 250, 350].enumerated() {
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) }
+                guard !Task.isCancelled, let bar = panel?.frame else { return }
+                var areas = [bar]
+                if look == 0 { areas.append(BarPlacement(isBelow: place.isAbove, shift: place.placement.shift).frame(size: bar.size, anchor: anchor, visible: visible)) }
+                let inset = BarPlacement.margin - BarPlacement.clearance
+                areas = areas.map { $0.insetBy(dx: inset, dy: inset) }
+                let seen = await self?.popupTraces(pid, CGPoint(x: anchor.midX, y: anchor.midY), areas)
+                guard !Task.isCancelled, let self, let panel, let seen else { return }
+                let obstacles = watch.obstacles(windows: seen.windows, controls: seen.controls, bar: areas[0])
+                guard BarPlacement.collides(panel.frame, with: obstacles) else { continue }
+                let target = place.frame(size: panel.frame.size, anchor: anchor, visible: visible, avoiding: obstacles)
+                let isAbove = target.midY > anchor.midY
+                if isAbove != place.isAbove, let key = self.capsuleKeyNavState.places.first {
+                    let distance = obstacles.filter { BarPlacement.collides(panel.frame, with: [$0]) }.map { place.isAbove ? $0.minY - anchor.maxY : anchor.minY - $0.maxY }.min()
+                    self.freeSides.learn(!isAbove, for: key, cameLater: look > 0, distance: distance ?? 0, y: anchor.midY)
+                }
+                if look > 0, self.isBarInUse(panel) { return } // never slide away from under the pointer
+                place.isAbove = isAbove
+                self.slideBar(panel, to: target.origin, animated: look > 0)
+                if look > 0 { return }
+            }
+        }
+    }
+
+    /// For tests: as if no app had been in the way yet.
+    func forgetFreeSides() { freeSides = FreeSides() }
+
+    private func isBarInUse(_ panel: NSPanel) -> Bool {
+        let pointer = NSEvent.mouseLocation
+        return panel.frame.contains(pointer) || ChannelHoverMenu.shared.contains(pointer) || NSEvent.pressedMouseButtons != 0 || RunLoop.main.currentMode == .eventTracking
+    }
+
+    private func slideBar(_ panel: NSPanel, to target: CGPoint, animated: Bool = true) {
+        barSlide?.cancel()
+        ChannelHoverMenu.shared.hide()
+        HoverTipController.shared.hide()
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return panel.setFrameOrigin(target) }
+        // Not `animator()`: the window is used again for the next selection, and only this can be stopped on the way.
+        let start = panel.frame.origin, began = ProcessInfo.processInfo.systemUptime
+        barSlide = Task { [weak panel] in
+            while !Task.isCancelled, let panel {
+                let t = min(1, (ProcessInfo.processInfo.systemUptime - began) / 0.2)
+                let eased = 1 - pow(1 - t, 3)
+                panel.setFrameOrigin(CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased))
+                if t >= 1 { return }
+                try? await Task.sleep(nanoseconds: 8_000_000)
+            }
+        }
+    }
+
+    /// The user dragged the bar: from now on it comes up there in this app, or on this website.
+    func keepDraggedBar(_ panel: NSPanel, from start: CGRect, payload: CapturePayload, visible: CGRect, place: CapsulePlace) {
+        barWatch?.cancel()
+        place.placement = place.placement.dragged(from: start, to: panel.frame, anchor: payload.anchorRectOnScreen)
+        place.isFixed = true
+        moveBar(panel, anchor: payload.anchorRectOnScreen, visible: visible, place: place)
+        guard let key = capsuleKeyNavState.places.first else { return }
+        let isFirst = settings.barPlacements[key] == nil
+        settings.barPlacements[key] = place.placement
+        freeSides.forget(key)
+        guard isFirst else { return }
+        let name = capsuleKeyNavState.sourceWebsite?.host ?? payload.sourceAppName ?? key
+        ToastHUDController.shared.show(
+            message: L("The bar will show here in \"\(name)\"; reset it from its ••• menu", "以后在「\(name)」里就显示在这个位置，可在 ••• 菜单恢复"),
+            symbol: "pin", duration: 3.2
+        )
+    }
+
+    private func changeBarPlace(_ option: CapsuleQuietOption, panel: NSPanel, anchor: CGRect, visible: CGRect, place: CapsulePlace) {
+        let places = capsuleKeyNavState.places
+        if option == .usePlaceEverywhere {
+            settings.barPlacements = [AppSettings.everywhere: settings.barPlacement(for: places).placement]
+            freeSides = FreeSides()
+            ToastHUDController.shared.show(message: L("The bar now shows here in every app", "所有 App 都会用这个位置"), symbol: "pin")
+        } else if let key = settings.barPlacement(for: places).key {
+            settings.barPlacements[key] = nil
+            places.forEach { freeSides.forget($0) }
+        }
+        let next = barPlace()
+        place.placement = next.placement
+        place.isFixed = next.isFixed
+        moveBar(panel, anchor: anchor, visible: visible, place: place)
+    }
+
+    private func moveBar(_ panel: NSPanel, anchor: CGRect, visible: CGRect, place: CapsulePlace) {
+        let frame = place.frame(size: panel.frame.size, anchor: anchor, visible: visible)
+        place.isAbove = frame.midY > anchor.midY
+        slideBar(panel, to: frame.origin)
     }
 
     private func installCapsuleKeyboardMonitor() {
@@ -1549,6 +1681,8 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func dismissSelectionPanel() {
+        barWatch?.cancel()
+        barSlide?.cancel()
         activeAIRecognitionTask?.cancel()
         activeAIRecognitionTask = nil
         removeCapsuleKeyboardMonitor()
@@ -3860,8 +3994,17 @@ public final class AppCoordinator: ObservableObject {
 
 // MARK: - Helpers & Native Non-Activating Panels
 
-private final class CapsulePlacementFlag {
-    var isAbove: Bool = true
+/// The bar on screen: the place it was given, and the side it is really on.
+@MainActor
+final class CapsulePlace {
+    var placement = BarPlacement()
+    /// The user put it there in this very app, so nothing moves it away.
+    var isFixed = false
+    var isAbove = true
+
+    func frame(size: CGSize, anchor: CGRect, visible: CGRect, avoiding obstacles: [CGRect] = []) -> CGRect {
+        placement.frame(size: size, anchor: anchor, visible: visible, avoiding: obstacles, isFixed: isFixed)
+    }
 }
 
 /// Lock-protected monotonic epoch counter readable off-MainActor with zero `DispatchQueue.main.sync` deadlock risk!

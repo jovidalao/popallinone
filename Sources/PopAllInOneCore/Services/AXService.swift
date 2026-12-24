@@ -174,6 +174,78 @@ public final class AXService: @unchecked Sendable {
         return firstOwnerWindow
     }
 
+    // MARK: - An App's Own Selection Popup
+
+    /// Small windows lying in front of the window that `selection` is in, which is how Word, WPS and other selection tools
+    /// show theirs. Front to back, so the search ends at that window, which can be a small one itself.
+    static func popupWindows(in list: [[String: Any]], over pid: pid_t, at selection: CGPoint, ownPID: pid_t = getpid()) -> [CGRect] {
+        var found: [CGRect] = []
+        for entry in list {
+            guard let owner = entry[kCGWindowOwnerPID as String] as? pid_t, owner != ownPID,
+                  let layer = entry[kCGWindowLayer as String] as? Int, (0..<1000).contains(layer),
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds).map(appKitRectFromCGRect) else { continue }
+            let isPopup = (16...240).contains(rect.height) && (24...900).contains(rect.width) && !rect.contains(selection)
+            if isPopup { found.append(rect) } else if owner == pid, rect.contains(selection) { break }
+        }
+        return found
+    }
+
+    private static let popupControlRoles: Set<String> = ["AXButton", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXCheckBox", "AXMenuItem"]
+
+    /// What `pid` shows under `areas`: its small windows, and the buttons drawn inside its own window (web pages and
+    /// Electron apps). Links do not count, text is full of them. Buttons are nil when the app does not say.
+    func popupTraces(pid: pid_t, at selection: CGPoint, areas: [CGRect]) async -> (windows: [CGRect], controls: [CGRect]?) {
+        await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+                continuation.resume(returning: (
+                    Self.popupWindows(in: list, over: pid, at: selection),
+                    self?.controlsOnQueue(pid: pid, areas: areas)?.filter { !$0.contains(selection) }
+                ))
+            }
+        }
+    }
+
+    private func controlsOnQueue(pid: pid_t, areas: [CGRect]) -> [CGRect]? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, messagingTimeoutSeconds)
+        // A hit test takes ~0.4 ms. An app that is slower than this would hold up the next selection.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.08
+        var found: [CGRect] = []
+        var plain: [AXUIElement] = [] // looked at already: a paragraph is hit many times
+        for area in areas {
+            for y in stride(from: area.minY + 2, to: area.maxY, by: max(8, (area.height - 4) / 3)) { // closer than a button is high
+                for x in stride(from: area.minX + 8, to: area.maxX, by: 26) {
+                    let point = CGPoint(x: x, y: y)
+                    if found.contains(where: { $0.contains(point) }) { continue }
+                    guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+                    let cg = Self.cgPointFromAppKitScreenPoint(point)
+                    var hit: AXUIElement?
+                    guard AXUIElementCopyElementAtPosition(app, Float(cg.x), Float(cg.y), &hit) == .success, let first = hit,
+                          !plain.contains(where: { CFEqual($0, first) }) else { continue }
+                    plain.append(first)
+                    // The hit is often the label or icon inside the button.
+                    for _ in 0..<3 {
+                        guard let element = hit, let role = copyStringAttribute(element, kAXRoleAttribute) else { break }
+                        if Self.popupControlRoles.contains(role) {
+                            if let frame = copyFrame(element), frame.height <= 80 { found.append(Self.appKitRectFromCGRect(frame)) }
+                            break
+                        }
+                        if role == "AXWebArea" || role == "AXWindow" || role == "AXApplication" { break }
+                        var parent: CFTypeRef?
+                        guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                              let next = parent, CFGetTypeID(next) == AXUIElementGetTypeID() else { break }
+                        hit = (next as! AXUIElement)
+                    }
+                }
+            }
+        }
+        return found
+    }
+
     /// Snapshots the focused window frame of `pid` so dragging or resizing a window can be detected cleanly.
     public func captureFocusedWindowFrame(pid: pid_t) async -> CGRect? {
         if let fast = Self.captureTopWindowFrameFast(pid: pid) {
