@@ -349,8 +349,9 @@ public enum SpellingSuggestion {
         guard let sure = checker.correction(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) else { return [] }
         var seen: Set<String> = []
         let all = ([sure] + (checker.guesses(forWordRange: range, in: word, language: "en", inSpellDocumentWithTag: 0) ?? [])).filter { seen.insert($0).inserted }
-        // Slips rarely change the first letter: "adress" is "address" before it is "dress".
-        return Array((all.filter { $0.first == word.first } + all.filter { $0.first != word.first }).prefix(3))
+        // Slips rarely change the first letter: "adress" is "address" before it is "dress", or "a dress" (macOS 26).
+        func isLikely(_ guess: String) -> Bool { guess.first == word.first && !guess.contains(" ") }
+        return Array((all.filter(isLikely) + all.filter { !isLikely($0) }).prefix(3))
     }
 }
 
