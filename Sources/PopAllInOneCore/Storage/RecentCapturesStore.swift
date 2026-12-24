@@ -8,7 +8,6 @@ public struct HistoryItemIndex: Sendable {
     public let listTitle: String
     public let expandedTitle: String
     public let metaLine: String
-    public let detailLine: String
     public let linkURL: URL?
     public let foldedSearchBlob: String
 
@@ -29,16 +28,6 @@ public struct HistoryItemIndex: Sendable {
             metaParts.append("\(Int(size.width))×\(Int(size.height))")
         }
         self.metaLine = metaParts.joined(separator: " · ")
-
-        var detailParts: [String] = []
-        if let app = item.sourceAppName, !app.isEmpty {
-            detailParts.append(L("From \(app)", "来源：\(app)"))
-        }
-        if item.primaryKind != .image, let text = item.text {
-            let lineCount = max(1, Self.fastLineCount(in: text))
-            detailParts.append(L("\(text.count) chars · \(lineCount) lines", "\(text.count) 字 · \(lineCount) 行"))
-        }
-        self.detailLine = detailParts.joined(separator: PopLocalization.isChinese ? "　" : "  ·  ")
 
         var searchParts: [String] = Self.bilingualSearchLabels(for: item)
         if let text = item.text, !text.isEmpty { searchParts.append(text) }
@@ -141,14 +130,6 @@ public struct HistoryItemIndex: Sendable {
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host != nil else { return nil }
         return url
-    }
-
-    private static func fastLineCount(in text: String) -> Int {
-        var lines = 1
-        for byte in text.utf8 where byte == 0x0A {
-            lines += 1
-        }
-        return lines
     }
 }
 
