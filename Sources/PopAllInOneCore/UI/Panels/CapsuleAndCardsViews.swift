@@ -200,13 +200,13 @@ final class HoverTipController {
     private static let pad: CGFloat = 8 // room for the bubble's shadow
     private static let maxWidth: CGFloat = 280
 
-    private let panel: NSPanel
+    private let panel: FadingPanel
     private let hosting = NSHostingController(rootView: AnyView(EmptyView()))
     private weak var owner: NSView?
     private var monitors: [Any] = []
 
     private init() {
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel = FadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -1910,7 +1910,7 @@ public struct TopImageFloatingCardView: View {
 public final class ToastHUDController {
     public static let shared = ToastHUDController()
 
-    private var panel: NSPanel?
+    private var panel: FadingPanel?
     private var dismissWorkItem: DispatchWorkItem?
     private var lastMessage: String?
 
@@ -1981,13 +1981,12 @@ public final class ToastHUDController {
     }
 
     private func hide() {
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.orderOutReleasingContent()
         panel = nil
     }
 
-    private lazy var reusablePanel: NSPanel = {
-        let hud = NSPanel(
+    private lazy var reusablePanel: FadingPanel = {
+        let hud = FadingPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,

@@ -263,6 +263,7 @@ final class BrushIntentTests: XCTestCase {
         func shoot(_ name: String) throws {
             guard let folder = ProcessInfo.processInfo.environment["BRUSH_SHOTS"] else { return }
             canvas.layoutSubtreeIfNeeded()
+            controller.testStepFrames(30) // everything has arrived
             let rep = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
             canvas.cacheDisplay(in: canvas.bounds, to: rep)
             let ctx = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
@@ -283,7 +284,6 @@ final class BrushIntentTests: XCTestCase {
         XCTAssertEqual(marks.count, 1)
         XCTAssertEqual(try XCTUnwrap(marks.first).minX, a, accuracy: 3)
         XCTAssertEqual(try XCTUnwrap(marks.first).maxX, b, accuracy: 3)
-        controller.testStepFrames(30)
         try shoot("1-drawing")
         XCTAssertTrue(shown.isEmpty)
 

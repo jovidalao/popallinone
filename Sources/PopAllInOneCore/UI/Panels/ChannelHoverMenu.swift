@@ -45,28 +45,18 @@ final class ChannelHoverMenu: NSObject {
             return
         }
 
-        let menu = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        let menu = FadingPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         menu.isOpaque = false
         menu.backgroundColor = .clear
         menu.hasShadow = true
         menu.isMovable = false
         menu.appearance = window.effectiveAppearance
         menu.level = window.level
-        menu.animationBehavior = .none
         menu.contentView = content
-        menu.alphaValue = 0
-        let offset: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (frame.minY > anchor.maxY ? -5 : 5)
-        menu.setFrame(frame.offsetBy(dx: 0, dy: offset), display: false)
         owner = view
         panel = menu
+        menu.orderFrontRegardless() // before it is a child: that alone would show it, without the fade
         window.addChildWindow(menu, ordered: .above)
-        menu.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            menu.animator().alphaValue = 1
-            menu.animator().setFrame(frame, display: true)
-        }
         watcher = Timer.scheduledTimer(timeInterval: 0.05, target: self, selector: #selector(checkPointer), userInfo: nil, repeats: true)
     }
 
