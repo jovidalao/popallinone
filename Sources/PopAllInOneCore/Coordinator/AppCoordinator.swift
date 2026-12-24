@@ -210,6 +210,8 @@ public final class AppCoordinator: ObservableObject {
             if let toastID = ToastHUDController.shared.currentWindowID {
                 ids.insert(toastID)
             }
+            // Just closed, still fading: must not end up in the picture.
+            for case let panel as FadingPanel in NSApp.windows where panel.isLeaving { ids.insert(CGWindowID(panel.windowNumber)) }
             return ids
         }
 
@@ -1521,8 +1523,7 @@ public final class AppCoordinator: ObservableObject {
             origin = CGPoint(x: existingPanel.frame.minX, y: existingPanel.frame.maxY - size.height)
         }
 
-        panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.contentView = hosting
+        panel.replaceContent(with: hosting, frame: CGRect(origin: origin, size: size))
         // While the brush overlay (.screenSaver) still lets the user adjust the selection, the card must sit above it;
         // touching the card ends that phase so its menus/popovers (lower levels) are not hidden behind the overlay.
         panel.level = brushController.isAdjustingCapture ? NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1) : .floating
@@ -1689,14 +1690,7 @@ public final class AppCoordinator: ObservableObject {
         removeCapsuleKeyboardMonitor()
         lookupPanel?.orderOut(nil)
         lookupPanel = nil
-        if let panel = selectionPanel {
-            panel.orderOut(nil)
-            // Release the hidden SwiftUI tree, deferred because dismissal often runs inside the capsule's own action.
-            let stale = panel.contentView
-            DispatchQueue.main.async { [weak panel] in
-                if let panel, !panel.isVisible, panel.contentView === stale { panel.contentView = nil }
-            }
-        }
+        selectionPanel?.orderOutReleasingContent()
         selectionPanel = nil
         currentTransientPayload = nil
         currentPrecomputedStatistics = nil
@@ -3123,6 +3117,7 @@ public final class AppCoordinator: ObservableObject {
             width: size.width, height: size.height
         )
         let panel = FloatingTransientPanel(contentRect: frame)
+        panel.animationBehavior = .none
         panel.ignoresMouseEvents = true
         lookupPanel = panel
         panel.orderFrontRegardless()
@@ -4036,7 +4031,7 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 
 /// Base for every borderless floating panel. With no close button, NSWindow disables File › 关闭窗口 for them,
 /// so ⌘W only beeped; here it runs the same path as the panel's own ✕ (`onCloseRequest`, else plain hide).
-class CommandWClosablePanel: NSPanel {
+class CommandWClosablePanel: FadingPanel {
     var onCloseRequest: (() -> Void)?
     var onMouseDown: (() -> Void)?
 

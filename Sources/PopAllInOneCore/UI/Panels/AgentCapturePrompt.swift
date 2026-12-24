@@ -50,8 +50,7 @@ final class AgentCapturePrompt: ObservableObject {
     }
 
     func close() {
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.orderOutReleasingContent()
         panel = nil
     }
 }

@@ -88,8 +88,7 @@ public final class CaptureHistoryPanelController {
     }
 
     public func close() {
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        panel?.orderOutReleasingContent()
     }
 }
 

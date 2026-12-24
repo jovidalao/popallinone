@@ -20,14 +20,21 @@ public enum PopSpacing {
     public static let xl: CGFloat = 24
 }
 
-/// Named motion tokens bound to specific interaction frequencies (zero gratuitous animation on high-frequency triggers).
+/// Named motion tokens bound to specific interaction frequencies: what is seen most often is the shortest.
 public enum PopMotion {
+    /// A window or page coming up. Most of it is there after a third of the time.
+    static let appearDuration = 0.2
+    /// A window closing: nobody waits for it, so it is only as long as it takes to see where it went.
+    static let leaveDuration = 0.12
     /// Immediate hover highlight / subtle pill fill (tens of times per day).
     public static let hoverFeedback = Animation.easeOut(duration: 0.12)
     /// Tactile button press acknowledgment when downstream result is asynchronous.
     public static let pressFeedback = Animation.easeOut(duration: 0.10)
     /// Occasional surface transitions (panel disclosure, tab content, toast).
-    public static let surfaceReveal = Animation.timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.18)
+    /// None with Reduce Motion: these move things.
+    @MainActor public static var surfaceReveal: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.18)
+    }
     /// Subtle exit for transient HUDs.
     public static let subtleExit = Animation.easeIn(duration: 0.13)
 }
