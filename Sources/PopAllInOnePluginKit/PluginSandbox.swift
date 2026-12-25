@@ -110,14 +110,15 @@ package enum PluginSandbox {
         let path = LoginShellPathResolver.shared.currentPathEnvironment.split(separator: ":").map { realPath(String($0)) }
             .filter { $0.hasPrefix(home + "/") || $0.hasPrefix("/Volumes/") }
         let above = parents(of: path)
-        return [
+        var wrapped = [
             executablePath, "-p", profile(for: plugin, programFiles: files.count, pathFolders: path.count, foldersAbove: above.count),
             "-D", "WORK=\(realPath(work.path))", "-D", "DATA=\(realPath(data.path))", "-D", "HOME=\(home)"
         ]
-            + files.enumerated().flatMap { ["-D", "PROGRAM\($0)=\($1)"] }
-            + path.enumerated().flatMap { ["-D", "PATH\($0)=\($1)"] }
-            + above.enumerated().flatMap { ["-D", "ABOVE\($0)=\($1)"] }
-            + command
+        // One at a time: the compiler of CI gives up on a single long expression.
+        for (name, folders) in [("PROGRAM", files), ("PATH", path), ("ABOVE", above)] {
+            for (index, folder) in folders.enumerated() { wrapped += ["-D", "\(name)\(index)=\(folder)"] }
+        }
+        return wrapped + command
     }
 
     /// What a program installed in the home folder has to read of itself: the file, and the package around it.
