@@ -11,7 +11,8 @@ import UniformTypeIdentifiers
 /// - Nothing listens while the master switch is off, and there is never a network port: one Unix socket, owner only.
 /// - Every permission is checked here on every call; the helper is only a messenger, so it needs no trust.
 /// - History also needs the user's yes in a window, once an hour: the switches live in a file anyone can edit.
-/// - Not offered at all: API keys, settings, writing back into other apps, deleting history, running plugins,
+/// - Testing a plugin happens inside `popagent`, never in this app, whose permissions the plugin would inherit.
+/// - Not offered at all: API keys, settings, writing back into other apps, deleting history, running installed plugins,
 ///   or anything an agent can do with its own tools (notes, translation, pop-ups).
 @MainActor
 public final class AgentAccessService: ObservableObject {
@@ -44,17 +45,21 @@ public final class AgentAccessService: ObservableObject {
     @Published public private(set) var historyAllowedUntil: Date?
     private var historyRefusedAt: Date?
     private var historyQuestion: Task<Bool, Never>?
-    private let askForHistory: (@MainActor (String) async -> Bool)?
+    /// Permissions that agents may test plugins with, each set until then. Never joined together: a folder and the network
+    /// are harmless only apart.
+    private var testAccess: [(permissions: Set<String>, until: Date)] = []
+    private var testRefusedAt: Date?
+    private let ask: @MainActor (NSAlert) async -> Bool
 
-    /// `askForHistory` replaces the confirmation window in tests.
+    /// `ask` replaces the confirmation window in tests.
     public init(
         settings: AppSettings, store: RecentCapturesStore, plugins: PluginStore,
-        askForHistory: (@MainActor (String) async -> Bool)? = nil
+        ask: (@MainActor (NSAlert) async -> Bool)? = nil
     ) {
         self.settings = settings
         self.store = store
         self.plugins = plugins
-        self.askForHistory = askForHistory
+        self.ask = ask ?? Self.show
     }
 
     public func start() {
@@ -67,7 +72,10 @@ public final class AgentAccessService: ObservableObject {
     }
 
     private func setListening(_ on: Bool) {
-        if !on { stopSharingHistory() }
+        if !on {
+            stopSharingHistory()
+            testAccess = []
+        }
         guard on != (server != nil) else { return }
         server?.stop()
         server = nil
@@ -136,7 +144,11 @@ public final class AgentAccessService: ObservableObject {
         case "plugin_get":
             return AgentReply(text: AgentPrivacy.mask(try plugin(args["id"]).rawSource, ocr: false))
         case "plugin_guide":
-            return AgentReply(text: PluginDeveloperGuide.markdown)
+            return AgentReply(text: PluginDeveloperGuide.forAI)
+        case "plugin_check":
+            return try checkPlugin(args["source"] ?? "")
+        case "plugin_test":
+            return try await allowTest(args, client: client)
         case "plugin_save":
             return try savePlugin(args["source"] ?? "", client: client)
         case "plugin_delete":
@@ -155,7 +167,7 @@ public final class AgentAccessService: ObservableObject {
         // No second window right after a no, however often an agent retries.
         if let refused = historyRefusedAt, Date().timeIntervalSince(refused) < 60 { throw Self.historyRefused }
         let question = historyQuestion ?? Task {
-            let isAllowed = await (askForHistory ?? showHistoryQuestion)(client)
+            let isAllowed = await ask(Self.historyAlert(client: client, starredOnly: settings.agentStarredOnly))
             historyQuestion = nil
             if isAllowed { historyAllowedUntil = Date().addingTimeInterval(3600) } else { historyRefusedAt = Date() }
             return isAllowed
@@ -172,11 +184,10 @@ public final class AgentAccessService: ObservableObject {
     }
 
     /// From the run loop for the reason given in `deletePlugin`. Closes itself as a no before callers give up waiting.
-    private func showHistoryQuestion(client: String) async -> Bool {
+    private static func show(_ alert: NSAlert) async -> Bool {
         await withCheckedContinuation { continuation in
             RunLoop.main.perform {
                 MainActor.assumeIsolated {
-                    let alert = Self.historyAlert(client: client, starredOnly: self.settings.agentStarredOnly)
                     let timer = Timer(timeInterval: 50, repeats: false) { _ in
                         MainActor.assumeIsolated { alert.buttons[1].performClick(nil) }
                     }
@@ -190,17 +201,21 @@ public final class AgentAccessService: ObservableObject {
         }
     }
 
-    static func historyAlert(client: String, starredOnly: Bool) -> NSAlert {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L("Allow AI agents to read your History?", "允许 AI 助手读取历史记录？")
+    private static func historyAlert(client: String, starredOnly: Bool) -> NSAlert {
         let scope = starredOnly
             ? L("your pinned items", "你置顶的记录")
             : L("the text and screenshots you turned on in Settings", "设置中已开放的文字和截图")
-        alert.informativeText = L(
+        return hourAlert(L("Allow AI agents to read your History?", "允许 AI 助手读取历史记录？"), L(
             "The request says it comes from \"\(client)\". If you allow it, every agent on this Mac can read \(scope) for one hour. Recognized secrets stay hidden.",
             "请求方自称「\(client)」。允许后一小时内，这台 Mac 上的 AI 助手都能读取\(scope)。识别出的密钥等敏感内容仍会遮盖。"
-        )
+        ))
+    }
+
+    private static func hourAlert(_ title: String, _ text: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = text
         alert.addButton(withTitle: L("Allow for 1 Hour", "允许 1 小时"))
         alert.addButton(withTitle: L("Don't Allow", "不允许"))
         // The user may be typing somewhere else when this appears: Return must not allow.
@@ -342,8 +357,7 @@ public final class AgentAccessService: ObservableObject {
 
     private func plugin(_ id: String?) throws -> PluginDefinition {
         let id = id ?? ""
-        // The id written in a source ("dev.me.search") is stored converted ("dev_me_search"): accept both.
-        guard let plugin = plugins.plugin(id: id) ?? plugins.plugin(id: PluginParser.sanitizeID(id)) else {
+        guard let plugin = plugins.plugin(id: id) else {
             throw AgentSocketError(L("No plugin with id `\(id)`; run plugin_list to inspect installed plugins", "未找到 id 为 \(id) 的插件，请先用 plugin_list 查看"))
         }
         return plugin
@@ -351,8 +365,8 @@ public final class AgentAccessService: ObservableObject {
 
     private func listPlugins() throws -> AgentReply {
         let rows = plugins.plugins.map { plugin -> [String: Any] in
-            var row: [String: Any] = ["id": plugin.id, "name": plugin.name, "enabled": !settings.disabledActionIDs.contains(plugin.actionID)]
-            row["description"] = plugin.summary
+            var row: [String: Any] = ["id": plugin.id, "name": AgentPrivacy.mask(plugin.name, ocr: false), "enabled": !settings.disabledActionIDs.contains(plugin.actionID)]
+            row["description"] = plugin.summary.map { AgentPrivacy.mask($0, ocr: false) }
             row["version"] = plugin.version
             return row
         }
@@ -376,7 +390,6 @@ public final class AgentAccessService: ObservableObject {
             ))
         }
         let plugin = try PluginPackageIO.parse(Data(source.utf8))
-        let errors = PluginLinter.issues(in: source).filter { $0.severity == .error }.map(\.message)
         let isUpdate = plugins.plugin(id: plugin.id) != nil
         try beginPluginDecision()
         let done = { [weak self] in self?.isPluginDecisionPending = false }
@@ -387,11 +400,69 @@ public final class AgentAccessService: ObservableObject {
             "Opened the code-review window for the user to approve \(isUpdate ? "updating" : "installing") \"\(plugin.name)\".",
             "已打开代码审查窗口，由用户决定是否\(isUpdate ? "更新" : "安装")「\(plugin.name)」。"
         )
-        let note = errors.isEmpty ? "" : L(
-            "\nWorks locally, but does not meet directory publishing checks:\n- \(errors.joined(separator: "\n- "))",
-            "\n可本地使用，但尚未符合插件库发布要求：\n- \(errors.joined(separator: "\n- "))"
-        )
-        return AgentReply(text: lead + note)
+        return AgentReply(text: lead + remarks(on: plugin))
+    }
+
+    private static func list(_ title: String, _ lines: [String]) -> String {
+        lines.isEmpty ? "" : "\n\n\(title)\n- " + lines.joined(separator: "\n- ")
+    }
+
+    /// What could be better in a plugin that works.
+    private func remarks(on plugin: PluginDefinition) -> String {
+        let issues = PluginLinter.issues(in: plugin.rawSource)
+        return Self.list(L("Worth a look:", "需要留意："), [plugin.iconProblem].compactMap { $0 } + issues.filter { $0.severity == .caution }.map(\.message))
+            + Self.list(L("Fine for the user's own use, but needed for the plugin directory:", "可本地使用，但发布到插件库前还需修改："), issues.filter { $0.severity == .error }.map(\.message))
+    }
+
+    private func checkPlugin(_ source: String) throws -> AgentReply {
+        let plugin = try PluginPackageIO.parse(Data(source.utf8))
+        let told = Self.list(L("The user will be told:", "用户会看到的说明："), plugin.capabilities.map(\.text))
+        return AgentReply(text: L("The format is right.", "格式正确。") + told + remarks(on: plugin))
+    }
+
+    /// Whether `popagent` may run this plugin. It does so itself: here a plugin would get this app's system permissions.
+    private func allowTest(_ args: [String: String], client: String) async throws -> AgentReply {
+        let plugin = try PluginPackageIO.parse(Data((args["source"] ?? "").utf8))
+        guard !plugin.hasFullAccess else {
+            throw AgentSocketError(L(
+                "A plugin with `permissions: full` runs outside the sandbox, so it cannot be tested here. Save it, and ask the user to test it in Plugins.",
+                "声明 permissions: full 的插件不在沙盒中运行，无法在此试跑。请提交保存，并让用户在插件页中测试。"
+            ))
+        }
+        var tested = plugin
+        tested.permissions.removeAll { [.ai, .links, .page].contains($0) } // only pretended in a test
+        let access = Set(tested.declaredPermissions)
+        if !access.isEmpty, !testAccess.contains(where: { access.isSubset(of: $0.permissions) && $0.until > Date() }) {
+            let refusal = AgentSocketError(L(
+                "The user did not allow running a plugin with this access. Do not retry on your own.",
+                "用户没有允许试跑有这些权限的插件，请勿自行重试。"
+            ))
+            if let refused = testRefusedAt, Date().timeIntervalSince(refused) < 60 { throw refusal }
+            try beginPluginDecision()
+            defer { isPluginDecisionPending = false }
+            guard await ask(Self.testAlert(for: tested, client: client)) else {
+                testRefusedAt = Date()
+                throw refusal
+            }
+            testAccess.append((access, Date().addingTimeInterval(3600)))
+        }
+        // Everything works, and then the button never shows up: the note goes into the result.
+        let text = args["text"].flatMap { $0.isEmpty ? nil : $0 }
+        let isShown = args["image"] != nil && text == nil
+            ? plugin.supportedKinds.contains(.image)
+            : plugin.matches(text ?? "", analysis: SmartContentDetector.analyze(text: text ?? "", preferences: settings.smartDetection))
+        return AgentReply(text: isShown ? "" : L(
+            "With this selection the button does not show, because of `when` or `match`.",
+            "由于 when 或 match 的限制，选中这些内容时不会显示该按钮。"
+        ))
+    }
+
+    private static func testAlert(for plugin: PluginDefinition, client: String) -> NSAlert {
+        let access = plugin.capabilities.filter(\.isRisky).map { "• \($0.text)" }.joined(separator: "\n")
+        return hourAlert(L("Let AI agents run plugins with this access?", "允许 AI 助手试跑有这些权限的插件？"), L(
+            "The request says it comes from \"\(client)\", which wants to test \"\(oneLine(plugin.name, limit: 40))\":\n\n\(access)\n\nThe agent sees what the plugin prints. If you allow it, every agent on this Mac can run plugins with this access for one hour.",
+            "请求方自称「\(client)」，想试跑「\(oneLine(plugin.name, limit: 40))」：\n\n\(access)\n\n运行结果会交给 AI 助手。允许后一小时内，这台 Mac 上的 AI 助手都能用这些权限试跑插件。"
+        ))
     }
 
     private func deletePlugin(_ plugin: PluginDefinition, client: String) throws -> AgentReply {
@@ -461,47 +532,21 @@ final class AgentSocketServer: @unchecked Sendable {
 
     init(path: String, handler: @escaping @Sendable (AgentRequest) async -> AgentReply) throws {
         self.path = path
-        let listener = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw AgentSocketError(L("Could not create Unix socket", "无法创建套接字")) }
-        unlink(path) // left behind by a crash
-        // Owner-only before listen(): nobody can connect in between.
-        guard (try? AgentSocket.withAddress(path, { bind(listener, $0, $1) })) == 0, chmod(path, 0o600) == 0, listen(listener, 16) == 0 else {
-            let reason = String(cString: strerror(errno))
-            close(listener)
-            throw AgentSocketError(L("Could not listen on \(path): \(reason)", "无法监听 \(path)：\(reason)"))
+        source = try AgentSocket.listen(at: path) { connection in
+            guard let data = try? AgentSocket.readAll(connection), let request = try? JSONDecoder().decode(AgentRequest.self, from: data) else {
+                close(connection)
+                return
+            }
+            Task {
+                let reply = await handler(request)
+                if let data = try? JSONEncoder().encode(reply) { try? AgentSocket.writeAll(data, to: connection) }
+                close(connection)
+            }
         }
-        source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: DispatchQueue(label: "com.popallinone.agent.accept"))
-        source.setEventHandler {
-            let connection = accept(listener, nil, nil)
-            guard connection >= 0 else { return }
-            DispatchQueue.global(qos: .userInitiated).async { Self.serve(connection, handler) }
-        }
-        source.setCancelHandler { close(listener) }
-        source.resume()
     }
 
     func stop() {
         source.cancel()
         unlink(path)
-    }
-
-    private static func serve(_ connection: Int32, _ handler: @escaping @Sendable (AgentRequest) async -> AgentReply) {
-        var on: Int32 = 1
-        setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var limit = timeval(tv_sec: 10, tv_usec: 0) // a stalled caller must not hold a thread
-        setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(connection, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        var user: uid_t = 0, group: gid_t = 0
-        guard getpeereid(connection, &user, &group) == 0, user == geteuid(),
-              let data = try? AgentSocket.readAll(connection),
-              let request = try? JSONDecoder().decode(AgentRequest.self, from: data) else {
-            close(connection)
-            return
-        }
-        Task {
-            let reply = await handler(request)
-            if let data = try? JSONEncoder().encode(reply) { try? AgentSocket.writeAll(data, to: connection) }
-            close(connection)
-        }
     }
 }

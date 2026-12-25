@@ -60,10 +60,18 @@ PopAllInOne/
 │   ├── PopAllInOneAgentWire/
 │   │   ├── Localization.swift     # Shared i18n runtime: AppLanguage, ResolvedLanguage, PopLocalization (@TaskLocal override), L(_:_:)
 │   │   └── AgentWire.swift        # Shared wire types for App & popagent: capabilities, tool schemas, agent rules, Unix domain socket framing
-│   ├── PopAllInOnePluginKit/      # `.paio` format, publishing checks, signature. Foundation only: also compiled for Linux (see 3.10)
-│   │   ├── PluginFormat.swift     # `paio 1` parser/serializer, legacy `# popclip` importer, scheme blocker
-│   │   └── PluginSecurity.swift   # Capability summaries, PluginSignature (Ed25519), PluginLinter
-│   ├── PopAgentTool/main.swift    # `popagent`: stdio MCP server + CLI helper bundled inside Contents/MacOS (see 3.7)
+│   ├── PopAllInOnePluginKit/      # `.paio` format, publishing checks, signature, and on macOS the runner. Also compiled for Linux (see 3.10)
+│   │   ├── PluginFormat.swift     # `paio 1` parser/serializer, `# popclip` importer, scheme blocker
+│   │   ├── PluginInputs.swift     # Options, question, placeholders, `command` arguments, folder permissions
+│   │   ├── PluginIcon.swift       # Allowlist for the SVG in `--- icon`
+│   │   ├── PluginSecurity.swift   # Capability summaries, PluginSignature (Ed25519), PluginLinter
+│   │   ├── PluginPackageIO.swift  # Reads and checks a file: 64 KB cap, signature, version comparison
+│   │   ├── PluginProcess.swift    # PluginRunner (macOS): runs a script or a `command` program with input, streaming, limits, picture output
+│   │   ├── PluginSandbox.swift    # The `sandbox-exec` profile (macOS)
+│   │   ├── PluginRequests.swift   # `pop status`, `pop ask` and `pop open` from a running script (macOS)
+│   │   ├── LoginShellPathResolver.swift  # Async `zsh +o monitor -ilc` PATH resolver (~0.2s without SIGTTOU hangs)
+│   │   └── ProcessSupport.swift   # Process groups, bounded pipe reader, incremental UTF-8
+│   ├── PopAgentTool/              # `popagent`: stdio MCP server + CLI helper bundled inside Contents/MacOS, and its `plugin_test` (see 3.7)
 │   ├── PopPluginTool/main.swift   # `paio`: plugin linter (`check`), Ed25519 key generator (`keygen`), and signer (`sign`)
 │   ├── PopAllInOneVision/         # Wire protocol and prewarm renderer shared with PopAllInOneVisionHelper
 │   ├── PopAllInOneVisionHelper/   # Short-lived child executable running Apple Vision models out-of-process (see 3.4)
@@ -89,7 +97,6 @@ PopAllInOne/
 │       │   ├── GlobalInputMonitor.swift       # NSEvent global + local mouse monitors with trackpad momentum & micro-jitter filtering
 │       │   ├── AXService.swift                # Off-main-thread serial AX queue (150ms timeout), 3-tier selection extractor, SafeTextReplacer
 │       │   ├── HotKeyManager.swift            # Carbon global hotkeys (conflict detection, system shortcut checks, recording suspension)
-│       │   ├── LoginShellPathResolver.swift   # Async `zsh +o monitor -ilc` PATH resolver (~0.2s without SIGTTOU hangs)
 │       │   ├── AppleTranslation.swift         # Built-in offline translator (macOS 26+) and its language download prompt
 │       │   ├── ImageTranslation.swift         # Translation drawn over a screenshot: paragraphs from OCR lines, sampled colors, fitted text
 │       │   ├── ServiceProviders.swift         # Customizable routers: OCR, Translation, Search, Custom Desktop AI, TTS, deadlock-free CLI runner
@@ -112,12 +119,12 @@ PopAllInOne/
 │       │   ├── AIActionRecognizer.swift       # Optional non-blocking intent recognizer for the Smart slot (secret-guarded)
 │       │   └── AIRunners.swift                # Three execution channels: DesktopAppAIRunner, CLIAIRunner, DirectAPIAIRunner (SSE streaming)
 │       ├── Plugins/
-│       │   ├── PluginEngine.swift             # PluginStore, matching, 30s script runner
+│       │   ├── PluginEngine.swift             # PluginStore (files, option values, secrets), matching
+│       │   ├── PluginProcess.swift            # Hands a selection to `PluginRunner` in the Kit
 │       │   ├── PluginDirectory.swift          # One-click install from popallin.one, and update notices (see 3.10)
-│       │   ├── PluginPackageIO.swift          # `.paio` file I/O (64 KB cap, quarantine check, semver check, localized starter templates)
-│       │   ├── PluginSecurity.swift           # PluginSandbox (`sandbox-exec`)
-│       │   ├── PluginGuide.md                 # Primary English Plugin Developer Guide (bundled resource + external AI spec)
-│       │   └── PluginGuide.zh-Hans.md         # Localized Simplified Chinese Plugin Developer Guide (bundled resource)
+│       │   ├── PluginPackageIO.swift          # Opening and exporting `.paio` files
+│       │   ├── PluginGuide.md                 # Plugin docs in English: popallin.one/plugins/guide, and bundled for AI instructions and `plugin_guide`
+│       │   └── PluginGuide.zh-Hans.md         # The same in Simplified Chinese
 │       ├── Coordinator/
 │       │   └── AppCoordinator.swift           # Central orchestrator: selection flows, smart slot ranking, panels, toasts, and safe replacement
 │       └── UI/
@@ -129,7 +136,7 @@ PopAllInOne/
 │           ├── Panels/CapsuleAndCardsViews.swift    # Action Bar, OCR refinement popover, redactable screenshot card, Toast HUD
 │           ├── Panels/BarPlacement.swift            # Where the Action Bar comes up: user placement, avoiding an app's own selection popup
 │           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (language pair, editable original, other engines below) + the strip of Translate and Replace
-│           ├── Panels/AskQuestionPanel.swift        # One question about the selection and the AI it goes to
+│           ├── Panels/AskQuestionPanel.swift        # What goes to an AI, editable before it is sent
 │           ├── Panels/SpeechStrip.swift             # Pause, speed and stop while something is read aloud
 │           ├── Panels/ImageAnnotationEditor.swift   # Annotating and redacting a screenshot, in a window of its own
 │           ├── Panels/PinnedImageWindow.swift       # Floating always-on-top reference image window (drag, scroll-zoom, ghost opacity)
@@ -143,11 +150,12 @@ PopAllInOne/
 │           └── Settings/
 │               ├── SettingsWindow.swift             # Custom frameless 10-tab Settings window (with ⌘F bilingual settings search & language picker)
 │               ├── CloudSyncSettingsSection.swift   # Unified iCloud sync card in General Settings: one switch, details folded
-│               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, starter templates, Form/Code studio, Test dock, guide sheet
+│               ├── PluginWorkshopView.swift         # Plugins tab: install/dropzone, instructions for an AI, source sheet with Test dock
+│               ├── PluginOptionsWindow.swift        # Option values of an installed plugin
 │               ├── ShortcutsAndHistorySettingsTabs.swift # Shortcuts recorder tab & History retention/encryption tab
 │               ├── AgentAccessSettingsTab.swift     # AI Agents tab: master switch, capabilities, skill installer, AGENTS.md writer, request log
 │               ├── AboutSettingsTab.swift           # About tab: version, app updates, welcome guide, diagnostics, project links
-│               ├── ActionInlineEditors.swift        # Expandable inline editors for Ask AI and Save to Notes inside the Action Bar tab
+│               ├── ActionInlineEditors.swift        # Expandable inline editors for AI Actions and Save to Notes inside the Action Bar tab
 │               └── ServiceProvidersSettingsView.swift # 6-category provider hub (OCR, Translation, Search, AI Connections, Speech, Notes)
 └── Tests/
     └── PopAllInOneTests/              # XCTest suite covering security boundaries, sync, Vision helper, UI type scale, plugins, and i18n
@@ -216,9 +224,23 @@ PopAllInOne/
   - `claude` text mode runs in an empty temp directory with `claude -p --restricted --tools ""`. Vision mode stages only `capture.png` in that temp directory and passes `--restricted --tools "Read" --allowedTools "Read"`.
   - `codex` runs `codex exec --json -o <file> --ephemeral --skip-git-repo-check --ignore-user-config -s read-only [-i capture.png]`, labeled clearly in the UI as a read-only tool agent.
 - **Plugin & Import Security Boundaries** (`PluginEngine.swift`, `PluginSecurity.swift`, `AppSettings.swift`):
-  - Because macOS attributes child-process TCC access to the responsible host app (`PopAllInOne`), `PluginParser.parseForSelectionInstall` **blocks direct selection-based installation of script plugins** (`shell`, `python`, `applescript`, `javascript`), routing them to the Plugins editor instead.
+  - Because macOS attributes child-process TCC access to the responsible host app (`PopAllInOne`), `PluginParser.parseForSelectionInstall` **blocks direct selection-based installation of script plugins** (`shell`, `python`, `applescript`, `javascript`, and `ai` with `command`), opening them in the Plugins source sheet instead.
   - **Every plugin from every source** (workshop, `.paio` file, selection, backup import, iCloud sync, or `popagent`) must pass through `PluginReviewWindowController` showing full source code and plain-language capability warnings before saving.
-  - Script plugins execute strictly via `PluginSandbox.wrap` (`/usr/bin/sandbox-exec`), denying all access by default and opening only declared `network` (IP + mDNSResponder only, no Unix sockets) or `files` (user-visible folders only; dotfiles and `~/Library` stay blocked). Only user-approved `permissions: full` runs unsandboxed.
+  - Script plugins execute strictly via `PluginSandbox.wrap` (`/usr/bin/sandbox-exec`), denying all access by default and opening only declared `network` (IP + mDNSResponder only, no Unix sockets), `localhost`, single ports, `files` (user-visible folders only; dotfiles and `~/Library` stay blocked) or single folders that pass `PluginFolder`, for reading unless written as `write:`. Only user-approved `permissions: full` runs unsandboxed.
+  - **What another program runs later is never writable**: folders on `PATH`, version managers and shell or editor settings (`PluginFolder.startsPrograms`) are denied last in the profile, whatever the permissions say. So are the settings, hooks, skills and programs in another program's own folder (`startsCommands`), such as `~/.codex/config.toml`. No folder on the way to them can be moved away or replaced by a link. The user's temp folder is closed too, except for names nobody can guess: Apple's developer tools keep a cache there that decides which `git` and `python3` start.
+  - Seatbelt traps, each found the hard way: an `allow` for `file-read*` does not override a `deny` for `file-read-data`; its regular expressions have no `{10}`; a sandboxed process cannot start another sandbox; and a folder that a plugin may write can be renamed and replaced by a link, so `$TMPDIR` and `$POP_DATA` themselves are not writable. The clipboard service is closed as well, so once the user has changed keyboard layouts, `osascript` writes system log lines about them to its error output; `PluginRunner` leaves those out.
+  - **Nothing in a file is guessed or skipped.** The parser refuses unknown fields, unknown permissions, unused options and unfilled placeholders, all at once and with line numbers. An AI wrote the file and will correct it; a field that silently does nothing would never be noticed.
+  - **A part of a result is never a result**: more than 1 MB of output, a timeout or an exit code other than 0 means that nothing is replaced or copied. The script's input comes from a file, not a pipe: with a pipe, a script that ignores more than 64 KB of input ended the app through `SIGPIPE`.
+  - **`pop` is the only way back into the app** (`PluginRequests.swift`): one Unix socket in the run's own folder. `status` needs nothing, `ask` needs `permissions: ai` (5 per run) and `open` needs `links` (3 per run, `http` and `https` only). `ask` goes to the default AI after the same question about keys and passwords, and never to a plugin the user did not make the default. A `provides: ai` plugin cannot ask, or it might ask itself.
+  - **A `command` program is held to every rule for scripts** (`isScriptPlugin`). No shell runs it: `PluginCommand` splits the line, the prompt is one argument or stdin, and interpreters are refused because their code would escape the checks that read scripts. Never add the user's shell environment to it.
+  - **A plugin that answers prompts** (`command`, or a script with `provides: ai`) goes through the same AI route as every other AI, so the question about keys and passwords comes first and `POP_TEXT` is the masked text. The app never picks it by itself. The user can make it the default (`AppSettings.defaultPluginAI`); if it is then missing, that is an error and not a reason to send the text to another AI. It stays the default after an update only if its access and its program stay the same (`canReplaceDefaultAI`). Its source is compared before every turn.
+  - `POP_SESSION_ID` stays the same only while a conversation simply goes on. After an error, a retry or an answer from another AI, a new session starts at turn 1 with everything said so far, because the program's own memory would no longer match what the user sees.
+  - **Plugins are written by an AI, outside the app.** The app only copies the instructions and takes the answer from the clipboard; it sends nothing. A test uses the app's runner with option values and a data folder of its own, so a new version never gets the saved keys before it is installed. A test of a plugin with `permissions: full` that is not the installed source asks first, because it runs without a sandbox.
+  - **macOS has no Python.** `/usr/bin/python3` only opens an installer, so official plugins use JavaScript for Automation or shell (`OfficialPluginTests` refuses `python`), and a Python plugin gets a message that says how to install it.
+  - **The Keychain stays shut in the sandbox.** Rust programs (Codex) ask it for root certificates and fail to connect, so sandboxed plugins get `SSL_CERT_FILE=/etc/ssl/cert.pem`. Do not open `com.apple.SecurityServer` for this.
+  - **Option values** are in `Plugins/options.json`, secrets only in the Keychain. Neither is exported or synced. Anyone can reuse an `id`, so the review window asks whether a new version may keep them together with `$POP_DATA`. The box is ticked for the user's own edits, and there is no question when both versions are signed.
+  - **Pictures and links a plugin leaves behind** are read outside the sandbox, so `$POP_OUTPUT_IMAGE` must be a regular file, never a symlink.
+  - **Only approved sources are loaded** (`PluginStore.reload`). `Plugins/approved.json` holds the hash of every source the user approved, written by `saveApprovedPlugin` alone. A file that another program, such as an AI agent, puts into the folder or changes waits on the Plugins page for a review, and one that no longer parses is listed there with its mistake. A signature is no substitute: whoever changes a signed file can delete the signature too. The first start with this list trusts what is there. It is a plain file, like `settings.json`, so it stops mistakes and shortcuts, not malware written for this app.
   - Official review signatures (`--- signature <base64 Ed25519>`) are verified offline against `PluginSignature.officialPublicKeys`; any tampered or untrusted signature is rejected at both `PluginPackageIO.parse` and `PluginStore.saveApprovedPlugin`.
   - Importing external JSON backups (`AppSettings.applyImportedSettings`) automatically disables executable CLI providers pending manual re-approval and re-keys Keychain credential IDs whenever a provider's endpoint host differs from the local configuration.
 - **Fail-Closed Screenshot Redaction**: `ImageAnnotationRenderer.render` throws immediately if any CoreImage filter or graphics context fails, never falling back to the unredacted image. The card is hidden and its actions stay locked (`RecentCapturesStore.redactionEditingURL`) while `ImageAnnotationEditor` has its image open. The renderer draws mosaics first, then masks, then the other marks: a mosaic is made from the original, so drawn later it could bring back what a mask covers.
@@ -227,6 +249,7 @@ PopAllInOne/
 
 - **Long Settings Stay Folded**: a feature with a master switch shows only that switch; its details open with a button in the same row and are folded again on the next visit. Whatever needs the user (locked vault, paused sync, plugins to review) is never folded away. Help and troubleshooting live in About, not General.
 - **Frameless Sidebar Settings Window**: Do **not** replace the custom `HStack` sidebar in `SettingsWindow.swift` with `NavigationSplitView + List` (which renders unselected rows upside-down inside manual `NSWindow` instances on macOS 27). Closing Settings or the menu bar popover releases `contentViewController` immediately so hidden SwiftUI trees consume zero background CPU.
+- **Titled Windows**: right after `contentViewController` is set, a window measures 0 × 0. Call `setContentSize` before `center()`, or its corner lands in the middle of the screen. With `.fullSizeContentView`, also set `safeAreaRegions = []` on the hosting controller, or the title bar pushes the buttons to the bottom edge.
 - **Reusable Action Bar & Non-Activating Panels**: Mouse selection reuses a single `reusableCapsulePanel` (`orderFrontRegardless`) guarded by `presentationEpoch`. Transient panels inherit `FloatingTransientPanel` (`allowsToolTipsWhenApplicationIsInactive = true` and `CGRect.shifted(into:)` bottom-edge clamping).
 - **Motion** (`WindowMotion.swift`, durations in `PopMotion`): every borderless window is a `FadingPanel`. Opening and closing are Core Animation on the content layer, so the render server plays them even while the main thread builds the next view. A closed panel is closed at once for everybody else: `isVisible` is false, clicks go through, and it gives up the keyboard before it fades, because writing into a selection needs the source app's focus. Never delay `orderOut` for an animation. Let content go with `orderOutReleasingContent()`, not by setting `contentView = nil`, which blanks the fade. Panels with `isLeaving` are left out of screenshots. `NSWindow.animationBehavior` is no substitute (its fade cannot be interrupted), except `.none`, which turns the fade off, and for titled windows, where the system's own is used. Settings pages use `PageEntrance`, not a SwiftUI transition, which would lay out both pages. The welcome guide has only four light pages, so it keeps them all and moves them (`PopMotion.pageTurn`); its demos show one still moment with Reduce Motion. Reduce Motion turns all of it off.
 - **Brush Motion**: what `BrushStrokeDrawingView` draws (marks, darkness, handles, window frame) follows its goal in `follow(_:)`, by elapsed time and not per frame, so 60 and 120 Hz look the same. Set the goal; never draw it directly. One line can have several marks (labels, columns): `glide` must lead each to its own goal, or the mark and its handle stay behind the place that can be dragged and the display link never stops. A frame costs ~2 ms, and the display link stops when nothing moves.
@@ -242,12 +265,22 @@ PopAllInOne/
 - **Translate Image**: Recognition always runs in the Vision helper, because cloud OCR gives no positions. The whole picture is one request with a line per paragraph; if the number of lines changes, each half is asked for again. The result is a new card, and it is dropped if the original was closed or redacted meanwhile.
 - **Vendored KubaiIcons**: `Vendor/kubai-icons-swift` maps uncompressed `line.json` and decodes icons lazily on demand instead of decoding all 1,450 icons up front. `Scripts/bundle_app.sh` copies `KubaiIcons_KubaiIcons.bundle` into `Contents/Resources/`.
 
+#### AI actions
+
+- Every AI action, "Send to", `ai` plugin and script output goes through `AppCoordinator.startAI` or `presentAskPanel`, which shows the instruction for editing (`AskQuestionSession`). Do not call `executeAIRoute` directly from a new action. Exceptions: rewriting in place, a plugin that has just asked its own question, and `settings.sendsToAIDirectly`.
+- What the user sees in the field, plus the selection, is all that is sent. Never add a hidden line to a prompt.
+- The AI button always does the same (`AIOperationMenu.suggestedID`): Explain for text, Explain Image for pictures. Do not relabel it by length or content.
+- `{{language}}` is `settings.answerLanguage`. Use it for explanations and summaries; rewrites keep the language of the text.
+- When a prompt in `CustomPromptAction.defaultPrompts` changes, add its old text to `shippedTemplates`, or users keep the old one.
+- `SyncedAIConfig.desktopAIAutoSubmit` carries `sendsToAIDirectly`; 1.2.0 cannot read a config without that key.
+
 ### 3.7 External AI Agent Bridge (`popagent`)
 
 Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent mcp` for stdio MCP, supporting both `2026-07-28` handshake-less `server/discover` and classic `initialize`; or `popagent <tool> key=value` for CLI).
 
 - **App-side enforcement only**: `AgentAccessService.run` checks `agentAccessEnabled` and `AgentCapability` on every request over `~/Library/Application Support/PopAllInOne/agent.sock` (`0600`, same-UID peer check, closed whenever disabled, zero network ports). Caller-supplied client names are display-only.
-- **Strict two-domain scope**: Screen content (`history_search`, `history_get`, `request_capture`) and plugin management (`plugin_list`, `plugin_guide`, `plugin_save`, `plugin_delete`). Never expose API keys, settings mutation, cross-app text replacement, history deletion, plugin execution, or unconfirmed plugin edits.
+- **Strict two-domain scope**: Screen content (`history_search`, `history_get`, `request_capture`) and plugin management (`plugin_list`, `plugin_guide`, `plugin_check`, `plugin_test`, `plugin_save`, `plugin_delete`). Never expose API keys, settings mutation, cross-app text replacement, history deletion, running an installed plugin, or unconfirmed plugin edits.
+- **The app never runs a plugin for an agent.** For `plugin_test` it only says yes or no; the plugin then runs inside `popagent` (`PluginTest.swift`), in the same sandbox but as a child of the agent, so it cannot inherit the app's Accessibility and Screen Recording access. It gets no saved keys and an empty `$POP_DATA`, and `pop` only writes down what it would do. A plugin that reads folders or uses the network needs the user's yes in an `NSAlert`: for exactly that set of permissions, for one hour, in memory only, never joined with another set. `permissions: full` is refused.
 - **Unconditional privacy masking**: Text passes through `AgentPrivacy.mask` (using `ocr: true` on OCR text so dotted spellcheck underlines do not split leaked tokens) and screenshots pass through `AgentPrivacy.export` (fail-closed). `history_search` matches against post-redaction text so secrets cannot be probed via search hits. `plugin_save` rejects sources containing redaction placeholders (`[REDACTED]` / `[已遮盖]`).
 - **History needs a yes, once an hour**: `settings.json` is a plain file that any program of the same user can edit, so `agentCapabilities` alone never opens history. `history_search` and `history_get` wait for `requireHistoryConsent`: one `NSAlert` for all callers (Return means no, closes itself as a no after 50 seconds, not shown again for a minute after a no). The permission lasts an hour, is kept in memory only, and ends when access is switched off or the user clicks **Stop Now**.
 - **Interactive user consent**: `request_capture` opens Screen Brush and returns data only after the user clicks **Send**. `plugin_save` opens `PluginReviewWindowController`, and `plugin_delete` presents an `NSAlert` via `RunLoop.main.perform` where Return defaults to **Cancel** (`keyEquivalent = "\r"` on button 1).
@@ -264,7 +297,7 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
   - Top-level SwiftUI views observe `settings.appLanguage` and apply `.environment(\.locale, settings.effectiveLocale)`.
   - Persisted built-in records (`APIProviderConfig`, `OCRProviderConfig`, `TranslationProviderConfig`, `SearchEngineConfig`, `TTSProviderConfig`, `NoteTargetConfig`, `CustomPromptAction`) provide computed `.displayName` / `.displayTitle` properties that localize unmodified default names dynamically while preserving user-customized names.
 - **Localized Resources & App Bundle**:
-  - `PluginDeveloperGuide.markdown` automatically serves `PluginGuide.md` (English) or `PluginGuide.zh-Hans.md` (Simplified Chinese) based on `PopLocalization.current`. Both files are bundled via `Package.swift` and verified by `PluginPackageTests` + `LocalizationTests`.
+  - `PluginDeveloperGuide.markdown` automatically serves `PluginGuide.md` (English) or `PluginGuide.zh-Hans.md` (Simplified Chinese) based on `PopLocalization.current`. Both files are bundled via `Package.swift`, so that the instructions copied for an AI match the installed version and work offline. People read them on the website, which renders the same files: `##` is a group in the contents, `###` a page section, and links to `#section` are checked by `web/test`. What an AI must do is a section of the guide, not text in Swift. Verified by `PluginPackageTests` + `LocalizationTests`.
   - `Scripts/bundle_app.sh` sets `CFBundleDevelopmentRegion` to `en`, registers `en` and `zh-Hans` in `CFBundleLocalizations`, and generates localized `InfoPlist.strings` (`NSAccessibilityUsageDescription` and `NSScreenCaptureUsageDescription`) under `Contents/Resources/{en,zh-Hans}.lproj/`.
 
 ### 3.9 iCloud Sync Key and Cost
@@ -284,7 +317,9 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 - **Install link**: `popallinone://plugin?id=<id>` carries only an id. `PluginDirectory` builds the URL on `popallin.one` itself, requires a valid official signature and the same id in the file (so a redirect cannot smuggle in anything else), and then opens the normal review window. A web page can start an install but can never supply the file or skip the review.
 - **Update notices** (`PluginUpdates`): the app downloads the whole public list and compares it here, so the site never learns what is installed. At most once a day, and only if app updates are checked automatically. An update is a normal install with the review window, never silent.
 - **Signing**: the key is mounted only in the `signer` container (no network, unix socket). `paio sign` checks the file again before it signs. The app verifies offline, so a compromised website can hide plugins but cannot change or add one.
-- **Selected text reaches scripts through a file, not `Process.environment`** (`PluginEngine.swift`): Foundation decomposes accents and Hangul (NFC to NFD) in environment values, so `zsh` reads the file and exports `POP_TEXT` itself.
+- **Selected text reaches scripts and programs through a file, not `Process`** (`PluginProcess.swift`): Foundation decomposes accents and Hangul (NFC to NFD) in environment values and arguments, so `zsh` reads both from files and then becomes the program.
+- **One format, `paio 1`**: no compatibility with earlier drafts is kept. Version 1.2.0 ignores fields it does not know, later ones refuse them, so a plugin in `Plugins/` that uses new ones carries `minAppVersion` and is published only after that app release.
+- **Icons are drawn, never run**: `PluginIcon` lets through shapes and plain attributes only. The website still shows a drawing as an `<img>` with a `data:` address, not as inline markup.
 
 ### 3.11 Releases
 
@@ -299,7 +334,7 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 
 - **Configuration, Plugins & Agent Socket**:
   - `~/Library/Application Support/PopAllInOne/settings.json`
-  - `~/Library/Application Support/PopAllInOne/Plugins/*.paio`
+  - `~/Library/Application Support/PopAllInOne/Plugins/*.paio`, `Plugins/options.json`, `Plugins/approved.json` and `Plugins/Data/<id>/` (`$POP_DATA`, deleted with the plugin)
   - `~/Library/Application Support/PopAllInOne/agent.sock` (exists only while `Allow Local AI Agents to Connect` is enabled)
   - `~/.agents/skills/popallinone/SKILL.md` and `~/.claude/skills/popallinone` (symlink)
 - **Credentials**:
@@ -318,4 +353,5 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 1. **Adding a new setting**: Add the field with a default value to `PersistedData`, decode via `decodeIfPresent` in `init(from:)`, expose an `@Published` property (`didSet { save() }`), wire `init`, `applyImportedSettings`, and `makeSnapshot`, localize UI labels with `L("...", "...")`, and add a bilingual entry to `SettingsMainView.searchIndex`.
 2. **Adding a global shortcut**: Append a new case at the end of `AppShortcutAction` in `CoreModels.swift` (preserving existing `rawValue` keys and Carbon `hotKeyID` ordering) and handle it in `AppCoordinator.handleShortcut(_:)`.
 3. **Adding a built-in action**: Register an `ActionDescriptor` with `L("...", "...")` titles in `ActionModels.swift` (`standardBuiltinActions`) and implement its handler in `AppCoordinator.executeAction(_:on:isFromPersistentImageCard:)`.
-4. **Adding a new Smart Content type**: Extend `SmartContentDetector.swift`, add a corresponding case to `PluginContentType` in `PluginEngine.swift`, and document the `` `<type>` `` token in both `PluginGuide.md` and `PluginGuide.zh-Hans.md`.
+4. **Adding a new Smart Content type**: Extend `SmartContentDetector.swift`, add a corresponding case to `PluginContentType` in `PluginFormat.swift`, and document the `` `<type>` `` token in both `PluginGuide.md` and `PluginGuide.zh-Hans.md`.
+5. **Adding a plugin field**: parse it in `PluginFormat.swift`, write it in `PluginSerializer`, add it to `PluginParser.fieldNames` and, if it changes what a plugin can reach, to `capabilities`. Document it in both guides; tests fail until you do.

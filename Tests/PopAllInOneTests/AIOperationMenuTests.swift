@@ -26,12 +26,73 @@ final class AIOperationMenuTests: XCTestCase {
         XCTAssertTrue(image.common.isEmpty)
     }
 
-    func testAIButtonSuggestionOnlyOnClearSignals() {
-        XCTAssertEqual(menu("TypeError: Cannot read properties of undefined (reading 'map')\n    at App.render (app.js:42:13)").suggested?.id, "ai.explain")
-        XCTAssertNotEqual(menu("我觉得这个方案还可以再改改，你看看怎么样呢", editable: true).suggested?.id, "prompt.polish",
-                          "length/editability guesses never relabel the button")
-        XCTAssertNil(menu("明日は雨の予報なので、集合場所を駅の北口に変更します。").suggested, "foreign text gets the Translate button, not a second one from AI")
-        XCTAssertNil(menu(nil, kind: .image).suggested, "images keep the plain 发给 AI")
+    func testTheAIButtonAlwaysNamesOneAction() {
+        for text in ["TypeError: Cannot read properties of undefined (reading 'map')", "serendipity", String(repeating: "长文。", count: 200)] {
+            XCTAssertEqual(menu(text, editable: true).suggested?.id, "ai.explain")
+        }
+        XCTAssertEqual(menu(nil, kind: .image).suggested?.id, "prompt.explain_image")
+    }
+
+    /// What the user reads in the field is all that is sent, besides the selection.
+    @MainActor
+    func testTheInstructionIsSplitFromTheSelectionAndPutTogetherAgain() {
+        let payload = CapturePayload(source: .mouseSelection, text: "正文 {{input}}", anchorRectOnScreen: .zero, screenFrame: .zero)
+        for language in [ResolvedLanguage.english, .simplifiedChinese] {
+            PopLocalization.withLanguage(language) {
+                for action in CustomPromptAction.builtinAIOperations where action.supportedKinds == [.text] {
+                    let shown = AskQuestionSession.instruction(of: action.promptTemplate)
+                    XCTAssertFalse(shown.contains("{{input}}"))
+                    XCTAssertEqual(AppCoordinator.shared.composePrompt(payload: payload, template: shown), AppCoordinator.shared.composePrompt(payload: payload, template: action.promptTemplate), action.id)
+                }
+            }
+        }
+        XCTAssertEqual(AskQuestionSession.instruction(of: "{{input}}"), "")
+        XCTAssertEqual(AskQuestionSession.instruction(of: "把「{{input}}」译成日文"), "把「{{input}}」译成日文", "a selection in the middle stays in sight")
+        XCTAssertEqual(AskQuestionSession.instruction(of: "比较 {{input}} 和 {{input}}"), "比较 {{input}} 和 {{input}}")
+    }
+
+    @MainActor
+    func testSwitchingActionsKeepsWhatTheUserWrote() {
+        let explain = CustomPromptAction.builtinAIOperations[0], polish = CustomPromptAction.polish
+        let session = AskQuestionSession(action: explain, actions: [explain, polish])
+        XCTAssertFalse(session.isOwnWording, "an untouched prompt closes with a click elsewhere")
+        session.question += "用小学生能懂的话。"
+        XCTAssertTrue(session.isOwnWording)
+        session.pick(polish)
+        XCTAssertFalse(session.isOwnWording)
+        session.pick(explain)
+        XCTAssertTrue(session.question.hasSuffix("用小学生能懂的话。"))
+        XCTAssertEqual(session.template, session.question)
+        session.question = " "
+        XCTAssertFalse(session.canSend, "without an AI app to go on in, a bare selection is no request")
+    }
+
+    @MainActor
+    func testExplanationsComeInTheUsersLanguageAndOldDefaultsAreRenewed() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopAILanguage_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = AppSettings(customDirectory: dir)
+        XCTAssertFalse(settings.sendsToAIDirectly, "the user sees the prompt first")
+        settings.appLanguage = .simplifiedChinese
+        XCTAssertEqual(settings.answerLanguage, TranslationLanguage.zhHans.promptName, "the language of the app, even on a Mac in English")
+        settings.defaultTranslationTarget = .ja
+        XCTAssertEqual(settings.answerLanguage, TranslationLanguage.ja.promptName)
+        let name = settings.answerLanguage
+        for id in ["ai.explain", "ai.summarize", "prompt.explain_image"] {
+            let prompt = settings.aiOperation(id)?.promptTemplate ?? ""
+            XCTAssertTrue(prompt.contains(name) && !prompt.contains("{{language}}"), id)
+        }
+
+        var old = CustomPromptAction.polish, own = CustomPromptAction.explainImage
+        old.promptTemplate = "请润色并优化以下文本的表达，保持原意与语种不变，直接输出修改后的正文：\n\n{{input}}"
+        own.promptTemplate = "这是什么？"
+        settings.promptActions = [old, own]
+        settings.saveImmediately()
+        XCTAssertEqual(AppSettings(customDirectory: dir).promptActions.map(\.promptTemplate), [CustomPromptAction.polish.promptTemplate, "这是什么？"])
+        let saved = PopLocalization.withLanguage(.english) { CustomPromptAction.polish }
+        PopLocalization.withLanguage(.simplifiedChinese) {
+            XCTAssertTrue(AIOperationMenu.prompt(id: saved.id, userPrompts: [saved])?.promptTemplate.hasPrefix("润色") == true, "an untouched default follows the language of the app")
+        }
     }
 
     func testUserPromptsOverrideBuiltinsAndOwnPromptsAreCustom() {

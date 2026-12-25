@@ -72,7 +72,7 @@ public struct ServiceProvidersSettingsTab: View {
             case .ocr: return L("Used for Screen Brush OCR and Extract Text on screenshots", "用于屏幕画笔涂抹取字与截图「提取文字」")
             case .translation: return L("Used for the Translate popover, back-translation, and engine comparison", "用于动作栏「翻译」浮窗、回译与多引擎对比")
             case .search: return L("Used for Search on the Action Bar: web engines and inline Search APIs", "用于动作栏「搜索」，支持网页直达与搜索 API 浮窗")
-            case .ai: return L("Used for Ask AI and quick prompts", "用于「发给 AI」和快捷指令")
+            case .ai: return L("Used for AI actions and quick prompts", "用于 AI 动作和快捷指令")
             case .tts: return L("Used for Read Aloud on the Action Bar and pronunciation in Translate", "用于动作栏「朗读」与翻译浮窗发音")
             case .notes: return L("Used for Save to Notes: excerpts, screenshots, and full-page web clips", "用于动作栏「收藏」，支持摘录、截图与整页剪藏")
             }
@@ -155,7 +155,14 @@ public struct ServiceProvidersSettingsTab: View {
             let routes = ActionEditorSummary.aiRoutes()
             let resolved = settings.defaultAIRoute(in: routes)
             let totalReady = routes.count
-            switch settings.preferredAIRoute {
+            switch settings.aiRoute {
+            case .plugin:
+                return CardStatus(
+                    currentLabel: resolved?.title ?? L("Plugin Not Installed", "插件未安装"),
+                    secondaryCount: L("\(totalReady) route(s) ready", "\(totalReady) 条通道可用"),
+                    badgeText: resolved == nil ? L("Needs Setup", "待配置") : L("Ready", "已就绪"),
+                    ok: resolved != nil
+                )
             case .autoCLI:
                 if let resolved {
                     let isFallbackAPI = resolved.id.hasPrefix("route.api.")
@@ -1166,13 +1173,13 @@ private struct TranslationProvidersSection: View {
                     let isActive = settings.activeTranslationProvider.id == provider.id
                     let isExpanded = expandedProviderID == provider.id
                     let isConfigured = provider.isConfigured(
-                        preferredAIRoute: settings.preferredAIRoute,
+                        preferredAIRoute: settings.aiRoute,
                         cliConfigs: settings.cliConfigs,
                         apiProviders: settings.apiProviders,
                         activeAPIProviderID: settings.activeAPIProviderID
                     )
                     let unconfiguredMsg = provider.unconfiguredReason(
-                        preferredAIRoute: settings.preferredAIRoute,
+                        preferredAIRoute: settings.aiRoute,
                         cliConfigs: settings.cliConfigs,
                         apiProviders: settings.apiProviders,
                         activeAPIProviderID: settings.activeAPIProviderID
@@ -1340,7 +1347,9 @@ private struct TranslationProvidersSection: View {
             if let api = provider.linkedAPI(in: settings.apiProviders) {
                 return L("Always uses \(api.displayName) (\(api.model))", "固定使用 \(api.displayName) (\(api.model))")
             }
-            switch settings.preferredAIRoute {
+            switch settings.aiRoute {
+            case .plugin:
+                return PluginStore.shared.plugin(id: settings.defaultPluginAI).map { L("Uses Plugin: \($0.name)", "复用插件：\($0.name)") }
             case .directAPI:
                 if let api = settings.apiProviders.first(where: { $0.id == settings.activeAPIProviderID }) {
                     return L("Uses Direct API: \(api.displayName) (\(api.model))", "复用直连 API：\(api.displayName) (\(api.model))")
@@ -1576,7 +1585,7 @@ private struct TranslationProvidersSection: View {
     private func runTranslationTest(provider: TranslationProviderConfig) {
         testingIDs.insert(provider.id)
         testStatusByID.removeValue(forKey: provider.id)
-        let preferredRoute = settings.preferredAIRoute
+        let preferredRoute = settings.aiRoute
         let clis = settings.cliConfigs
         let apis = settings.apiProviders
         let activeAPI = settings.activeAPIProviderID
@@ -2284,12 +2293,20 @@ private struct AIProvidersSection: View {
         let effectiveRoute = settings.defaultAIRoute(in: routes)
 
         VStack(alignment: .leading, spacing: 16) {
-            PopSettingsGroup(L("Default AI Route", "默认执行通道"), subtitle: L("Polish, Summarize, Quick Prompts, and AI Translation use this route. Clicking Ask AI directly prefers your primary Desktop App below.", "润色、总结、快捷指令与 AI 翻译使用此通道；直接点击「发给 AI」优先唤起下方的桌面 App。")) {
+            PopSettingsGroup(L("Default AI Route", "默认执行通道"), subtitle: L("AI actions, Quick Prompts, and AI Translation use this route.", "AI 动作、快捷指令与 AI 翻译使用此通道。")) {
                 PopSettingsRow(L("Preferred Route", "默认通道策略")) {
-                    PopMenuPicker(selection: $settings.preferredAIRoute, options: PreferredAIDefaultRoute.allCases, width: 260, title: \.title)
+                    let plugins = PluginStore.shared.plugins.filter(\.providesAI)
+                    PopMenuPicker(
+                        selection: preferredRoute,
+                        options: [PreferredAIDefaultRoute.autoCLI, .directAPI, .desktopApp].map(\.rawValue) + plugins.map { AIRouteMenuItem.pluginPrefix + $0.id },
+                        width: 260
+                    ) { choice in
+                        PreferredAIDefaultRoute(rawValue: choice)?.title
+                            ?? plugins.first { AIRouteMenuItem.pluginPrefix + $0.id == choice }.map { L("Plugin: \($0.name)", "插件：\($0.name)") } ?? choice
+                    }
                 }
 
-                PopSettingsRow(L("Active Route", "当前实际生效"), showDivider: false) {
+                PopSettingsRow(L("Active Route", "当前实际生效")) {
                     if let effectiveRoute {
                         HStack(spacing: 6) {
                             Text(ActionEditorSummary.shortName(of: effectiveRoute, settings: settings))
@@ -2300,6 +2317,18 @@ private struct AIProvidersSection: View {
                     } else {
                         PopStatusPill(L("Needs Setup", "待配置"), tone: .neutral)
                     }
+                }
+
+                PopSettingsRow(
+                    L("Edit Before Sending", "发送前先编辑"),
+                    subtitle: settings.sendsToAIDirectly
+                        ? L("AI actions are sent as soon as you click them.", "点击 AI 动作后立即发送。")
+                        : L("AI actions show their prompt first, so you can change it. Edit in Place still runs right away; ⌘Z undoes it.", "点击 AI 动作后先显示提示词，改好再发送。「直接改原文」仍会立即执行，可按 ⌘Z 撤销。"),
+                    showDivider: false
+                ) {
+                    Toggle(L("Edit Before Sending", "发送前先编辑"), isOn: Binding(get: { !settings.sendsToAIDirectly }, set: { settings.sendsToAIDirectly = !$0 }))
+                        .labelsHidden()
+                        .toggleStyle(PopSwitchToggleStyle())
                 }
             }
 
@@ -2316,11 +2345,22 @@ private struct AIProvidersSection: View {
             guard !adding else { return }
             switch settings.preferredAIRoute {
             case .desktopApp: pane = .apps
-            case .autoCLI: pane = .cli
+            case .autoCLI, .plugin: pane = .cli
             case .directAPI: pane = .api
             }
         }
         .onChange(of: pane) { _, _ in adding = false }
+    }
+
+    /// One of the three rules, or a plugin.
+    private var preferredRoute: Binding<String> {
+        Binding(
+            get: { settings.defaultPluginAI.isEmpty ? settings.preferredAIRoute.rawValue : AIRouteMenuItem.pluginPrefix + settings.defaultPluginAI },
+            set: { choice in
+                settings.setDefaultAIRoute(choice)
+                if let rule = PreferredAIDefaultRoute(rawValue: choice) { settings.preferredAIRoute = rule }
+            }
+        )
     }
 
     // MARK: Shared row pieces
@@ -2448,21 +2488,7 @@ private struct AIProvidersSection: View {
         }()
 
         return VStack(alignment: .leading, spacing: 16) {
-            PopSettingsGroup {
-                PopSettingsRow(
-                    L("Press Return Automatically After Pasting", "填入后自动回车发送"),
-                    subtitle: settings.desktopAIAutoSubmit
-                        ? L("Open App › New Chat › Paste selection › Press Return automatically", "打开 App › 新建对话 › 填入内容 › 自动回车发送")
-                        : L("Open App › New Chat › Paste selection so you can add instructions before sending", "打开 App › 新建对话 › 填入选中内容，由你补充问题后再发送"),
-                    showDivider: false
-                ) {
-                    Toggle(L("Auto-Submit", "自动发送"), isOn: $settings.desktopAIAutoSubmit)
-                        .labelsHidden()
-                        .toggleStyle(PopSwitchToggleStyle())
-                }
-            }
-
-            PopSettingsGroup(L("Enabled Desktop AI Targets (\(rows.count))", "已启用的桌面 AI (\(rows.count))"), subtitle: L("Shown in the Ask AI hover menu on the Action Bar. The Primary app launches when you click Ask AI directly.", "出现在动作栏「发给 AI」悬停菜单中；标为「优先」的应用会在直接点击「发给 AI」时被唤起。")) {
+            PopSettingsGroup(L("Enabled Desktop AI Targets (\(rows.count))", "已启用的桌面 AI (\(rows.count))"), subtitle: L("Shown under Send to in the AI button's hover menu. With Desktop App as the preferred route, AI actions go to the Primary app.", "出现在 AI 按钮悬停菜单的「发送到」里。默认通道选「桌面应用」时，AI 动作会交给标为「优先」的应用。")) {
                 if rows.isEmpty {
                     emptyRow(L("No desktop AI targets yet — click Add below to pick a local app or web AI.", "暂未添加发送目标，点击下方「添加」选择本机 AI 应用或网页。"))
                 }
@@ -3168,7 +3194,7 @@ private struct AIProvidersSection: View {
         }
         return PopSettingsGroup(
             L("Quick Prompts (\(settings.promptActions.count))", "快捷指令 (\(settings.promptActions.count))"),
-            subtitle: L("Check Pin to place a prompt directly on the Action Bar; otherwise it lives in ••• and the Ask AI hover menu. Built-in AI actions (Polish, Summarize, etc.) can be customized in Action Bar › Ask AI.", "勾选「固定」直接显示在动作栏主栏，否则收纳在「•••」与「发给 AI」悬停菜单中。内置常用动作（润色、总结等）可在「动作栏 › 发给 AI」中微调。")
+            subtitle: L("Check Pin to place a prompt directly on the Action Bar; otherwise it lives in ••• and the AI button's hover menu. Built-in AI actions (Explain, Summarize, etc.) can be customized in Action Bar › AI Actions.", "勾选「固定」直接显示在动作栏主栏，否则收纳在「•••」与 AI 按钮的悬停菜单中。内置动作（解释、总结等）可在「动作栏 › AI 动作」中修改。")
         ) {
             if settings.promptActions.isEmpty {
                 emptyRow(L("No quick prompts yet — add a reusable instruction below.", "暂无快捷指令，点击下方添加一条常用指令。"))

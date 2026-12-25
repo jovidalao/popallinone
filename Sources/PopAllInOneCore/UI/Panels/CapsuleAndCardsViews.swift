@@ -3,7 +3,7 @@ import AppKit
 import CoreImage
 import UniformTypeIdentifiers
 
-// MARK: - AI Quick Route Option Shown in `[发给 AI ▾]` Native NSMenu
+// MARK: - AI Quick Route Option Shown under "Send to"
 
 public struct AIRouteMenuItem: Identifiable {
     public let id: String
@@ -17,6 +17,12 @@ public struct AIRouteMenuItem: Identifiable {
     public let answersHere: Bool
     /// An AI app on this Mac, as opposed to its website.
     public let isInstalledApp: Bool
+    /// The answer to the plugin's `ask:`, for a route that runs a plugin's program.
+    var pluginAnswer: String?
+    static let pluginPrefix = "route.plugin."
+    /// The plugin that this route runs.
+    var pluginID: String? { id.hasPrefix(Self.pluginPrefix) ? String(id.dropFirst(Self.pluginPrefix.count)) : nil }
+    var isPlugin: Bool { pluginID != nil }
 
     public init(id: String, title: String, subtitle: String, symbolName: String, trustBadge: AITrustBadge, material: String = "", answersHere: Bool = false, isInstalledApp: Bool = false) {
         self.id = id
@@ -44,12 +50,15 @@ public final class NativeFloatingMenuHelper: NSObject {
         public let title: String
         public let subtitle: String?
         public let symbol: String?
+        /// Used instead of `symbol`.
+        public var image: NSImage?
         public let isSeparator: Bool
         public var isHeader = false
         public var children: [MenuEntry] = []
         public let action: () -> Void
 
-        public init(title: String, subtitle: String? = nil, symbol: String? = nil, action: @escaping () -> Void) {
+        public init(title: String, subtitle: String? = nil, symbol: String? = nil, image: NSImage? = nil, action: @escaping () -> Void) {
+            self.image = image
             self.title = title
             self.subtitle = subtitle
             self.symbol = symbol
@@ -135,7 +144,9 @@ public final class NativeFloatingMenuHelper: NSObject {
                     mi.title = "\(entry.title) · \(subtitle)"
                 }
             }
-            if let symbol = entry.symbol,
+            if let image = entry.image {
+                mi.image = image
+            } else if let symbol = entry.symbol,
                let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) {
                 img.isTemplate = true
                 mi.image = img
@@ -456,7 +467,7 @@ public struct CapsuleActionBarView: View {
                         keyHint: keyHint,
                         isFocused: isFocused,
                         fallback: action.title,
-                        entries: hasMenu ? aiMenuEntries(askAI: action) : []
+                        entries: hasMenu ? aiMenuEntries() : []
                     )
 
                 case .searchMenu:
@@ -546,7 +557,7 @@ public struct CapsuleActionBarView: View {
                                     })
                                 }
                             } else {
-                                entries.append(.init(title: item.title, symbol: sym) {
+                                entries.append(.init(title: item.title, symbol: sym, image: item.icon.menuImage) {
                                     onTriggerAction(item)
                                 })
                             }
@@ -676,26 +687,22 @@ public struct CapsuleActionBarView: View {
         }
     }
 
-    /// Recommended / Common / Custom operations run on the preferred route; the routes themselves sit in "Send to".
-    private func aiMenuEntries(askAI: ActionDescriptor) -> [NativeFloatingMenuHelper.MenuEntry] {
+    /// The operations run on the preferred route, best first; the routes themselves sit in "Send to".
+    private func aiMenuEntries() -> [NativeFloatingMenuHelper.MenuEntry] {
         var entries: [NativeFloatingMenuHelper.MenuEntry] = []
-        func section(_ title: String, _ items: [ActionDescriptor]) {
+        func section(_ title: String?, _ items: [ActionDescriptor]) {
             guard !items.isEmpty else { return }
-            entries.append(.header(title))
+            entries.append(title.map { .header($0) } ?? .separator)
             entries += items.map { item in .init(title: item.title, symbol: item.icon.registryKey) { onTriggerAction(item) } }
         }
         let ask = ActionDescriptor.askQuestion()
         entries.append(.init(title: ask.title, symbol: ask.icon.registryKey) { onTriggerAction(ask) })
         section(L("Edit in Place · \(aiOperations.inPlaceEngine ?? "")", "直接改原文 · \(aiOperations.inPlaceEngine ?? "")"), aiOperations.inPlace)
-        section(L("Recommended", "推荐"), aiOperations.recommended)
-        section(L("Common", "常用"), aiOperations.common)
-        section(L("Custom", "自定义"), aiOperations.custom)
+        section(aiOperations.inPlace.isEmpty ? nil : L("Answer Separately", "另外回答"), aiOperations.recommended + aiOperations.common)
+        section(nil, aiOperations.custom)
+        entries.append(.separator)
         let manage = ActionDescriptor.manageAIPrompts
         entries.append(.init(title: manage.title, symbol: manage.icon.registryKey) { onTriggerAction(manage) })
-        entries.append(.separator)
-        var plainAskAI = askAI
-        plainAskAI.children = [] // the button may carry a suggestion; this entry always sends the bare text
-        entries.append(.init(title: L("Send Directly to AI", "直接发给 AI"), symbol: "sparkles") { onTriggerAction(plainAskAI) })
         if !aiRoutes.isEmpty {
             let material = aiRoutes.first?.material ?? ""
             let header: [NativeFloatingMenuHelper.MenuEntry] = material.isEmpty
@@ -712,7 +719,7 @@ public struct CapsuleActionBarView: View {
         NativeFloatingMenuHelper.shared.presentEntries(folder.children.map { child in
             let sym: String?
             if case .sfSymbol(let s) = child.icon { sym = s } else { sym = nil }
-            return .init(title: child.title, symbol: sym) { onTriggerAction(child) }
+            return .init(title: child.title, symbol: sym, image: child.icon.menuImage) { onTriggerAction(child) }
         })
     }
 
@@ -934,6 +941,8 @@ private func actionIconView(action: ActionDescriptor, size: CGFloat, color: Colo
     case .textBadge(let text):
         Text(text)
             .font(.system(size: size - 1, weight: .bold, design: .rounded))
+    case .app, .svg:
+        PopActionIconView(action.icon, size: size, color: color)
     }
 }
 

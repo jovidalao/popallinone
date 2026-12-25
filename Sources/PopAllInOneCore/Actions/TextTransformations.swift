@@ -516,26 +516,12 @@ public enum SentenceContext {
         return found
     }
 
-    public static func prompt(term: String, sentence: String) -> String {
-        if PopLocalization.isChinese {
-            return """
-            句子：\(sentence)
-            词语：\(term)
-
-            只根据这一句，解释「\(term)」在这里的意思。按三行回答：
-            释义：……
-            依据：句中的哪些词让你这样判断
-            替换：一个在本句中可以替换它的表达
-            """
-        }
-        return """
-        Sentence: \(sentence)
-        Term: \(term)
-
-        Based strictly on this sentence, explain what "\(term)" means here in three lines:
-        Meaning: ...
-        Clues: which words in the sentence point to this meaning
-        Alternative: a natural phrase that could replace it in this sentence
-        """
+    /// The sentence itself follows, like every selection.
+    public static func prompt(term: String, language: String) -> String {
+        L("""
+        In \(language), explain what "\(term)" means in the sentence below. Answer in three lines: the meaning here, the words in the sentence that show it, and a phrase that could replace it.
+        """, """
+        用\(language)解释「\(term)」在下面这句话里的意思。分三行回答：在这里的意思、句中哪些词能看出来、可以换成什么说法。
+        """)
     }
 }

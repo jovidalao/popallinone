@@ -15,19 +15,32 @@ final class OfficialPluginTests: XCTestCase {
         let plugin = try plugin(id)
         XCTAssertTrue(plugin.matches(text, analysis: SmartContentDetector.analyze(text: text)), "\(id) is not offered for this text")
         let payload = CapturePayload(source: .mouseSelection, text: text, anchorRectOnScreen: .zero, screenFrame: .zero)
-        return try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload, timeoutSeconds: 20)
+        return try await PluginRunner.run(plugin, payload: payload, timeout: 20).text
             .trimmingCharacters(in: .newlines)
     }
 
     func testAllPassPublishingChecks() throws {
         let files = try FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "paio" }
-        XCTAssertGreaterThanOrEqual(files.count, 16)
+        XCTAssertGreaterThanOrEqual(files.count, 18)
         for file in files {
             let plugin = try PluginPackageIO.parse(Data(contentsOf: file))
             XCTAssertEqual(PluginLinter.issues(in: plugin.rawSource), [], file.lastPathComponent)
             XCTAssertEqual("\(plugin.id).paio", file.lastPathComponent)
-            XCTAssertEqual(plugin.permissions, [], "official plugins run without extra permissions")
+            XCTAssertEqual(plugin.declaredPermissions, [], "official plugins run without extra permissions")
+            XCTAssertNotEqual(plugin.execution.actionName, "python", "macOS does not include Python")
         }
+    }
+
+    func testHalfSizeMakesASmallerPicture() async throws {
+        let plugin = try plugin("half-size")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("half-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let image = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: file)
+        let payload = CapturePayload(source: .brushLasso, imageURL: file, anchorRectOnScreen: .zero, screenFrame: .zero)
+        let result = try await PluginRunner.run(plugin, payload: payload)
+        let small = try XCTUnwrap(result.image.flatMap(NSBitmapImageRep.init(data:)))
+        XCTAssertEqual([small.pixelsWide, small.pixelsHigh], [60, 30])
     }
 
     func testMatching() throws {
@@ -47,7 +60,9 @@ final class OfficialPluginTests: XCTestCase {
             ("clean-link", "https://example.com/a?utm_source=x&id=7&fbclid=abc#top", "https://example.com/a?id=7#top"),
             ("csv-to-markdown", "Name\tQty\nTea | green\t2", "| Name | Qty |\n| --- | --- |\n| Tea \\| green | 2 |"),
             ("sum-numbers", "Rent 1,200.50\nFood -300\nBus 99.5", "Sum 1,000 · Average 333.3333 · -300 to 1,200.5 · 3 numbers"),
-            ("json-minify", "{ \"a\": 1,\n \"名\": [true, null] }", "{\"a\":1,\"名\":[true,null]}"),
+            ("clean-link", "https://example.com/a?sig=a%20b&utm_medium=x", "https://example.com/a?sig=a%20b"),
+            ("json-minify", "{ \"a\": 0.12345678901234567890,\n \"名\": [true, null, \" \\\" x\"] }", "{\"a\":0.12345678901234567890,\"名\":[true,null,\" \\\" x\"]}"),
+            ("sum-numbers", "午餐30元，晚餐 0.1，水 0.2", "Sum 30.3 · Average 10.1 · 0.1 to 30 · 3 numbers"),
             ("slugify", "Crème Brûlée: it's 10 Tips!", "creme-brulee-its-10-tips"),
             ("inspect-characters", "a\u{200D}é", "| | Code point | Name |\n| --- | --- | --- |\n| a | U+0061 | LATIN SMALL LETTER A |\n|   | U+200D | ZERO WIDTH JOINER |\n| é | U+00E9 | LATIN SMALL LETTER E WITH ACUTE |"),
             ("json-to-typescript", #"{"id":1,"tags":["a"],"items":[{"sku":"x","n":1},{"sku":"y","sale-price":2.5}]}"#, """
@@ -77,7 +92,7 @@ final class OfficialPluginTests: XCTestCase {
             _ = try await run("csv-to-markdown", "one\ntwo")
             XCTFail("one column is not a table")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("at least two columns"), error.localizedDescription)
+            XCTAssertEqual(error.localizedDescription, "Select at least two columns separated by tabs, commas or semicolons")
         }
     }
 }

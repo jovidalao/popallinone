@@ -18,7 +18,7 @@
   5. **Tiered AI Execution Routes**:
      - **Isolated Pure Q&A**: Direct SSE APIs (host-bound Keychain secrets), local Ollama / magpie gateway, and `claude -p --restricted --tools ""` running in an empty temp directory (with single-image `Read` isolation for vision requests).
      - **Read-Only / External App Routes (explicitly badged in UI)**: `codex exec -s read-only --ephemeral --skip-git-repo-check --ignore-user-config`, desktop AI apps (`ChatGPT`, `Claude`, `Cursor`, custom web AI), and interactive terminal sessions (`Ghostty`, `Terminal`, `iTerm2`, `Warp`).
-  6. **Three-Part Action Bar Layout**: Pinned user actions in fixed order on the left, 1 local **Smart slot** in the middle (ranked instantaneously from content semantics, source app habits, and editability with zero blocking network calls), **Ask AI** pinned on the right, and `•••` overflow. Native one-click capture and full-page web clipping to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
+  6. **Three-Part Action Bar Layout**: Pinned user actions in fixed order on the left, 1 local **Smart slot** in the middle (ranked instantaneously from content semantics, source app habits, and editability with zero blocking network calls), the **AI button** (Explain) pinned on the right, and `•••` overflow. Native one-click capture and full-page web clipping to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
 
 ---
 
@@ -37,8 +37,8 @@
 4. **Progressive Permission Onboarding**:
    - Requests **Accessibility** first for text selection; defers **Screen Recording** until the user first invokes Screen Brush; defers **Automation** until the user triggers Apple Notes or AppleScript actions.
 5. **Sandboxed `.paio` Plugins & Mandatory Code Review**:
-   - One UTF-8 `.paio` text file (`paio 1`) per plugin; specification in `Sources/PopAllInOneCore/Plugins/PluginGuide.md` (and `PluginGuide.zh-Hans.md`).
-   - Script plugins run inside `sandbox-exec` (`PluginSandbox.wrap`) with a 30-second timeout, blocking all undeclared access. Direct installation from selected text is restricted to declarative (`open` / `ai`) plugins; every plugin from every source requires explicit user approval in the full-source review dialog.
+   - One UTF-8 `.paio` text file per plugin, normally written by an AI from the guide; specification at <https://popallin.one/plugins/guide>, for people and as Markdown for AI, made from `Sources/PopAllInOneCore/Plugins/PluginGuide.md` (and `PluginGuide.zh-Hans.md`).
+   - Script plugins run inside `sandbox-exec` (`PluginSandbox.wrap`) with a time limit, blocking all undeclared access; so do the AI programs a plugin starts. Direct installation from selected text is restricted to declarative plugins (`open`, and `ai` without `command`); every plugin from every source requires explicit user approval in the full-source review dialog.
 6. **Local AI Agent Bridge (`popagent`)**:
    - Disabled by default; communicates solely over a `0600` local Unix socket (`agent.sock`).
    - Restricted strictly to user screen content and plugin management, with mandatory `AgentPrivacy` redaction on every text/image response and interactive user confirmation for live screen captures and plugin edits/deletions.

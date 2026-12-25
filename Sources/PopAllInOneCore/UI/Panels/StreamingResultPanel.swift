@@ -29,6 +29,8 @@ public final class StreamingSessionViewModel: ObservableObject {
     @Published public var followUpInput: String = ""
     @Published public var statusBanner: String?
     @Published var showsRewriteDiff = false
+    /// What a running script says it is doing (`pop status`).
+    @Published var activity = ""
     /// The question the user typed, shown above the first reply. (The prompt with the whole selection in it stays hidden.)
     var question: String?
     /// Who is being waited for, and since when.
@@ -51,8 +53,11 @@ public final class StreamingSessionViewModel: ObservableObject {
         self.payload = payload
     }
 
+    /// A script answers once; it has no conversation to continue.
+    var isOneShot = false
+
     public var supportsFollowUp: Bool {
-        runnerClosure != nil
+        runnerClosure != nil && !isOneShot
     }
 
     public var latestAssistantResponse: String {
@@ -125,6 +130,7 @@ public final class StreamingSessionViewModel: ObservableObject {
         errorMessage = nil
         latestReplyIncomplete = false
         statusBanner = nil
+        activity = ""
 
         // Send all completed turns up to the latest user prompt (excluding the empty assistant placeholder)
         let messagesToSend: [(role: String, text: String)] = turns.dropLast().map { ($0.role, $0.text) }
@@ -349,18 +355,20 @@ public struct StreamingResultPopoverView: View {
                             ForEach(vm.visibleTurns) { turn in
                                 if turn.role == "user" {
                                     userBubble(turn.text, fg)
-                                } else if turn.text.isEmpty && vm.isStreaming {
-                                    HStack(spacing: 6) {
-                                        Text(vm.answerer.isEmpty ? L("Waiting for the reply…", "正在等待回复…") : L("Waiting for \(vm.answerer)…", "正在等 \(vm.answerer) 回答…"))
-                                        WaitedSeconds(since: vm.askedAt)
-                                    }
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(fg.opacity(0.55))
-                                    .padding(.vertical, 6)
-                                } else {
+                                } else if !turn.text.isEmpty {
                                     MarkdownBlockView(text: turn.text, foregroundColor: fg)
                                         .equatable()
                                 }
+                            }
+                            if vm.isStreaming, vm.latestAssistantResponse.isEmpty || !vm.activity.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text(!vm.activity.isEmpty ? vm.activity
+                                        : vm.answerer.isEmpty ? L("Waiting for the reply…", "正在等待回复…") : L("Waiting for \(vm.answerer)…", "正在等 \(vm.answerer) 回答…"))
+                                    WaitedSeconds(since: vm.askedAt)
+                                }
+                                .font(.system(size: 13))
+                                .foregroundStyle(fg.opacity(0.55))
+                                .padding(.vertical, 6)
                             }
 
                             if let err = vm.errorMessage {
@@ -590,7 +598,7 @@ public struct StreamingResultPopoverView: View {
         switch vm.trustBadge {
         case .isolatedPureQA: return .success
         case .restrictedAgent: return .warning
-        case .externalApp: return .accent
+        case .externalApp, .plugin: return .accent
         }
     }
 }

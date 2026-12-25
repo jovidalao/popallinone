@@ -3,22 +3,23 @@ id: clean-link
 name: Clean Link
 description: Copy the selected link without tracking parameters
 author: PopAllInOne
-version: 1.0.0
+version: 1.1.0
 icon: kubai:link-2
 when: url
 output: copy
 
---- python
-import os
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+--- javascript
+const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
+const TRACKING = new Set([
+  "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "twclid", "ttclid", "yclid", "igshid", "igsh",
+  "mc_cid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok", "vero_id", "spm", "scm", "share_source", "vd_source",
+  "share_token", "ref_src", "ref_url", "si",
+])
 
-TRACKING = {
-    "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "twclid", "ttclid", "yclid", "igshid", "igsh",
-    "mc_cid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok", "vero_id", "spm", "scm", "share_source", "vd_source",
-    "share_token", "ref_src", "ref_url", "si",
-}
-
-parts = urlsplit(os.environ["POP_TEXT"].strip())
-kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-        if k.lower() not in TRACKING and not k.lower().startswith("utm_")]
-print(urlunsplit(parts._replace(query=urlencode(kept))))
+// Everything else stays exactly as it was: some links are signed.
+const [, page, query = "", hash = ""] = text.trim().match(/^([^?#]*)(\?[^#]*)?(#[^]*)?$/)
+const kept = query.slice(1).split("&").filter(pair => {
+  const name = pair.split("=")[0].toLowerCase()
+  return pair && !TRACKING.has(name) && !name.startsWith("utm_")
+})
+page + (kept.length ? "?" + kept.join("&") : "") + hash

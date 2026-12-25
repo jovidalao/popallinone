@@ -3,12 +3,14 @@ id: json-minify
 name: Minify JSON
 description: Replace selected JSON with a compact one-line version
 author: PopAllInOne
-version: 1.0.0
+version: 1.1.0
 icon: kubai:minimize
 when: json
 output: replace
 
---- python
-import json, os
+--- javascript
+const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
 
-print(json.dumps(json.loads(os.environ["POP_TEXT"]), ensure_ascii=False, separators=(",", ":")))
+JSON.parse(text) // stops here when it is not JSON
+// Only the spaces between values go: writing it anew would round long numbers.
+text.replace(/("(?:[^"\\]|\\.)*")|\s+/g, "$1")

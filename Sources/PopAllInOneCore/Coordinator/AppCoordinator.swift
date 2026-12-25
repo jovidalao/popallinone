@@ -50,6 +50,8 @@ public final class AppCoordinator: ObservableObject {
     }
     /// The AI rewriting the selection behind that strip; nil when the strip belongs to a translation.
     private var rewriteSession: StreamingSessionViewModel?
+    /// Plugin scripts that show nothing by themselves, by plugin ID. Those that take a moment get a strip like the one above.
+    private var scriptRuns: [String: (vm: StreamingSessionViewModel, strip: FloatingTransientPanel?)] = [:]
     private var speechPanel: FloatingTransientPanel?
     private var speechEnd: AnyCancellable?
     private var askPanel: FloatingTransientPanel?
@@ -214,6 +216,7 @@ public final class AppCoordinator: ObservableObject {
                 if let p = self.streamingPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let p = self.translationPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let p = self.replaceStripPanel, p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
+                for case let p? in self.scriptRuns.values.map(\.strip) where p.isVisible { ids.insert(CGWindowID(p.windowNumber)) }
                 if let id = self.agentCapturePrompt?.windowID { ids.insert(id) }
             }
             if let toastID = ToastHUDController.shared.currentWindowID {
@@ -273,6 +276,7 @@ public final class AppCoordinator: ObservableObject {
             if let stream = self.streamingPanel, stream.isVisible, NSMouseInRect(pt, stream.frame, false) { return true }
             if let trans = self.translationPanel, trans.isVisible, NSMouseInRect(pt, trans.frame, false) { return true }
             if let strip = self.replaceStripPanel, strip.isVisible, NSMouseInRect(pt, strip.frame, false) { return true }
+            if self.scriptRuns.values.contains(where: { $0.strip.map { $0.isVisible && NSMouseInRect(pt, $0.frame, false) } ?? false }) { return true }
             if ChannelHoverMenu.shared.contains(pt) { return true }
             if self.agentCapturePrompt?.contains(pt) == true { return true }
             if PinnedImageManager.shared.containsPoint(pt) { return true }
@@ -303,7 +307,7 @@ public final class AppCoordinator: ObservableObject {
             self.cancelPendingExtractionAndDismissSelection()
             if self.searchSession?.isPinned == false { self.dismissSearchPanel() }
             // A question half typed stays: the user may be looking something up for it.
-            if self.askSession?.trimmedQuestion.isEmpty == true { self.dismissAskPanel() }
+            if self.askSession?.isOwnWording == false { self.dismissAskPanel() }
             if let vm = self.activeStreamingVM, !vm.isPinned {
                 self.streamingPanel?.orderOut(nil)
             }
@@ -314,6 +318,7 @@ public final class AppCoordinator: ObservableObject {
             }
             // A running replacement goes on (only Esc or ✕ stops it); a failed one has nothing more to say.
             if (self.rewriteSession == nil ? self.activeTranslationVM?.errorMessage : self.rewriteSession?.errorMessage) != nil { self.dismissReplaceStrip() }
+            for (id, run) in self.scriptRuns where run.vm.errorMessage != nil { self.endScript(id) }
             // IMPORTANT: `topImagePanel` NEVER dismisses on outside click — it closes ONLY when user clicks `✕`!
         }
 
@@ -348,6 +353,7 @@ public final class AppCoordinator: ObservableObject {
         hotKeys.unregisterAll()
         brushController.cancelSession()
         activeStreamingVM?.stopStreaming()
+        PluginRunner.endAll()
         activeTranslationVM?.cancel()
         TTSServicePlayer.shared.stop()
         PinnedImageManager.shared.closeAll()
@@ -1056,7 +1062,7 @@ public final class AppCoordinator: ObservableObject {
             onTriggerAIRoute: { [weak self] route in
                 guard let self, let active = self.currentTransientPayload else { return }
                 self.dismissSelectionPanel()
-                self.executeAIRoute(route, on: active, customPromptTemplate: nil)
+                self.sendToAI(route, about: active)
             },
             onTriggerSearchEngine: { [weak self] engine in
                 guard let self, let active = self.currentTransientPayload else { return }
@@ -1493,7 +1499,8 @@ public final class AppCoordinator: ObservableObject {
                 guard let self,
                       self.activeTopImageIndex >= 0,
                       self.activeTopImageIndex < self.topImageStack.count else { return }
-                self.executeAIRoute(route, on: self.topImageStack[self.activeTopImageIndex], customPromptTemplate: nil)
+                let active = self.topImageStack[self.activeTopImageIndex]
+                self.sendToAI(route, about: active)
             },
             onTriggerNoteTarget: { [weak self] target in
                 guard let self,
@@ -2045,7 +2052,7 @@ public final class AppCoordinator: ObservableObject {
             }
 
             // Plugins extend semantic recognition: one limited to specific content (eligibility already checked it) is a deterministic hit.
-            let specificPluginIDs = Set(pluginStore.plugins.filter(\.isContentSpecific).map { "plugin.\($0.id)" })
+            let specificPluginIDs = Set(pluginStore.plugins.filter(\.isContentSpecific).map(\.actionID))
             for action in eligible where specificPluginIDs.contains(action.id) {
                 var hit = action
                 hit.isContextualSpecial = true
@@ -2157,6 +2164,9 @@ public final class AppCoordinator: ObservableObject {
         // AI always sits last on the bar, right before •••, so it never shifts the buttons to its left.
         let aiAction = primaryEligible.first { $0.id == "builtin.ask_ai" }
         primaryEligible.removeAll { $0.id == "builtin.ask_ai" }
+        if aiAction != nil { // what the AI button does needs no second button
+            primaryEligible.removeAll { $0.id == AIOperationMenu.suggestedID(kind: payload.primaryKind) }
+        }
         let coreSlots = Self.stableCoreCount(maxPrimaryActions: s.maxPrimaryActions) - (aiAction == nil ? 0 : 1)
         let stableCoreCount = min(primaryEligible.count, max(1, coreSlots))
         let aiMenu = AIOperationMenu.build(
@@ -2209,8 +2219,7 @@ public final class AppCoordinator: ObservableObject {
             orderedResult.insert(aiAction, at: fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
         }
 
-        // The AI button names what it will do: the semantic suggestion when there is one, else「发给 AI」.
-        // Carried in `children` so the click (mouse or number key) runs exactly what the label says.
+        // The AI button names what it will do. Carried in `children` so the click (mouse or number key) runs exactly what the label says.
         if let suggested = aiMenu.suggested, let i = orderedResult.firstIndex(where: { $0.id == "builtin.ask_ai" }) {
             orderedResult[i].title = suggested.title
             orderedResult[i].icon = suggested.icon
@@ -2225,9 +2234,10 @@ public final class AppCoordinator: ObservableObject {
         max(1, max(2, max(3, maxPrimaryActions) - 1) - 1)
     }
 
-    /// Safety filters, global disables, editability and plugin `when:` / `match:` first; folders then take one slot each.
+    /// Safety filters, global disables, editability and plugin `when:` / `match:` / `apps:` first; folders then take one slot each.
     private func eligibleActions(for payload: CapturePayload, analysis: SmartContentAnalysis, using s: AppSettings) -> [ActionDescriptor] {
-        let pluginsByID = Dictionary(pluginStore.plugins.map { ("plugin.\($0.id)", $0) }, uniquingKeysWith: { a, _ in a })
+        let pluginsByID = Dictionary(pluginStore.plugins.map { ($0.actionID, $0) }, uniquingKeysWith: { a, _ in a })
+        let isText = payload.primaryKind == .text
         let unfoldered = buildAllConfigurableActions(using: s).filter { action in
             guard !s.disabledActionIDs.contains(action.id) else { return false }
             guard action.supportedKinds.contains(payload.primaryKind) else { return false }
@@ -2235,13 +2245,14 @@ public final class AppCoordinator: ObservableObject {
                 return false
             }
             if action.id == "builtin.copy_plain", formattedCopySource(of: payload) == nil { return false } // Copy is plain already
-            return pluginsByID[action.id]?.matches(payload.text, analysis: payload.primaryKind == .text ? analysis : nil) ?? true
+            guard let plugin = pluginsByID[action.id] else { return true }
+            return plugin.belongs(inApp: payload.sourceBundleID) && plugin.matches(isText ? payload.text : nil, analysis: isText ? analysis : nil)
         }
         return Self.resolveFolders(unfoldered, folders: s.actionFolders)
     }
 
     /// What AI recognition may pick: top-level eligible actions (folder members stay in their folder) plus the AI
-    /// operations when 「问 AI」 is enabled. New plugins and prompts join automatically.
+    /// operations when the AI button is enabled. New plugins and prompts join automatically.
     private func aiRecognitionPool(for payload: CapturePayload, eligible: [ActionDescriptor], using s: AppSettings) -> [ActionDescriptor] {
         var pool = eligible.filter { $0.category != .folder && $0.category != .aiMenu }
         if eligible.contains(where: { $0.id == "builtin.ask_ai" }) {
@@ -2416,9 +2427,7 @@ public final class AppCoordinator: ObservableObject {
                     ? L("Open \(webHost) in browser", "打开网页 \(webHost)")
                     : DesktopAppAIRunner.newChatEntry(bundleID: appTarget.bundleID) == .clipboardOnly
                         ? L("Copy and open \(appTarget.name)", "复制后唤起 \(appTarget.name)")
-                        : (settings.desktopAIAutoSubmit
-                            ? L("Open \(appTarget.name), start chat & send", "打开 \(appTarget.name) 新开对话并发送")
-                            : L("Open \(appTarget.name) & paste into new chat", "打开 \(appTarget.name) 新开对话并填入")),
+                        : L("Open \(appTarget.name), start chat & send", "打开 \(appTarget.name) 新开对话并发送"),
                 symbolName: "arrow.up.forward.app",
                 trustBadge: .externalApp,
                 material: material,
@@ -2426,7 +2435,30 @@ public final class AppCoordinator: ObservableObject {
             ))
         }
 
+        for plugin in pluginStore.plugins where plugin.providesAI {
+            if payload.primaryKind == .image, !plugin.answersImages { continue }
+            routes.append(pluginRoute(plugin, material: material))
+        }
         return routes
+    }
+
+    /// A plugin's script or the program in its `command`, as an AI to send to.
+    private func pluginRoute(_ plugin: PluginDefinition, material: String, answer: String? = nil) -> AIRouteMenuItem {
+        let program = plugin.programName ?? plugin.execution.shortBadgeTitle
+        let opensTerminal = plugin.outputHandling == .terminal
+        var route = AIRouteMenuItem(
+            id: AIRouteMenuItem.pluginPrefix + plugin.id,
+            title: plugin.name,
+            subtitle: opensTerminal
+                ? L("Plugin · opens \(program) in Terminal", "插件 · 在终端中打开 \(program)")
+                : L("Plugin · runs \(program) on this Mac", "插件 · 在本机运行 \(program)"),
+            symbolName: "puzzlepiece.extension",
+            trustBadge: .plugin,
+            material: material,
+            answersHere: !opensTerminal
+        )
+        route.pluginAnswer = answer
+        return route
     }
 
     public func buildAIOperationMenu(for payload: CapturePayload, analysis: SmartContentAnalysis) -> AIOperationMenu {
@@ -2457,7 +2489,12 @@ public final class AppCoordinator: ObservableObject {
         let all = buildAIRouteMenuItems(for: payload)
         if let preferred = settings.defaultAIRoute(in: all) { return preferred }
         let preferredName: String
-        switch settings.preferredAIRoute {
+        switch settings.aiRoute {
+        case .plugin:
+            aiRouteUnavailableNote = pluginStore.plugin(id: settings.defaultPluginAI).map {
+                L("Your default AI \"\($0.name)\" does not take pictures. Pick another one from the AI menu.", "默认 AI「\($0.name)」不支持图片，请在 AI 菜单中选择其他 AI")
+            } ?? L("The plugin that was your default AI is not installed. Choose another AI in Settings.", "作为默认 AI 的插件未安装，请在设置中选择其他 AI")
+            return nil
         case .autoCLI:
             preferredName = L("AI CLI", "命令行 AI")
         case .directAPI:
@@ -2473,7 +2510,7 @@ public final class AppCoordinator: ObservableObject {
         case .desktopApp:
             preferredName = L("Desktop AI App", "桌面 AI 客户端")
         }
-        guard let fallback = all.first else { return nil }
+        guard let fallback = all.first(where: { !$0.isPlugin }) else { return nil }
         ToastHUDController.shared.show(
             message: L("\(preferredName) is unavailable; using \"\(fallback.title)\" this time", "\(preferredName) 当前不可用，本次改用「\(fallback.title)」"),
             symbol: "arrow.triangle.branch",
@@ -2511,7 +2548,7 @@ public final class AppCoordinator: ObservableObject {
         }
         if action.category == .folder {
             NativeFloatingMenuHelper.shared.presentEntries(action.children.map { child in
-                .init(title: child.title) { [weak self] in
+                .init(title: child.title, image: child.icon.menuImage) { [weak self] in
                     self?.executeAction(child, on: payload, isFromPersistentImageCard: isFromPersistentImageCard)
                 }
             })
@@ -2858,14 +2895,8 @@ public final class AppCoordinator: ObservableObject {
             return
 
         case "builtin.ask_ai":
-            if let suggested = action.children.first {
-                executeAction(suggested, on: payload, isFromPersistentImageCard: isFromPersistentImageCard)
-                return
-            }
-            // Bare text carries no instruction, so it goes into the preferred (or first) AI app's input box; other routes only as fallback.
-            let routes = buildAIRouteMenuItems(for: payload)
-            if let route = settings.desktopAIRoute(in: routes) ?? pickDefaultAIRoute(for: payload) {
-                executeAIRoute(route, on: payload, customPromptTemplate: nil)
+            if let route = pickDefaultAIRoute(for: payload) {
+                startAI(mainAIAction(for: payload), on: payload, with: route)
             } else {
                 ToastHUDController.shared.show(
                     message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Configure one in Settings › AI & Services › AI Connections.", "尚未启用可用 AI 通道，请在「设置 › AI 与服务 › AI 连接」中配置"),
@@ -2898,7 +2929,7 @@ public final class AppCoordinator: ObservableObject {
         if AIOperationMenu.rewriteIDs.contains(operation.id), let route = inPlaceRoute(for: payload) {
             rewriteInPlace(operation, on: payload, with: route)
         } else if let route = pickDefaultAIRoute(for: payload) {
-            executeAIRoute(route, on: payload, customPromptTemplate: operation.promptTemplate, customTitle: operation.displayTitle)
+            startAI(operation, on: payload, with: route)
         } else {
             ToastHUDController.shared.show(
                 message: aiRouteUnavailableNote ?? L("No AI channel enabled yet.", "尚未启用可用 AI 通道"),
@@ -3155,12 +3186,10 @@ public final class AppCoordinator: ObservableObject {
             )
             return
         }
-        executeAIRoute(
-            route,
-            on: payload,
-            customPromptTemplate: SentenceContext.prompt(term: word, sentence: sentence),
-            customTitle: L("Explain in Context", "句中解释")
-        )
+        startAI(CustomPromptAction(
+            title: L("Explain in Context", "句中解释"), symbolName: "", supportedKinds: [.text],
+            promptTemplate: SentenceContext.prompt(term: word, language: settings.answerLanguage)
+        ), on: payload, with: route)
     }
 
     public func repeatLastOCRRegion() {
@@ -3291,7 +3320,7 @@ public final class AppCoordinator: ObservableObject {
                 let target = TranslationServiceRouter.resolveEffectiveTarget(for: texts.joined(separator: "\n"), requestedTarget: .auto, pair: s.translationPair).target
                 let translations = try await ImageTranslation.translate(texts) { text in
                     try await TranslationServiceRouter.translate(
-                        text: text, targetLanguage: target, pair: s.translationPair, provider: s.activeTranslationProvider, preferredAIRoute: s.preferredAIRoute,
+                        text: text, targetLanguage: target, pair: s.translationPair, provider: s.activeTranslationProvider, preferredAIRoute: s.aiRoute,
                         cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
                     ).translatedText
                 }
@@ -3458,41 +3487,232 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
+    /// Collects what the plugin still needs from the user, then runs it.
     private func runInstalledPlugin(_ plugin: PluginDefinition, on payload: CapturePayload) {
-        switch plugin.execution {
-        case .openURL(let template):
-            if let url = PluginRunner.renderURLTemplate(template, text: payload.text ?? "") {
-                NSWorkspace.shared.open(url)
-            } else {
-                ToastHUDController.shared.show(message: L("Invalid URL template", "无效的 URL 模板"), symbol: "exclamationmark.triangle")
+        withOptions(of: plugin) { [weak self] in
+            guard let self, let question = plugin.question else {
+                self?.runInstalledPlugin(plugin, on: payload, answer: nil)
+                return
             }
-
-        case .aiPrompt(let template):
-            if let route = pickDefaultAIRoute(for: payload) {
-                executeAIRoute(route, on: payload, customPromptTemplate: template.replacingOccurrences(of: PluginParser.placeholder, with: "{{input}}"), customTitle: plugin.name)
+            if question.kind == .choice {
+                NativeFloatingMenuHelper.shared.presentEntries([.header(question.label)] + question.choices.map { choice in
+                    .init(title: choice.label) { [weak self] in self?.runInstalledPlugin(plugin, on: payload, answer: choice.value) }
+                })
             } else {
-                ToastHUDController.shared.show(
-                    message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Enable one in Settings first.", "还没有可用的 AI 通道，请先在设置中启用"),
-                    symbol: "exclamationmark.triangle.fill",
-                    tint: .orange
-                )
-            }
-
-        case .shell, .python, .appleScript, .javaScript:
-            Task { @MainActor in
-                do {
-                    let output = try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload)
-                    await self.handlePluginOutput(output, mode: plugin.outputHandling, pluginName: plugin.name, payload: payload)
-                } catch {
-                    ToastHUDController.shared.show(message: error.localizedDescription, symbol: "xmark.octagon.fill", duration: 3.5)
+                let session = AskQuestionSession(question: question.defaultValue, hint: question.label, canBeEmpty: question.isOptional)
+                self.presentAskPanel(for: payload, session: session) { [weak self] session in
+                    self?.runInstalledPlugin(plugin, on: payload, answer: session.trimmedQuestion)
                 }
             }
         }
     }
 
-    private func handlePluginOutput(_ output: String, mode: PluginOutputHandling, pluginName: String, payload: CapturePayload) async {
-        switch mode {
-        case .none:
+    /// Goes on once every required option of the plugin has a value, and asks for what is missing first.
+    private func withOptions(of plugin: PluginDefinition?, _ goOn: @escaping () -> Void) {
+        guard let plugin, let missing = pluginStore.missingOption(of: plugin) else { return goOn() }
+        ToastHUDController.shared.show(message: L("\"\(plugin.name)\" needs \(missing.label) first", "「\(plugin.name)」需要先填写\(missing.label)"), symbol: "slider.horizontal.3")
+        PluginOptionsWindowController.shared.present(plugin, onSaved: { [weak self] in self?.withOptions(of: plugin, goOn) })
+    }
+
+    private func runInstalledPlugin(_ plugin: PluginDefinition, on payload: CapturePayload, answer: String?) {
+        let inputs = pluginStore.inputs(for: plugin, answer: answer)
+        let values = inputs.values(for: plugin, payload: payload)
+        if let template = plugin.promptTemplate {
+            askWithPlugin(plugin, template: template, values: values, on: payload, answer: answer)
+            return
+        }
+        switch plugin.execution {
+        case .openURL(let template):
+            if let url = PluginRunner.renderURLTemplate(template, text: payload.text ?? "", values: values) {
+                NSWorkspace.shared.open(url)
+            } else {
+                ToastHUDController.shared.show(message: L("Invalid URL template", "无效的 URL 模板"), symbol: "exclamationmark.triangle")
+            }
+
+        case .aiPrompt:
+            break // has a `promptTemplate`
+
+        case .shell, .python, .appleScript, .javaScript:
+            guard plugin.permissions.contains(.ai) else { // the review window said what else it can reach
+                runScript(plugin, on: payload, inputs: inputs, sendsSecrets: false)
+                return
+            }
+            reviewSecrets(in: payload, recipient: L("your default AI", "你的默认 AI"), detail: plugin.name) { [weak self] reviewed, sendsSecrets in
+                self?.runScript(plugin, on: reviewed, inputs: inputs, sendsSecrets: sendsSecrets)
+            }
+        }
+    }
+
+    /// Runs a script for its result. It goes on after the bar is gone, so it always has something on screen that stops it.
+    private func runScript(_ plugin: PluginDefinition, on payload: CapturePayload, inputs: PluginInputs, sendsSecrets: Bool) {
+        let vm = StreamingSessionViewModel(channelTitle: plugin.name, trustBadge: .plugin, payload: payload)
+        vm.isOneShot = true
+        vm.answerer = plugin.name
+        let host = pluginHost(for: vm, sendsSecrets: sendsSecrets)
+        if plugin.outputHandling == .panel {
+            vm.runnerClosure = { _, onChunk in
+                _ = try await PluginRunner.run(plugin, payload: payload, inputs: inputs, host: host, onChunk: onChunk)
+            }
+            presentStreamingPanel(vm: vm, near: payload)
+            vm.startInitialPrompt("")
+            return
+        }
+        guard scriptRuns[plugin.id]?.vm.isStreaming != true else { // a double click must not do everything twice
+            ToastHUDController.shared.show(message: L("\"\(plugin.name)\" is still running", "「\(plugin.name)」还在运行"), symbol: "hourglass")
+            return
+        }
+        endScript(plugin.id)
+        scriptRuns[plugin.id] = (vm, nil)
+        var output = PluginRunner.Output()
+        vm.runnerClosure = { _, onChunk in output = try await PluginRunner.run(plugin, payload: payload, inputs: inputs, host: host, onChunk: onChunk) }
+        vm.onFinish = { [weak self, weak vm] in
+            guard let self, let vm else { return }
+            if let error = vm.errorMessage {
+                guard self.scriptRuns[plugin.id]?.strip == nil else { return } // stays on the strip, where a click shows all of it
+                self.endScript(plugin.id)
+                ToastHUDController.shared.show(message: error, symbol: "xmark.octagon.fill", duration: 3.5)
+                return
+            }
+            self.endScript(plugin.id)
+            if self.activeStreamingVM === vm, vm.latestAssistantResponse.isEmpty { self.dismissStreamingPanel() } // opened from the strip, and nothing to read
+            Task { await self.handlePluginOutput(output, of: plugin, payload: payload) }
+        }
+        vm.startInitialPrompt("")
+        // Most scripts are done by then, and nothing flashes up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak vm] in
+            guard let self, let vm, vm.isStreaming, self.scriptRuns[plugin.id]?.vm === vm else { return }
+            self.showScriptStrip(vm, pluginID: plugin.id)
+        }
+    }
+
+    private func showScriptStrip(_ vm: StreamingSessionViewModel, pluginID: String) {
+        let panel = FloatingTransientPanel(contentRect: .zero)
+        installResultView(in: panel, near: vm.payload) { _ in
+            RewriteStrip(vm: vm, settings: settings, cancelHelp: L("Stop", "停止"), onOpen: { [weak self] in
+                self?.scriptRuns[pluginID]?.strip?.orderOut(nil)
+                self?.scriptRuns[pluginID]?.strip = nil
+                self?.presentStreamingPanel(vm: vm, near: vm.payload)
+            }, onCancel: { [weak self] in
+                vm.stopStreaming()
+                self?.endScript(pluginID)
+            })
+        }
+        panel.orderFrontRegardless()
+        scriptRuns[pluginID]?.strip = panel
+    }
+
+    private func endScript(_ pluginID: String) {
+        scriptRuns.removeValue(forKey: pluginID)?.strip?.orderOut(nil)
+    }
+
+    /// Answers the `pop` command of a running script. `sendsSecrets`: the user saw that the selection holds some, and sends it as it is.
+    private func pluginHost(for vm: StreamingSessionViewModel, sendsSecrets: Bool) -> PluginHost {
+        var host = PluginHost()
+        host.status = { [weak vm] text in Task { @MainActor in vm?.activity = text } }
+        host.open = { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } }
+        host.ask = { [weak self, weak vm] prompt, image in
+            guard let self, let vm else { throw CancellationError() }
+            return try await self.answerPlugin(prompt, image: image, sendsSecrets: sendsSecrets, for: vm)
+        }
+        return host
+    }
+
+    /// `pop ask`: one answer from the AI that also rewrites text in place. Shown while it takes, unless the script says something itself.
+    func answerPlugin(_ prompt: String, image: Data?, sendsSecrets: Bool, for vm: StreamingSessionViewModel) async throws -> String {
+        let text = sendsSecrets ? prompt : await Task.detached { SensitiveImageDetector.maskSecrets(in: prompt).masked }.value
+        var asked = CapturePayload(source: image == nil ? .historyReplay : .brushLasso, text: text, anchorRectOnScreen: .zero, screenFrame: .zero)
+        if let image {
+            guard NSBitmapImageRep(data: image) != nil else { throw AgentSocketError(L("The picture cannot be read", "图片无法读取")) }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("PopAsk_\(UUID().uuidString)")
+            guard CaptureImageCodec.writeAtomicPrivateFile(image, to: file) else { throw AgentSocketError(L("The picture cannot be read", "图片无法读取")) }
+            asked.imageURL = file
+        }
+        defer { if let file = asked.imageURL { try? FileManager.default.removeItem(at: file) } }
+        guard let route = settings.inPlaceRoute(in: buildAIRouteMenuItems(for: asked)) else {
+            throw AgentSocketError(L(
+                "None of your AIs can answer this in the background. Connect a command-line AI or an API in Settings › AI & Services.",
+                "没有可在后台回答的 AI，请在「设置 › AI 与服务」中连接命令行 AI 或 API"
+            ))
+        }
+        let waiting = L("Asking \(route.title)…", "正在询问 \(route.title)…")
+        if vm.activity.isEmpty { vm.activity = waiting }
+        defer { if vm.activity == waiting { vm.activity = "" } }
+        let answer = ProviderStringCollector()
+        try await stream(text, about: asked, from: route) { answer.append($0) }
+        return answer.value
+    }
+
+    /// The default AI, when that is a plugin, for work without a window such as translation.
+    func askDefaultPluginAI(_ prompt: String, onChunk: @escaping @Sendable (String) -> Void) async throws {
+        let payload = CapturePayload(source: .historyReplay, text: prompt, anchorRectOnScreen: .zero, screenFrame: .zero)
+        guard let route = settings.defaultAIRoute(in: buildAIRouteMenuItems(for: payload)), route.answersHere else {
+            throw AgentSocketError(L("The plugin that is your default AI is not installed, or opens in Terminal. Choose another AI in Settings.", "作为默认 AI 的插件未安装，或只能在终端中打开，请在设置中选择其他 AI"))
+        }
+        try await stream(prompt, about: payload, from: route, onChunk: onChunk)
+    }
+
+    private func stream(_ prompt: String, about payload: CapturePayload, from route: AIRouteMenuItem, onChunk: @escaping @Sendable (String) -> Void) async throws {
+        let vm = StreamingSessionViewModel(channelTitle: "", trustBadge: .isolatedPureQA, payload: payload)
+        guard connect(vm, to: route, title: nil), let run = vm.runnerClosure else {
+            throw AgentSocketError(L("\"\(route.title)\" is unavailable", "「\(route.title)」当前不可用"))
+        }
+        try await run([("user", prompt)], onChunk)
+    }
+
+    /// Sends a plugin's prompt to the AI it names, or to the default one.
+    private func askWithPlugin(_ plugin: PluginDefinition, template: String, values: [String: String], on payload: CapturePayload, answer: String?) {
+        // The selection goes in last, after secrets were looked for, so nothing in it is ever read as a placeholder.
+        var prompt: String? = PluginTemplate.render(template, values.merging(["text": "{{input}}"]) { $1 })
+        if plugin.execution.isScriptSubprocess, payload.primaryKind == .image { prompt = nil } // the usual question about a screenshot
+        let canReplace = plugin.outputHandling == .replace && payload.isEditable && payload.originToken != nil && payload.primaryKind == .text
+        let route: AIRouteMenuItem?
+        if plugin.isScriptPlugin {
+            route = pluginRoute(plugin, material: AIRecipient.material(text: payload.text, hasImage: payload.imageURL != nil), answer: answer)
+            if prompt == nil { prompt = mainAIAction(for: payload).promptTemplate }
+        } else if let app = plugin.appBundleID {
+            route = desktopAppRoute(bundleID: app, for: payload)
+            guard route != nil else { return }
+        } else {
+            route = (canReplace ? inPlaceRoute(for: payload) : nil) ?? pickDefaultAIRoute(for: payload)
+        }
+        guard let route else {
+            ToastHUDController.shared.show(
+                message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Enable one in Settings first.", "还没有可用的 AI 通道，请先在设置中启用"),
+                symbol: "exclamationmark.triangle.fill",
+                tint: .orange
+            )
+            return
+        }
+        let action = CustomPromptAction(title: plugin.name, symbolName: "", supportedKinds: [.text], promptTemplate: prompt ?? "{{input}}")
+        if canReplace, route.answersHere {
+            rewriteInPlace(action, on: payload, with: route)
+        } else if answer != nil { // the user has just been asked
+            executeAIRoute(route, on: payload, customPromptTemplate: action.promptTemplate, customTitle: plugin.name)
+        } else {
+            startAI(action, on: payload, with: route)
+        }
+    }
+
+    /// Only an AI app the app knows how to fill in, or one the user added in Settings: the prompt is pasted and Return is
+    /// pressed, which in any other app could do anything. Nil after saying what is wrong.
+    private func desktopAppRoute(bundleID: String, for payload: CapturePayload) -> AIRouteMenuItem? {
+        let known = DesktopAppAIRunner.discoverTargets(customTargets: settings.customDesktopAITargets)
+            .first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+        guard let known, known.isInstalledLocally else {
+            ToastHUDController.shared.show(
+                message: known.map { L("\($0.name) is not installed on this Mac", "当前 Mac 未安装 \($0.name)") }
+                    ?? L("\(bundleID) is not one of your AI apps. Add it in Settings › AI & Services › AI first.", "\(bundleID) 不在你的 AI 应用中，请先在「设置 › AI 与服务 › AI 连接」中添加"),
+                symbol: "exclamationmark.triangle.fill", tint: .orange, duration: 3.5
+            )
+            return nil
+        }
+        return AIRouteMenuItem(id: "route.app.\(known.id)", title: known.name, subtitle: "", symbolName: "arrow.up.forward.app", trustBadge: .externalApp, isInstalledApp: true)
+    }
+
+    private func handlePluginOutput(_ result: PluginRunner.Output, of plugin: PluginDefinition, payload: CapturePayload) async {
+        let output = result.text, pluginName = plugin.name
+        switch plugin.outputHandling {
+        case .none, .terminal:
             ToastHUDController.shared.show(message: L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成"))
         case .copy:
             let pb = NSPasteboard.general
@@ -3511,54 +3731,117 @@ public final class AppCoordinator: ObservableObject {
             ToastHUDController.shared.show(message: msg)
         case .panel:
             presentStaticResultInStreamingPanel(title: pluginName, text: output, payload: payload)
+        case .ai:
+            guard !output.isEmpty else {
+                ToastHUDController.shared.show(message: L("\"\(pluginName)\" printed nothing to send", "「\(pluginName)」没有输出可发送的内容"), symbol: "exclamationmark.triangle")
+                return
+            }
+            // As the text, not the template: what a script prints is checked for secrets like a selection. Only that is sent.
+            var asked = payload
+            asked.text = output
+            asked.imageURL = nil
+            asked.originToken = nil
+            guard let route = pickDefaultAIRoute(for: asked) else {
+                ToastHUDController.shared.show(
+                    message: aiRouteUnavailableNote ?? L("No AI channel enabled yet. Enable one in Settings first.", "还没有可用的 AI 通道，请先在设置中启用"),
+                    symbol: "exclamationmark.triangle.fill", tint: .orange
+                )
+                return
+            }
+            guard !settings.sendsToAIDirectly else {
+                return executeAIRoute(route, on: asked, customPromptTemplate: "{{input}}", customTitle: pluginName)
+            }
+            // The script wrote the whole request, so all of it is in the field; nothing else goes along.
+            var alone = asked
+            alone.text = nil
+            presentAskPanel(for: payload, session: AskQuestionSession(
+                action: CustomPromptAction(title: pluginName, symbolName: "", supportedKinds: [.text], promptTemplate: output),
+                route: route, routes: buildAIRouteMenuItems(for: alone)
+            )) { [weak self] session in
+                guard let route = session.route else { return }
+                asked.text = session.trimmedQuestion
+                self?.executeAIRoute(route, on: asked, customPromptTemplate: "{{input}}", customTitle: pluginName)
+            }
+        case .image:
+            await presentPluginImage(result.image, of: plugin, payload: payload)
         }
+    }
+
+    /// Shows a picture a plugin made as a screenshot card, with everything a card can do.
+    private func presentPluginImage(_ data: Data?, of plugin: PluginDefinition, payload: CapturePayload) async {
+        let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+                  (1...16_384).contains(width), (1...16_384).contains(height) else { return nil } // a tiny file can claim a huge size
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }.value
+        guard let image, let url = await recentCaptures.saveCGImageInBackground(image, prefix: "plugin") else {
+            ToastHUDController.shared.show(message: L("\"\(plugin.name)\" did not create a readable picture", "「\(plugin.name)」生成的图片无法读取"), symbol: "exclamationmark.triangle.fill", tint: .orange)
+            return
+        }
+        let size = CGSize(width: image.width, height: image.height)
+        presentCapturedPayload(CapturePayload(
+            source: payload.source, imageURL: url, imageSize: size, sourceBundleID: payload.sourceBundleID, sourceAppName: payload.sourceAppName,
+            anchorRectOnScreen: payload.anchorRectOnScreen, screenFrame: payload.screenFrame
+        ), image: NSImage(cgImage: image, size: size))
     }
 
     // MARK: - AI Route Execution
 
+    /// Suspected keys / tokens / passwords never leave silently: mask (default) or send as is, by explicit choice.
+    private func reviewSecrets(in payload: CapturePayload, recipient: String, detail: String, then send: @escaping (_ reviewed: CapturePayload, _ sendsSecrets: Bool) -> Void) {
+        let (masked, count) = SensitiveImageDetector.maskSecrets(in: payload.text ?? "")
+        guard count > 0 else { return send(payload, false) }
+        let maskToken = SensitiveImageDetector.maskPlaceholder
+        NativeFloatingMenuHelper.shared.presentEntries([
+            .header(L("Selection contains \(count) suspected secret(s)", "选中内容含 \(count) 处疑似密钥或密码")),
+            .init(
+                title: L("Redact and Send", "遮盖后发送"),
+                subtitle: L("Replace with \(maskToken) and send to \(recipient)", "替换为 \(maskToken)，发给 \(recipient)"),
+                symbol: "eye.slash"
+            ) {
+                var safe = payload
+                safe.text = masked
+                safe.isEditable = false // an answer to the redacted text would write "\(maskToken)" over the user's secret
+                safe.originToken = nil
+                send(safe, false)
+            },
+            .init(title: L("Send Unmodified", "仍然原样发送"), subtitle: detail, symbol: "exclamationmark.triangle") { send(payload, true) }
+        ])
+    }
+
+    private func plugin(of route: AIRouteMenuItem) -> PluginDefinition? { route.pluginID.flatMap(pluginStore.plugin(id:)) }
+
     public func executeAIRoute(
         _ route: AIRouteMenuItem,
         on payload: CapturePayload,
-        customPromptTemplate: String?,
+        customPromptTemplate: String,
         customTitle: String? = nil,
         question: String? = nil,
+        submits: Bool = true, // false: only fills an AI app's input field, for the user to go on there
         secretsReviewed: Bool = false
     ) {
-        // Suspected keys / tokens / passwords never leave silently: mask (default) or send as is, by explicit choice.
-        if !secretsReviewed, let text = payload.text {
-            let (masked, count) = SensitiveImageDetector.maskSecrets(in: text)
-            if count > 0 {
-                let maskToken = SensitiveImageDetector.maskPlaceholder
-                NativeFloatingMenuHelper.shared.presentEntries([
-                    .header(L("Selection contains \(count) suspected secret(s)", "选中内容含 \(count) 处疑似密钥或密码")),
-                    .init(
-                        title: L("Redact and Send", "遮盖后发送"),
-                        subtitle: L("Replace with \(maskToken) and send to \(route.title)", "替换为 \(maskToken)，发给 \(route.title)"),
-                        symbol: "eye.slash"
-                    ) { [weak self] in
-                        var safe = payload
-                        safe.text = masked
-                        self?.executeAIRoute(route, on: safe, customPromptTemplate: customPromptTemplate, customTitle: customTitle, question: question, secretsReviewed: true)
-                    },
-                    .init(title: L("Send Unmodified", "仍然原样发送"), subtitle: route.subtitle, symbol: "exclamationmark.triangle") { [weak self] in
-                        self?.executeAIRoute(route, on: payload, customPromptTemplate: customPromptTemplate, customTitle: customTitle, question: question, secretsReviewed: true)
-                    }
-                ])
-                return
+        if !secretsReviewed {
+            reviewSecrets(in: payload, recipient: route.title, detail: route.subtitle) { [weak self] reviewed, _ in
+                self?.executeAIRoute(route, on: reviewed, customPromptTemplate: customPromptTemplate, customTitle: customTitle, question: question, submits: submits, secretsReviewed: true)
             }
+            return
+        }
+        if let plugin = plugin(of: route), pluginStore.missingOption(of: plugin) != nil {
+            withOptions(of: plugin) { [weak self] in
+                self?.executeAIRoute(route, on: payload, customPromptTemplate: customPromptTemplate, customTitle: customTitle, question: question, submits: submits, secretsReviewed: true)
+            }
+            return
         }
         let initialPrompt = composePrompt(payload: payload, template: customPromptTemplate)
 
         if route.id.hasPrefix("route.app.") {
             let targetID = String(route.id.dropFirst("route.app.".count))
             if let target = DesktopAppAIRunner.discoverTargets(customTargets: settings.customDesktopAITargets).first(where: { $0.id == targetID }) {
-                // 预设 Prompt 或开了「自动发送」：带指令新开对话直接发送；否则只把原文填进输入框
-                let autoSubmit = customPromptTemplate != nil || settings.desktopAIAutoSubmit
                 DesktopAppAIRunner.send(
-                    text: autoSubmit ? initialPrompt : (payload.text ?? ""),
-                    imageURL: payload.imageURL,
-                    autoSubmit: autoSubmit,
-                    to: target
+                    text: initialPrompt, imageURL: payload.imageURL,
+                    autoSubmit: submits, to: target
                 )
             }
             return
@@ -3579,28 +3862,56 @@ public final class AppCoordinator: ObservableObject {
             return
         }
 
+        if route.isPlugin, !route.answersHere {
+            openPluginInTerminal(route, prompt: initialPrompt, payload: payload)
+            return
+        }
+
         guard let vm = makeAISession(with: route, on: payload, template: customPromptTemplate, title: customTitle, question: question) else { return }
         presentStreamingPanel(vm: vm, near: payload)
         vm.startInitialPrompt(initialPrompt)
     }
 
     /// A conversation with an AI whose answers come back here, able to move to another AI later. Nil (and a hint) when that AI is gone.
-    private func makeAISession(with route: AIRouteMenuItem, on payload: CapturePayload, template: String?, title: String?, question: String? = nil) -> StreamingSessionViewModel? {
+    private func makeAISession(with route: AIRouteMenuItem, on payload: CapturePayload, template: String, title: String?, question: String? = nil) -> StreamingSessionViewModel? {
         let vm = StreamingSessionViewModel(channelTitle: "", trustBadge: .isolatedPureQA, payload: payload)
         vm.question = question
         guard connect(vm, to: route, title: title) else { return nil }
         vm.onSwitchRoute = { [weak self, weak vm] other in
             guard let self, let vm else { return }
             vm.stopStreaming()
-            // Another recipient is another decision about keys and passwords, so those go through the question again.
-            let hasSecrets = SensitiveImageDetector.maskSecrets(in: payload.text ?? "").count > 0
+            // Another recipient is another decision about keys and passwords, so with some of those it starts over and asks again.
+            let hasSecrets = SensitiveImageDetector.maskSecrets(in: vm.turns.map(\.text).joined(separator: "\n")).count > 0
             if other.answersHere, !hasSecrets {
-                if self.connect(vm, to: other, title: title) { vm.regenerate() }
+                self.withOptions(of: self.plugin(of: other)) { [weak self, weak vm] in
+                    if let self, let vm, self.connect(vm, to: other, title: title) { vm.regenerate() }
+                }
             } else {
                 self.executeAIRoute(other, on: payload, customPromptTemplate: template, customTitle: title, question: question)
             }
         }
         return vm
+    }
+
+    /// `output: terminal`, which the parser accepts only together with `permissions: full`.
+    private func openPluginInTerminal(_ route: AIRouteMenuItem, prompt: String, payload: CapturePayload) {
+        guard let plugin = plugin(of: route), plugin.hasFullAccess, let command = plugin.command else { return }
+        do {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PopAllInOneTerm_\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var imagePath: String?
+            if let png = try AIImageAttachment.read(payload.imageURL) {
+                let file = folder.appendingPathComponent("capture.png")
+                try png.write(to: file)
+                imagePath = file.path
+            }
+            let values = pluginStore.inputs(for: plugin, answer: route.pluginAnswer).values(for: plugin, payload: payload)
+            var words = try PluginCommand.arguments(command, values: values, prompt: prompt, imagePath: imagePath).words
+            words[0] = try PluginRunner.executable(words[0], for: plugin)
+            try CLIAIRunner.launchInTerminal(words: words, in: folder, preferredTerminalBundleID: settings.preferredTerminalBundleID)
+        } catch {
+            ToastHUDController.shared.show(message: error.localizedDescription, symbol: "exclamationmark.triangle")
+        }
     }
 
     private func connect(_ vm: StreamingSessionViewModel, to route: AIRouteMenuItem, title customTitle: String?) -> Bool {
@@ -3660,6 +3971,36 @@ public final class AppCoordinator: ObservableObject {
                     onChunk: onChunk
                 )
             }
+        } else if let plugin = plugin(of: route) {
+            let program = plugin.programName ?? plugin.name
+            let answer = route.pluginAnswer
+            vm.channelTitle = customTitle.map { "\($0) · \($0 == plugin.name ? program : plugin.name)" } ?? plugin.name
+            if vm.channelTitle == "\(plugin.name) · \(plugin.name)" { vm.channelTitle = plugin.name }
+            vm.answerer = program
+            vm.trustBadge = .plugin
+            let host = pluginHost(for: vm, sendsSecrets: false)
+            var conversation = PluginConversation()
+            vm.runnerClosure = { [weak self] messages, onChunk in
+                // Checked before every turn: a plugin deleted or changed meanwhile must not run on under an old approval.
+                let inputs: PluginInputs = try await MainActor.run {
+                    guard let self, self.pluginStore.plugin(id: plugin.id)?.rawSource == plugin.rawSource else {
+                        throw NSError(domain: "PopAllInOne.Plugin", code: 403, userInfo: [NSLocalizedDescriptionKey: L(
+                            "The plugin \"\(plugin.name)\" was changed or deleted. Start again to use the current version.",
+                            "插件「\(plugin.name)」已被修改或删除，请重新发起"
+                        )])
+                    }
+                    if let missing = self.pluginStore.missingOption(of: plugin) {
+                        throw AgentSocketError(L("\"\(plugin.name)\" needs \(missing.label). Fill it in under Settings › Plugins › Options.", "「\(plugin.name)」需要\(missing.label)，请在「设置 › 插件 › 选项」中填写"))
+                    }
+                    return self.pluginStore.inputs(for: plugin, answer: answer)
+                }
+                conversation.willAsk(messages.count)
+                _ = try await PluginRunner.run(
+                    plugin, payload: payload, inputs: inputs, prompt: Self.flattenConversationForCLI(messages), messages: messages,
+                    session: conversation.session, turn: conversation.turn, host: host, onChunk: onChunk
+                )
+                conversation.didAnswer(messages.count)
+            }
         } else {
             return false
         }
@@ -3673,6 +4014,10 @@ public final class AppCoordinator: ObservableObject {
         let original = payload.text ?? ""
         guard SensitiveImageDetector.maskSecrets(in: original).count == 0 else { // asks first, and a masked text must not be written back unseen
             executeAIRoute(route, on: payload, customPromptTemplate: prompt.promptTemplate, customTitle: prompt.displayTitle)
+            return
+        }
+        if let plugin = plugin(of: route), pluginStore.missingOption(of: plugin) != nil {
+            withOptions(of: plugin) { [weak self] in self?.rewriteInPlace(prompt, on: payload, with: route) }
             return
         }
         guard let vm = makeAISession(with: route, on: payload, template: prompt.promptTemplate, title: prompt.displayTitle) else { return }
@@ -3741,6 +4086,49 @@ public final class AppCoordinator: ObservableObject {
 
     private static let askRouteKey = "ask.route"
 
+    /// What the AI button does for this content; its label says the same.
+    func mainAIAction(for payload: CapturePayload) -> CustomPromptAction {
+        settings.aiOperation(AIOperationMenu.suggestedID(kind: payload.primaryKind))!
+    }
+
+    /// Every AI action goes through here. Its instruction is shown first, so that the user sees what will be asked and can change it.
+    private func startAI(_ action: CustomPromptAction, on payload: CapturePayload, with route: AIRouteMenuItem) {
+        guard !settings.sendsToAIDirectly else {
+            return executeAIRoute(route, on: payload, customPromptTemplate: action.promptTemplate, customTitle: action.displayTitle)
+        }
+        // A plugin's own program answers only that plugin's prompt, and only a listed action has others to switch to.
+        let isListed = settings.aiOperation(action.id) != nil
+        presentAskPanel(for: payload, session: AskQuestionSession(
+            action: action, actions: isListed ? offeredAIActions(for: payload) : [],
+            route: route, routes: route.isPlugin && !isListed ? [route] : buildAIRouteMenuItems(for: payload), about: payload
+        ), onSend: { [weak self] in self?.send($0, about: payload) })
+    }
+
+    /// An AI picked from the list, with nothing said yet about what it should do.
+    private func sendToAI(_ route: AIRouteMenuItem, about payload: CapturePayload) {
+        guard !settings.sendsToAIDirectly else { return startAI(mainAIAction(for: payload), on: payload, with: route) }
+        presentAskPanel(for: payload, session: AskQuestionSession(
+            actions: offeredAIActions(for: payload), route: route, routes: buildAIRouteMenuItems(for: payload), about: payload
+        ), onSend: { [weak self] in self?.send($0, about: payload) })
+    }
+
+    private func offeredAIActions(for payload: CapturePayload) -> [CustomPromptAction] {
+        let main = mainAIAction(for: payload)
+        let menu = buildAIOperationMenu(for: payload, analysis: payload.primaryKind == .text ? SmartContentDetector.analyze(text: payload.text) : SmartContentAnalysis())
+        let others = (menu.recommended + menu.common + menu.inPlace + menu.custom).filter { $0.id != main.id }.compactMap { settings.aiOperation($0.id) }
+        return [main] + others
+    }
+
+    private func send(_ session: AskQuestionSession, about payload: CapturePayload) {
+        guard let route = session.route else { return }
+        executeAIRoute(
+            route, on: payload, customPromptTemplate: session.template,
+            customTitle: session.action?.displayTitle,
+            question: session.isOwnWording && !session.trimmedQuestion.isEmpty ? session.trimmedQuestion : nil,
+            submits: !session.onlyFillsIn
+        )
+    }
+
     private func presentAskPanel(for payload: CapturePayload, draft: String = "") {
         dismissAskPanel()
         let routes = buildAIRouteMenuItems(for: payload)
@@ -3752,11 +4140,17 @@ public final class AppCoordinator: ObservableObject {
             SettingsWindowController.shared.open(tab: SettingsWindowController.providersTab, providerSubTab: .ai)
             return
         }
-        let session = AskQuestionSession(question: draft, route: route, routes: routes)
+        presentAskPanel(for: payload, session: AskQuestionSession(question: draft, actions: offeredAIActions(for: payload), route: route, routes: routes, about: payload)) { [weak self] in
+            self?.send($0, about: payload)
+        }
+    }
+
+    private func presentAskPanel(for payload: CapturePayload, session: AskQuestionSession, onSend: @escaping (AskQuestionSession) -> Void) {
+        dismissAskPanel()
         let send: () -> Void = { [weak self, weak session] in
-            guard let self, let session, !session.trimmedQuestion.isEmpty else { return }
+            guard let self, let session, session.canSend else { return }
             self.dismissAskPanel()
-            self.executeAIRoute(session.route, on: payload, customPromptTemplate: session.trimmedQuestion, question: session.trimmedQuestion)
+            onSend(session)
         }
         let panel = FloatingTransientPanel(contentRect: .zero)
         panel.onCloseRequest = { [weak self] in self?.dismissAskPanel() }
@@ -3779,13 +4173,20 @@ public final class AppCoordinator: ObservableObject {
         installResultView(in: panel, near: payload) { _ in
             AskQuestionPanel(session: session, settings: settings, onPickRoute: { [weak panel] route in
                 session.route = route
-                UserDefaults.standard.set(route.id, forKey: Self.askRouteKey)
+                if session.action == nil { UserDefaults.standard.set(route.id, forKey: Self.askRouteKey) }
                 panel?.makeKeyAndOrderFront(nil)
             }, onSend: send)
         }
         panel.makeKeyAndOrderFront(nil)
         // What was typed in the keyboard list may be pinyin letters: selected, so that typing on replaces it.
-        if !draft.isEmpty { DispatchQueue.main.async { [weak panel] in (panel?.firstResponder as? NSTextView)?.selectAll(nil) } }
+        // An action's instruction gets the cursor at its end.
+        let selects = session.action == nil
+        if !session.question.isEmpty {
+            DispatchQueue.main.async { [weak panel] in
+                guard let editor = panel?.firstResponder as? NSTextView else { return }
+                if selects { editor.selectAll(nil) } else { editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0)) }
+            }
+        }
     }
 
     private func dismissAskPanel() {
@@ -3935,26 +4336,13 @@ public final class AppCoordinator: ObservableObject {
         presentStreamingPanel(vm: vm, near: payload)
     }
 
-    private func composePrompt(payload: CapturePayload, template: String?) -> String {
+    func composePrompt(payload: CapturePayload, template: String) -> String {
         let content = payload.text ?? ""
-        if let template, !template.isEmpty {
-            if template.contains("{{input}}") || template.contains("{{text}}") {
-                return template
-                    .replacingOccurrences(of: "{{input}}", with: content)
-                    .replacingOccurrences(of: "{{text}}", with: content)
-            }
-            return content.isEmpty ? template : "\(template)\n\n\(content)"
+        if template.contains("{{input}}") || template.contains("{{text}}") {
+            // In one go, so that a selection with these words in it stays as it is.
+            return template.components(separatedBy: "{{input}}").map { $0.replacingOccurrences(of: "{{text}}", with: content) }.joined(separator: content)
         }
-        if payload.primaryKind == .image {
-            return L(
-                "Explain or extract the key information from this screenshot (format text or tables cleanly; if it shows code or an error, explain the cause and suggest a fix):",
-                "请解释或提取这张截图中的关键信息（若是文字或表格请整理为整洁格式，若是代码或报错请指出原因与修复建议）："
-            )
-        }
-        return L(
-            "Explain, summarize, or help me with the following content:\n\n\(content)",
-            "请帮我解释、总结或处理以下内容：\n\n\(content)"
-        )
+        return content.isEmpty ? template : "\(template)\n\n\(content)"
     }
 
     private static func flattenConversationForCLI(_ messages: [(role: String, text: String)]) -> String {
@@ -4165,10 +4553,15 @@ private final class FloatingPersistentPanel: CommandWClosablePanel {
 // MARK: - Default AI route (shared by the capsule and the 动作栏 settings)
 
 extension AppSettings {
+    /// What `preferredAIRoute` says, unless the user made a plugin the default.
+    public var aiRoute: PreferredAIDefaultRoute { defaultPluginAI.isEmpty ? preferredAIRoute : .plugin }
+
     /// The route these settings make the default among the available `routes`; nil when it is not among them.
     public func defaultAIRoute(in routes: [AIRouteMenuItem]) -> AIRouteMenuItem? {
         let activeAPI = routes.first { $0.id == "route.api.\(activeAPIProviderID)" }
-        switch preferredAIRoute {
+        switch aiRoute {
+        case .plugin:
+            return routes.first { $0.pluginID == defaultPluginAI }
         case .autoCLI:
             let firstCLI = cliConfigs.lazy.compactMap { cli in routes.first { $0.id == "route.cli.\(cli.id)" } }.first
             return firstCLI ?? activeAPI ?? desktopAIRoute(in: routes) // "first", not "only": an AI app alone is no fault to warn about
@@ -4180,27 +4573,31 @@ extension AppSettings {
     }
 
     func aiOperation(_ id: String) -> CustomPromptAction? {
-        AIOperationMenu.prompt(id: id, userPrompts: promptActions, overrides: aiPromptOverrides)
+        var action = AIOperationMenu.prompt(id: id, userPrompts: promptActions, overrides: aiPromptOverrides)
+        action?.promptTemplate.replace("{{language}}", with: answerLanguage)
+        return action
     }
 
     /// Who gets a typed question: the AI picked last time, else an AI app on this Mac (the user is signed in there), else what else there is.
     func askRoute(in routes: [AIRouteMenuItem], lastUsed: String?) -> AIRouteMenuItem? {
         if let last = routes.first(where: { $0.id == lastUsed }) { return last }
+        if aiRoute == .plugin { return defaultAIRoute(in: routes) }
         if let app = desktopAIRoute(in: routes), app.isInstalledApp { return app }
-        return defaultAIRoute(in: routes) ?? routes.first
+        return defaultAIRoute(in: routes) ?? routes.first { !$0.isPlugin }
     }
 
     /// The AI that rewrites a selection in place: the default one when its answer comes back here, else the first that does.
-    /// A chosen API that cannot be used is not swapped for another one: it may be the local model that keeps the text on this Mac.
+    /// A chosen API or plugin that cannot be used is not swapped for another one: it may be what keeps the text on this Mac.
+    /// A plugin is used only where the user picks it, or as the default they made it.
     func inPlaceRoute(in routes: [AIRouteMenuItem]) -> AIRouteMenuItem? {
         if let preferred = defaultAIRoute(in: routes), preferred.answersHere { return preferred }
-        return preferredAIRoute == .directAPI ? nil : routes.first { $0.answersHere && !isUnchosenLocalModel($0) }
+        return [.directAPI, .plugin].contains(aiRoute) ? nil : routes.first { $0.answersHere && !isUnchosenLocalModel($0) && !$0.isPlugin }
     }
 
     /// A local model needs no key, so it is on the list even when nothing runs there. Only the user can choose one.
     private func isUnchosenLocalModel(_ route: AIRouteMenuItem) -> Bool {
         guard let api = apiProviders.first(where: { "route.api.\($0.id)" == route.id }) else { return false }
-        return AppCoordinator.isLoopbackAddress(api.baseURL) && (preferredAIRoute != .directAPI || activeAPIProviderID != api.id)
+        return AppCoordinator.isLoopbackAddress(api.baseURL) && (aiRoute != .directAPI || activeAPIProviderID != api.id)
     }
 
     /// The AI app to hand content to: the one the user chose, else one that is on this Mac, else a website.
@@ -4211,6 +4608,7 @@ extension AppSettings {
     /// Makes one route the default. A CLI moves to the top of the list, so every「first enabled CLI」reader
     /// (capsule, AI translation) agrees; an API becomes the active provider; a desktop app is pinned.
     public func setDefaultAIRoute(_ routeID: String) {
+        defaultPluginAI = routeID.hasPrefix(AIRouteMenuItem.pluginPrefix) ? String(routeID.dropFirst(AIRouteMenuItem.pluginPrefix.count)) : ""
         if routeID.hasPrefix("route.cli.") {
             let id = String(routeID.dropFirst("route.cli.".count))
             var configs = cliConfigs

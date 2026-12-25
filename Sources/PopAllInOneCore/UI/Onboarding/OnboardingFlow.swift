@@ -26,6 +26,7 @@ public final class OnboardingWindowController {
         let host = NSHostingController(rootView: view)
         host.safeAreaRegions = [] // or the title bar's height is added again as an empty strip at the bottom
         win.contentViewController = host
+        win.setContentSize(OnboardingFlowView.size) // still zero here, and then `center` puts a corner in the middle
         return win
     }
 
@@ -89,7 +90,7 @@ struct OnboardingFlowView: View {
     var moment: Double?
     let onFinish: () -> Void
 
-    /// Who Ask AI goes to, once this Mac has been looked through.
+    /// Who AI actions go to, once this Mac has been looked through.
     @State private var ai: AIRouteMenuItem?
 
     var body: some View {
@@ -164,10 +165,10 @@ struct OnboardingFlowView: View {
             switch page {
             case .select:
                 title(L("Select text,", "选中文字，"), L("act on it", "直接处理"), on: page)
-                text(L("Select in any app and a bar appears where you let go. Copy, translate, search or ask AI from there.",
-                       "在任何 App 里划选，松手就弹出动作栏。复制、翻译、搜索、问 AI 都在上面。"), palette)
+                text(L("Select in any app and a bar appears where you let go. Copy, translate, search or have AI explain it from there.",
+                       "在任何 App 里划选，松手就弹出动作栏。复制、翻译、搜索、让 AI 解释，都在上面。"), palette)
                 if let ai {
-                    text(L("Ask AI goes to \(ai.title). You can change that in Settings › AI & Services.", "问 AI 会交给 \(ai.title)，可以在「设置 › AI 与服务」里换。"), palette, small: true)
+                    text(L("Explain and other AI actions go to \(ai.title). You can change that in Settings › AI & Services.", "解释等 AI 动作会交给 \(ai.title)，可以在「设置 › AI 与服务」里换。"), palette, small: true)
                 }
             case .brush:
                 title(L("Can’t select it?", "选不中的，"), L("Draw on it", "画一笔"), mark: .brush, on: page)

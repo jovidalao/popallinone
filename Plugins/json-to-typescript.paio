@@ -3,53 +3,48 @@ id: json-to-typescript
 name: JSON to TypeScript
 description: Turn a selected JSON sample into TypeScript interfaces
 author: PopAllInOne
-version: 1.0.0
+version: 1.1.0
 icon: kubai:braces
 when: json
 output: panel
 
---- python
-import json, os, re
+--- javascript
+const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
+const interfaces = []
 
-interfaces = []
+function pascal(name) {
+  const word = name.split(/[^A-Za-z0-9]+/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("")
+  return /^[A-Za-z]/.test(word) ? word : "Item" + word
+}
 
-def pascal(name):
-    text = "".join(p[:1].upper() + p[1:] for p in re.split(r"[^A-Za-z0-9]+", name) if p)
-    return text if text[:1].isalpha() else "Item" + text
+function merge(values, name) {
+  const objects = values.filter(value => value && typeof value === "object" && !Array.isArray(value))
+  const lists = values.filter(Array.isArray)
+  const kinds = new Set()
+  if (objects.length) kinds.add(declare(objects, name))
+  if (lists.length) {
+    const inner = lists.some(list => list.length) ? merge(lists.flat(), name.replace(/s$/, "")) : "unknown"
+    kinds.add(inner.includes(" | ") ? `(${inner})[]` : `${inner}[]`)
+  }
+  for (const value of values) if (value === null || typeof value !== "object") kinds.add(value === null ? "null" : typeof value)
+  return [...kinds].join(" | ")
+}
 
-def merge(values, name):
-    objects = [v for v in values if isinstance(v, dict)]
-    lists = [v for v in values if isinstance(v, list)]
-    kinds = []
-    if objects:
-        kinds.append(declare(objects, name))
-    if lists:
-        inner = merge([item for v in lists for item in v], name[:-1] if name.endswith("s") else name) if any(lists) else "unknown"
-        kinds.append(f"({inner})[]" if " | " in inner else f"{inner}[]")
-    for v in values:
-        kind = ("boolean" if isinstance(v, bool) else "number" if isinstance(v, (int, float))
-                else "string" if isinstance(v, str) else "null" if v is None else None)
-        if kind and kind not in kinds:
-            kinds.append(kind)
-    return " | ".join(kinds)
+function declare(objects, name) {
+  const base = pascal(name)
+  let title = base
+  for (let n = 2; interfaces.some(entry => entry.title === title); n++) title = base + n
+  const entry = { title, fields: [] }
+  interfaces.push(entry)
+  for (const key of new Set(objects.flatMap(Object.keys))) {
+    const values = objects.filter(object => Object.hasOwn(object, key)).map(object => object[key])
+    const label = /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)
+    entry.fields.push(`  ${label}${values.length === objects.length ? "" : "?"}: ${merge(values, key)};`)
+  }
+  return title
+}
 
-def declare(objects, name):
-    base = name = pascal(name)
-    n = 2
-    while any(title == name for title, _ in interfaces):
-        name, n = f"{base}{n}", n + 1
-    slot = len(interfaces)
-    interfaces.append((name, []))
-    fields = []
-    for key in dict.fromkeys(k for o in objects for k in o):
-        values = [o[key] for o in objects if key in o]
-        label = key if re.match(r"^[A-Za-z_$][\w$]*$", key) else json.dumps(key, ensure_ascii=False)
-        fields.append(f"  {label}{'' if len(values) == len(objects) else '?'}: {merge(values, key)};")
-    interfaces[slot] = (name, fields)
-    return name
-
-root = merge([json.loads(os.environ["POP_TEXT"])], "Root")
-code = "\n\n".join(f"export interface {name} {{\n" + "\n".join(fields) + "\n}" for name, fields in interfaces)
-if not interfaces or root != "Root":
-    code = (code + "\n\n" if code else "") + f"export type Data = {root};"
-print(f"```ts\n{code}\n```")
+const root = merge([JSON.parse(text)], "Root")
+const code = interfaces.map(({ title, fields }) => `export interface ${title} {\n${fields.join("\n")}\n}`)
+if (root !== "Root") code.push(`export type Data = ${root};`)
+"```ts\n" + code.join("\n\n") + "\n```"

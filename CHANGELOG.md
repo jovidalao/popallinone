@@ -2,6 +2,35 @@
 
 All notable changes to PopAllInOne. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.0
+
+- **AI actions that say what they do**: the AI button now reads Explain, or Explain Image on a screenshot, instead of Ask AI. Summarize, Draft Reply, Polish and the others are in its menu.
+- **Edit before sending**: an AI action first shows its prompt, what goes along and which AI answers. Change it, switch to another action, or press Return. Rewriting in place still runs at once. You can turn this off in Settings › AI & Services › AI Connections.
+- **Better prompts, answers in your language**: the built-in prompts are rewritten to be short and clear. Explanations and summaries come in your language, and rewrites keep the language of the text. Prompts you changed yourself stay as they are.
+- **Publish a plugin**: choose Publish to the Directory in a plugin's menu, and the submission page opens with its source filled in.
+- **Plugins that use AI on your Mac**: a plugin can send its prompt to a program such as Ollama, Codex or Gemini CLI, or to a desktop AI app. The answer streams into the usual panel.
+- **Any way to an AI**: a script in shell, Python, AppleScript or JavaScript can answer prompts and joins your AI choices, with streaming and follow-up questions.
+- **Plugins are written by AI**: copy the instructions into any AI, paste its answer, test it and install. The instructions are in English; the AI still talks to you in your language. The form for writing plugins by hand is gone.
+- **Icons for plugins**: a built-in icon, the icon of an app, or a drawing of its own as an SVG.
+- **Options and questions**: a plugin can have settings, such as a model or an API key kept in the Keychain, and can ask you something before it runs.
+- **More results**: a plugin can pass what it found to your AI, or make a picture that opens as a screenshot card. Panels fill while a script is still running, and Stop ends it.
+- **Plugins can use your AI and open pages**: a script can ask your default AI a question, open a web page and say what it is doing. Each needs its own permission, and there is a limit per run.
+- **A plugin as your default AI**: choose it in the plugin's menu, and it answers wherever your AI is asked. PopAllInOne never picks one by itself.
+- **Progress for plugins without a panel**: a small strip shows what a longer script is doing, with a button to stop it.
+- **Narrower permissions**: a plugin can ask for one program on this Mac by its port, or for a single folder to read or to change, instead of the whole network or all your files. It can never change folders that hold programs, or the well-known settings that make another program run commands.
+- **Only in the apps you name**: a plugin can limit its button to certain apps.
+- **Mistakes are explained**: a plugin file with a mistake is refused with the line and the reason, and an update shows which lines changed.
+- **AI agents test before they save**: a connected agent such as Claude Code can check a plugin and try it in the sandbox. If the plugin needs files or the network, you are asked first.
+- **Official plugins without Python**: they now run on every Mac as it is, and Minify JSON leaves long decimals alone.
+- **Plugin docs on the website**: rewritten, with tables to look things up, complete examples, and a Markdown version that an AI can read from its address.
+- **Windows open where you look**: the welcome guide and the plugin review window now open in the middle of the screen, and the review window always shows its buttons, however much there is to read.
+
+Security fixes for plugins, also relevant if you use 1.2.0:
+
+- A script that ignores a selection of more than 64 KB no longer ends the app, and output of more than 1 MB is refused instead of replacing your text with a part of it.
+- A plugin without permissions could change files that other programs keep in the shared temporary folder. That folder is now closed.
+- A plugin file that another program adds or changes, even a reviewed one, is no longer loaded until you have seen its source and approved it.
+
 ## 1.2.0
 
 First public release. PopAllInOne is now free and open source under GPL-3.0.

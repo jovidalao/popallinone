@@ -17,6 +17,47 @@ enum PopSourceAppIcon {
     }
 }
 
+/// Drawings from plugin files. AppKit draws SVG itself, sharp at any size.
+@MainActor
+enum PopSVGIcon {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(for svg: String) -> NSImage? {
+        if let hit = cache[svg] { return hit }
+        guard let image = NSImage(data: Data(svg.utf8)), image.isValid else { return nil }
+        // Without colors of its own it takes the color of its surroundings, like every other icon.
+        image.isTemplate = !PluginIcon.hasOwnColors(svg)
+        cache[svg] = image
+        return image
+    }
+}
+
+extension ActionIcon {
+    @MainActor private static var menuImages: [String: NSImage] = [:]
+
+    /// For native menus, which cannot hold a SwiftUI icon. Nil for SF Symbols and letters: menus draw the first by name.
+    @MainActor var menuImage: NSImage? {
+        func sized(_ image: NSImage?) -> NSImage? {
+            guard let copy = image?.copy() as? NSImage else { return nil }
+            copy.size = NSSize(width: 16, height: 16)
+            return copy
+        }
+        switch self {
+        case .app(let id): return sized(PopSourceAppIcon.image(for: id)) ?? ActionIcon.kubai("puzzle").menuImage
+        case .svg(let svg): return sized(PopSVGIcon.image(for: svg))
+        case .kubai(let name):
+            if let hit = Self.menuImages[name] { return hit }
+            let renderer = ImageRenderer(content: PopIconView(name, size: 16))
+            renderer.scale = 2
+            let image = renderer.nsImage
+            image?.isTemplate = true
+            Self.menuImages[name] = image
+            return image
+        case .sfSymbol, .textBadge: return nil
+        }
+    }
+}
+
 /// The packaged icon includes a macOS inset. Keep its visible tile in the slot (28 pt in headers).
 struct PopAppIcon: View {
     var side: CGFloat = 28
@@ -391,6 +432,21 @@ public struct PopActionIconView: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+        case .app(let id):
+            if let image = PopSourceAppIcon.image(for: id) {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                    .frame(width: size + 4, height: size + 4) // app icons have an inset of their own
+            } else {
+                PopIconView("puzzle", size: size, color: color)
+            }
+        case .svg(let svg):
+            if let image = PopSVGIcon.image(for: svg) {
+                Image(nsImage: image).renderingMode(image.isTemplate ? .template : .original).resizable().interpolation(.high).scaledToFit()
+                    .foregroundStyle(color)
+                    .frame(width: size, height: size)
+            } else {
+                PopIconView("puzzle", size: size, color: color)
+            }
         }
     }
 }

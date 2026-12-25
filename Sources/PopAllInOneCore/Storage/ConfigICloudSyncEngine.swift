@@ -39,6 +39,7 @@ public struct SyncedAIConfig: ThreeWaySyncMergeable, @unchecked Sendable {
     public var aiPromptOverrides: [String: String]
     public var enabledDesktopAIAppBundleIDs: [String]
     public var customDesktopAITargets: [CustomDesktopAITargetConfig]
+    /// `sendsToAIDirectly`. Keeps the name from 1.2.0, which cannot read a config without it.
     public var desktopAIAutoSubmit: Bool
     public var magpieRemovedByUser: Bool
     public var preferredTerminalBundleID: String
@@ -53,7 +54,7 @@ public struct SyncedAIConfig: ThreeWaySyncMergeable, @unchecked Sendable {
         self.aiPromptOverrides = data.aiPromptOverrides
         self.enabledDesktopAIAppBundleIDs = Array(Set(data.enabledDesktopAIAppBundleIDs)).sorted()
         self.customDesktopAITargets = data.customDesktopAITargets
-        self.desktopAIAutoSubmit = data.desktopAIAutoSubmit
+        self.desktopAIAutoSubmit = data.sendsToAIDirectly
         self.magpieRemovedByUser = data.magpieRemovedByUser
         self.preferredTerminalBundleID = data.preferredTerminalBundleID
         self.cliConfigs = data.cliConfigs
@@ -2463,7 +2464,7 @@ extension AppSettings {
                 self.aiPromptOverrides = ai.promptOverrides
                 self.enabledDesktopAIAppBundleIDs = ai.enabledDesktopApps
                 self.customDesktopAITargets = ai.customDesktopTargets
-                self.desktopAIAutoSubmit = ai.desktopAutoSubmit
+                self.sendsToAIDirectly = ai.desktopAutoSubmit
                 self.magpieRemovedByUser = ai.magpieRemoved
                 self.preferredTerminalBundleID = ai.terminalBundleID
                 self.cliConfigs = ai.clis

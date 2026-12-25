@@ -6,6 +6,14 @@ import Foundation
 /// official host, must carry the official signature, and still goes through the review window.
 public enum PluginDirectory {
     public static let pageURL = URL(string: "https://popallin.one/plugins")!
+    public static var guideURL: URL { URL(string: L("https://popallin.one/plugins/guide", "https://popallin.one/zh/plugins/guide"))! }
+
+    /// The submit page with `source` filled in. It travels in the fragment, which a browser does not send to the server.
+    static func submitURL(source: String) -> URL {
+        let packed = Data(source.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return URL(string: L("https://popallin.one/plugins/submit", "https://popallin.one/zh/plugins/submit") + "#source=" + packed)!
+    }
 
     public enum InstallError: LocalizedError, Equatable {
         case invalidID

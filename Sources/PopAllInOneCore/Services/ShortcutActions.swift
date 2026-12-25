@@ -13,7 +13,7 @@ public enum ShortcutActions {
             throw NoteIntegrationError.executionFailed(L("No translation engine selected", "尚未选择翻译引擎"))
         }
         return try await TranslationServiceRouter.translate(
-            text: text, targetLanguage: .auto, pair: s.translationPair, provider: engine, preferredAIRoute: s.preferredAIRoute,
+            text: text, targetLanguage: .auto, pair: s.translationPair, provider: engine, preferredAIRoute: s.aiRoute,
             cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
         ).translatedText
     }
@@ -23,7 +23,7 @@ public enum ShortcutActions {
         let answer = ProviderStringCollector()
         try await TranslationServiceRouter.runPreferredAI(
             prompt: [request, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n"),
-            route: s.preferredAIRoute, cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
+            route: s.aiRoute, cliConfigs: s.cliConfigs, apiProviders: s.apiProviders, activeAPIProviderID: s.activeAPIProviderID
         ) { answer.append($0) }
         return answer.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }

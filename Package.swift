@@ -77,7 +77,7 @@ let package = Package(
         // Bundled in Contents/MacOS: the MCP server / command line other AI agents run (DEVELOPMENT.md 3.7).
         .executableTarget(
             name: "popagent",
-            dependencies: ["PopAllInOneAgentWire"],
+            dependencies: ["PopAllInOneAgentWire", "PopAllInOnePluginKit"],
             path: "Sources/PopAgentTool"
         ),
         // Vision runner. Only the helper below runs Vision (DEVELOPMENT.md 3.4).

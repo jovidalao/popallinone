@@ -146,7 +146,7 @@ final class PopAllInOneTests: XCTestCase {
 
     func testPluginParserAllowsDeclarativeAndBlocksScriptFromSelectionInstall() throws {
         let declarativeSnippet = """
-        # popallinone-plugin
+        # popclip
         name: GitHub 搜索
         icon: symbol:magnifyingglass
         inputs: text
@@ -188,7 +188,7 @@ final class PopAllInOneTests: XCTestCase {
 
         // Script plugin MUST be blocked from direct select-to-install!
         let dangerousScriptSnippet = """
-        # popallinone-plugin
+        # popclip
         name: 危险脚本测试
         inputs: text
         shell: |
@@ -205,7 +205,7 @@ final class PopAllInOneTests: XCTestCase {
 
     func testSubprocessPluginTimeoutProtection() async throws {
         let infiniteScript = """
-        # popallinone-plugin
+        # popclip
         name: 超时测试
         inputs: text
         shell: |
@@ -220,7 +220,7 @@ final class PopAllInOneTests: XCTestCase {
         )
         let start = Date()
         do {
-            _ = try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: payload, timeoutSeconds: 0.35)
+            _ = try await PluginRunner.run(plugin, payload: payload, timeout: 0.35).text
             XCTFail("Expected timeout error")
         } catch let err as NSError {
             let elapsed = Date().timeIntervalSince(start)
@@ -872,8 +872,8 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(vm.turns.last(where: { $0.role == "assistant" })?.text, expectedOrdered, "Coalesced stream chunks must preserve strict order and flush completely before completion")
 
         // 5. PluginReviewWindowController sequential review queue + red close-button advancement (Codex P1-3)
-        let p1 = try PluginParser.parseForSelectionInstall("# popallinone-plugin\nname: ReviewOne\naction: open_url\nurl: https://example.com/?q={{text}}")
-        let p2 = try PluginParser.parseForSelectionInstall("# popallinone-plugin\nname: ReviewTwo\naction: open_url\nurl: https://example.com/?q={{text}}")
+        let p1 = try PluginParser.parseForSelectionInstall("# popclip\nname: ReviewOne\naction: open_url\nurl: https://example.com/?q={{text}}")
+        let p2 = try PluginParser.parseForSelectionInstall("# popclip\nname: ReviewTwo\naction: open_url\nurl: https://example.com/?q={{text}}")
         var declinedFirst = false
         var declinedSecond = false
         PluginReviewWindowController.shared.presentReview(for: p1, onDeclined: { declinedFirst = true })
@@ -1218,7 +1218,7 @@ final class PopAllInOneTests: XCTestCase {
         let baseTextActions: [ActionDescriptor] = [
             ActionDescriptor(id: "builtin.copy", title: "复制", icon: .sfSymbol("doc.on.doc"), category: .builtin, supportedKinds: [.text]),
             ActionDescriptor(id: "builtin.translate", title: "翻译", icon: .sfSymbol("character.bubble"), category: .builtin, supportedKinds: [.text]),
-            ActionDescriptor(id: "builtin.ask_ai", title: "发给 AI", icon: .sfSymbol("sparkles"), category: .aiMenu, supportedKinds: [.text], hasSubmenu: true),
+            ActionDescriptor(id: "builtin.ask_ai", title: "解释", icon: .sfSymbol("sparkles"), category: .aiMenu, supportedKinds: [.text], hasSubmenu: true),
             ActionDescriptor(id: "builtin.search", title: "搜索", icon: .sfSymbol("magnifyingglass"), category: .searchMenu, supportedKinds: [.text], hasSubmenu: true),
             ActionDescriptor(id: "builtin.text_transform", title: "文本变换", icon: .sfSymbol("textformat"), category: .textTransformMenu, supportedKinds: [.text], hasSubmenu: true),
             ActionDescriptor(id: "builtin.share", title: "系统分享", icon: .sfSymbol("square.and.arrow.up"), category: .builtin, supportedKinds: [.text])
@@ -1579,7 +1579,7 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(urlActions[2].id, "special.open_url", "Principle 2: localhost:3000 must surface Open URL in Smart Slot")
         XCTAssertEqual(colorActions[2].id, "special.color", "Principle 2: #HEX color must surface Color Swatch in Smart Slot")
         XCTAssertEqual(mathActions[2].id, "special.math", "Principle 2: Math expression must surface result in Smart Slot")
-        XCTAssertEqual(errActions[3].title, L("Explain", "解释说明"), "Principle 2: Code/error text relabels the AI button itself with the content-picked operation")
+        XCTAssertEqual(Set([plainActions, urlActions, errActions, wordActions, editablePanguActions].map { $0[3].title }), [L("Explain", "解释")], "the AI button always says what it does, and always the same")
         XCTAssertEqual(errActions[3].children.map(\.id), ["ai.explain"], "the AI button runs exactly what its label says")
         XCTAssertFalse(errActions.contains { $0.id == "ai.explain" }, "the suggestion is not shown twice")
         XCTAssertEqual(cmdActions[2].id, "special.copy_clean_command", "Principle 2: `$ cmd` must surface Clean Command Copy in Smart Slot")
@@ -2338,7 +2338,7 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(SentenceContext.sentence(containing: "charge", in: text), "Please charge the battery tonight.")
         XCTAssertNil(SentenceContext.sentence(containing: "charge", in: "charge"), "A bare word keeps the system dictionary")
         XCTAssertNil(SentenceContext.sentence(containing: "missing", in: text))
-        XCTAssertTrue(SentenceContext.prompt(term: "charge", sentence: "The bank will charge a fee.").contains("The bank will charge a fee."))
+        XCTAssertTrue(SentenceContext.prompt(term: "charge a fee", language: "English").contains("charge a fee"))
     }
 
 }

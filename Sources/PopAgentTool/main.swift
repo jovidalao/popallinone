@@ -1,8 +1,10 @@
 import Foundation
 import PopAllInOneAgentWire
+import PopAllInOnePluginKit
 
 // `popagent mcp` is a stdio MCP server; `popagent <tool> key=value …` is the same tools for agents that only have a shell.
 // It holds no data and decides nothing: every call goes to the running app, which checks the user's switches.
+// Only `plugin_test` then goes on here (PluginTest.swift).
 
 /// Not `Bundle.main.executableURL`: inside the .app that is the main app, not this helper.
 let helperPath: String = {
@@ -19,7 +21,8 @@ func perform(_ name: String, _ arguments: [String: String], client: String) -> A
     }
     if let problem = tool.problem(with: arguments) { return AgentReply(text: problem, isError: true) }
     do {
-        return try AgentSocket.call(AgentRequest(tool: name, arguments: arguments, client: client), path: socketPath)
+        let reply = try AgentSocket.call(AgentRequest(tool: name, arguments: arguments, client: client), path: socketPath)
+        return name == "plugin_test" && !reply.isError ? try PluginTest.run(arguments, note: reply.text) : reply
     } catch {
         return AgentReply(text: error.localizedDescription, isError: true)
     }
@@ -49,6 +52,7 @@ final class MCPServer: @unchecked Sendable {
         }
         // stdin closed: the client is gone. Give calls already sent a moment to flush, then exit.
         _ = calls.wait(timeout: .now() + 2)
+        PluginTest.stop()
     }
 
     private func handle(id: Any, method: String, params: [String: Any]) {
@@ -85,7 +89,10 @@ final class MCPServer: @unchecked Sendable {
             let tools = AgentTool.all.map { tool -> [String: Any] in
                 [
                     "name": tool.name, "title": tool.title, "description": tool.description, "inputSchema": tool.inputSchema,
-                    "annotations": ["readOnlyHint": tool.isReadOnly, "destructiveHint": tool.name == "plugin_delete", "openWorldHint": false]
+                    "annotations": [
+                        "readOnlyHint": tool.isReadOnly, "destructiveHint": ["plugin_delete", "plugin_test"].contains(tool.name),
+                        "openWorldHint": tool.name == "plugin_test" // whatever the plugin does
+                    ]
                 ]
             }
             succeed(id, ["tools": tools, "ttlMs": 300_000, "cacheScope": "public"])
@@ -118,7 +125,7 @@ final class MCPServer: @unchecked Sendable {
         case let number as NSNumber:
             return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
         case is NSNull: return nil
-        default: return "\(value)"
+        default: return (try? JSONSerialization.data(withJSONObject: value)).map { String(decoding: $0, as: UTF8.self) }
         }
     }
 
@@ -196,6 +203,18 @@ func runCommand(_ name: String, _ rest: [String]) -> Int32 {
         print(L("Image: \(file)", "图片：\(file)"))
     }
     return 0
+}
+
+/// A plugin that is being tested has a process group of its own, so it would outlive this program.
+let endings = [SIGINT, SIGTERM, SIGHUP].map { number in
+    signal(number) { _ in } // not SIG_IGN, which programs started from here would inherit
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+    source.setEventHandler {
+        PluginTest.stop()
+        exit(128 + number)
+    }
+    source.resume()
+    return source
 }
 
 setvbuf(stdout, nil, _IONBF, 0)

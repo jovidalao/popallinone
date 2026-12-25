@@ -109,7 +109,7 @@ struct AgentSetup: Sendable {
             return """
             ---
             name: \(Self.name)
-            description: Get the text or screenshot the user just selected or captured on their Mac, or ask them to circle part of the screen. 读取用户在 Mac 上刚划选的文字、刚截的图，或请用户圈出一块屏幕（用户说「我刚选的」「刚才那张图」「看一下我屏幕上的」时使用）。也能查看、新增、修改和删除 PopAllInOne 插件（plugins）。
+            description: Get the text or screenshot the user just selected or captured on their Mac, or ask them to circle part of the screen. 读取用户在 Mac 上刚划选的文字、刚截的图，或请用户圈出一块屏幕（用户说「我刚选的」「刚才那张图」「看一下我屏幕上的」时使用）。也能查看、编写、试跑、修改和删除 PopAllInOne 插件（plugins）。
             ---
 
             \(Self.marker)

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-// MARK: - Tab 3: Plugins (install or create -> installed list -> studio sheet)
+// MARK: - Tab 3: Plugins (install, or have an AI make one -> installed list -> source sheet)
 
 struct PluginWorkshopTab: View {
     @Environment(\.colorScheme) private var scheme
@@ -12,9 +12,7 @@ struct PluginWorkshopTab: View {
     @ObservedObject private var updates = PluginUpdates.shared
 
     @State private var searchQuery: String = ""
-    @State private var studioSession: PluginStudioSession?
-    @State private var isShowingGuide = false
-    @State private var showExamples = false
+    @State private var sourceSession: PluginSourceSession?
     @State private var isDropTargeted = false
 
     private var visiblePlugins: [PluginDefinition] {
@@ -33,10 +31,13 @@ struct PluginWorkshopTab: View {
             PopPageHeader(title: L("Plugins", "插件"), subtitle: L("Add actions for selected text and screenshots.", "为选中文字和截图添加动作。"))
 
             installPanel(palette: palette)
+            creationSection(palette: palette)
+            if !pluginStore.unreadableFiles.isEmpty {
+                unreadableSection(palette: palette)
+            }
             if !pluginStore.plugins.isEmpty {
                 installedSection(palette: palette)
             }
-            developerSection(palette: palette)
 
             PopSettingsGroup {
                 PopSettingsRow(
@@ -49,11 +50,8 @@ struct PluginWorkshopTab: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDroppedFileProviders)
-        .sheet(item: $studioSession) { session in
-            PluginStudioSheet(session: session, onDismiss: { studioSession = nil })
-        }
-        .sheet(isPresented: $isShowingGuide) {
-            PluginGuideSheet(onDismiss: { isShowingGuide = false })
+        .sheet(item: $sourceSession) { session in
+            PluginSourceSheet(session: session, onDismiss: { sourceSession = nil })
         }
         .onAppear {
             consumePreloadedDraftIfNeeded()
@@ -62,12 +60,12 @@ struct PluginWorkshopTab: View {
         .onChange(of: controller.preloadedPluginDraft) { _, _ in consumePreloadedDraftIfNeeded() }
     }
 
-    // MARK: - Installation and local development resources
+    // MARK: - Install or create
 
     private func installPanel(palette: PopPalette) -> some View {
         PopSettingsGroup {
             HStack(spacing: 12) {
-                iconTile("kubai:download", color: .popAccent, palette: palette)
+                iconTile(.kubai("download"), color: .popAccent, palette: palette)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(isDropTargeted ? L("Drop to Review", "松开以审查插件") : L("Install Plugin", "安装插件"))
                         .font(.system(size: 14, weight: .semibold))
@@ -94,43 +92,33 @@ struct PluginWorkshopTab: View {
         }
     }
 
-    private func developerSection(palette: PopPalette) -> some View {
-        PopSettingsGroup(L("Plugin Development", "插件开发")) {
-            resourceRow("book", L("Developer Guide", "开发文档"),
-                        L("File format, triggers, actions, and permissions", "文件格式、触发条件、执行动作与权限"),
-                        palette: palette) { isShowingGuide = true }
-            rowDivider(palette)
-            resourceRow("square.stack", L("Examples", "示例插件"),
-                        L("Open a working example in the editor", "在编辑器中查看和修改示例"),
-                        expanded: showExamples, palette: palette) { showExamples.toggle() }
-            if showExamples {
-                ForEach(PluginPackageIO.starterTemplates) { template in
-                    rowDivider(palette)
-                    Button { openStudio(code: template.source) } label: {
-                        HStack(spacing: 10) {
-                            iconTile("kubai:\(template.iconKey)", color: palette.primaryText, palette: palette)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(template.title).font(.system(size: 13, weight: .medium))
-                                Text(template.subtitle).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
-                            }
-                            Spacer()
-                            PopIconView("chevron-right", size: 12, color: palette.secondaryText)
-                        }
-                        .padding(.leading, 60).padding(.trailing, 16).padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PopTactileButtonStyle(pressedScale: 0.99))
-                }
+    private func creationSection(palette: PopPalette) -> some View {
+        PopSettingsGroup(L("Make a Plugin with AI", "让 AI 做插件")) {
+            resourceRow("sparkles", L("Copy Instructions for Your AI", "复制说明给 AI"),
+                        L("Paste them into any AI, then say what the plugin should do", "粘贴给任意 AI，再说出你想要的功能"),
+                        palette: palette) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(PluginDeveloperGuide.instructionsForAI(), forType: .string)
+                ToastHUDController.shared.show(message: L("Copied. Paste it into an AI and say what you want.", "已复制。粘贴给 AI，再说出你想要的功能"))
             }
             rowDivider(palette)
-            resourceRow("square.and.pencil", L("Blank Plugin", "空白插件"),
-                        L("Start with a form or write .paio source", "使用表单或直接编写 .paio 源码"),
-                        palette: palette) { openStudio(code: PluginStudioSession.blankSource) }
+            resourceRow("doc.on.clipboard", L("Paste the AI's Answer", "粘贴 AI 的回答"),
+                        L("Test the plugin and see what it can access, then install it", "先测试并查看它能访问什么，再安装"),
+                        palette: palette) {
+                if let source = pluginOnClipboard() { openSource(source) }
+            }
+            rowDivider(palette)
+            resourceRow("terminal", L("Let an AI Agent Do It All", "交给 AI 助手全程完成"),
+                        L("Claude Code, Codex and others can add and change plugins; you approve each one", "接入 Claude Code、Codex 等后可直接新增和修改插件，每次由你确认"),
+                        palette: palette) { controller.selectedTab = SettingsWindowController.agentsTab }
+            rowDivider(palette)
+            resourceRow("book", L("Developer Guide", "开发文档"),
+                        L("On popallin.one: everything a plugin can do, with complete examples", "在官网查看插件的全部能力与完整示例"),
+                        palette: palette) { NSWorkspace.shared.open(PluginDirectory.guideURL) }
         }
     }
 
-    private func resourceRow(_ symbol: String, _ title: String, _ detail: String,
-                             expanded: Bool? = nil, palette: PopPalette, action: @escaping () -> Void) -> some View {
+    private func resourceRow(_ symbol: String, _ title: String, _ detail: String, palette: PopPalette, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
@@ -142,17 +130,53 @@ struct PluginWorkshopTab: View {
                     Text(detail).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
                 }
                 Spacer()
-                PopIconView(expanded == true ? "chevron-down" : "chevron-right", size: 12, color: palette.secondaryText)
+                PopIconView("chevron-right", size: 12, color: palette.secondaryText)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(PopTactileButtonStyle(pressedScale: 0.99))
-        .accessibilityValue(expanded.map { $0 ? L("Expanded", "已展开") : L("Collapsed", "已收起") } ?? "")
     }
 
     // MARK: - Installed
+
+    private func unreadableSection(palette: PopPalette) -> some View {
+        PopSettingsGroup(L("Not Loaded (\(pluginStore.unreadableFiles.count))", "未加载 \(pluginStore.unreadableFiles.count) 个")) {
+            ForEach(Array(pluginStore.unreadableFiles.enumerated()), id: \.element.name) { index, file in
+                let url = pluginStore.fileURL(named: file.name)
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14)).foregroundStyle(.orange)
+                        .frame(width: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(file.name).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.primaryText)
+                        Text(file.reason).font(.system(size: 12)).foregroundStyle(palette.secondaryText)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 10)
+                    if let plugin = file.plugin {
+                        Button(L("Review…", "审核…")) { PluginReviewWindowController.shared.presentReview(for: plugin, source: .file(name: file.name, isDownloaded: false)) }
+                            .buttonStyle(PopSecondaryButtonStyle())
+                            .controlSize(.small)
+                    } else if let source = try? String(contentsOf: url, encoding: .utf8) {
+                        Button(L("Repair…", "修复…")) { openSource(source) }
+                            .buttonStyle(PopSecondaryButtonStyle())
+                            .controlSize(.small)
+                            .help(L("Shows the source, which you can hand to an AI", "查看源码，可复制给 AI 修改"))
+                    }
+                    Button(L("Show in Finder", "在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                if index < pluginStore.unreadableFiles.count - 1 { rowDivider(palette) }
+            }
+        }
+    }
 
     private func installedSection(palette: PopPalette) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -187,7 +211,7 @@ struct PluginWorkshopTab: View {
         let isEnabled = !settings.disabledActionIDs.contains(plugin.actionID)
         let notice = updates.notice(for: plugin)
         return HStack(spacing: 12) {
-            iconTile(plugin.iconRaw, color: isEnabled ? palette.primaryText : palette.mutedText, palette: palette)
+            iconTile(plugin.actionIcon, color: isEnabled ? palette.primaryText : palette.mutedText, palette: palette)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -201,9 +225,10 @@ struct PluginWorkshopTab: View {
                             .accessibilityLabel(L("Officially Reviewed", "官方已签名审核"))
                     }
                     if plugin.isScriptPlugin {
-                        PopStatusPill(plugin.hasFullAccess ? L("Full Access", "完全访问") : L("Script", "脚本"), tone: plugin.hasFullAccess ? .warning : .neutral)
+                        PopStatusPill(plugin.hasFullAccess ? L("Full Access", "完全访问") : plugin.command != nil ? L("Local Program", "本机程序") : L("Script", "脚本"), tone: plugin.hasFullAccess ? .warning : .neutral)
                             .help(plugin.capabilities.map(\.text).joined(separator: "\n"))
                     }
+                    if settings.defaultPluginAI == plugin.id { PopStatusPill(L("Default AI", "默认 AI"), tone: .accent) }
                 }
                 if case .removed(let reason) = notice {
                     Text(L("Taken down from the directory", "已从插件商店下架") + (reason.isEmpty ? "" : L(": ", "：") + reason))
@@ -227,13 +252,26 @@ struct PluginWorkshopTab: View {
                         .controlSize(.small)
                         .help(L("Shows the new source and permissions before anything changes", "更新前会先显示新版源码与权限"))
                 }
-                Button(L("Edit", "编辑")) { openStudio(code: plugin.rawSource, editing: plugin.id) }
+                if !plugin.options.isEmpty {
+                    Button(L("Options", "选项")) { PluginOptionsWindowController.shared.present(plugin) }
+                        .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
+                        .font(.system(size: 12, weight: .medium))
+                        .accessibilityLabel(L("Options for \(plugin.name)", "「\(plugin.name)」的选项"))
+                }
+                Button(L("Edit", "编辑")) { openSource(plugin.rawSource, editing: plugin.id) }
                     .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
                     .font(.system(size: 12, weight: .medium))
                     .accessibilityLabel(L("Edit \(plugin.name)", "编辑 \(plugin.name)"))
 
                 Menu {
-                    Button(L("Test…", "测试…")) { openStudio(code: plugin.rawSource, editing: plugin.id, runTest: true) }
+                    Button(L("Test…", "测试…")) { openSource(plugin.rawSource, editing: plugin.id, runTest: true) }
+                    if !plugin.isOfficiallyReviewed {
+                        Button(L("Publish to the Directory…", "发布到插件商店…")) {
+                            guard PluginLinter.issues(in: plugin.rawSource).contains(where: { $0.severity == .error }) else { return publishPlugin(plugin.rawSource) }
+                            openSource(plugin.rawSource, editing: plugin.id) // lists what is missing, and has the button too
+                            ToastHUDController.shared.show(message: L("A few details are missing. An AI can add them: Copy for AI to Change.", "发布前还缺几项信息，可点「复制给 AI 修改」让 AI 补上"), symbol: "list.bullet", duration: 3.5)
+                        }
+                    }
                     Button(L("Export…", "导出…")) { exportPluginFile(plugin) }
                     Button(L("Copy Source", "复制源码")) {
                         NSPasteboard.general.clearContents()
@@ -241,6 +279,12 @@ struct PluginWorkshopTab: View {
                         ToastHUDController.shared.show(message: L("Copied source for \"\(plugin.name)\"", "已复制「\(plugin.name)」的源码"))
                     }
                     Divider()
+                    if plugin.providesAI {
+                        let isDefault = settings.defaultPluginAI == plugin.id
+                        Button(isDefault ? L("Stop Using as Default AI", "不再作为默认 AI") : L("Use as Default AI", "设为默认 AI")) {
+                            settings.defaultPluginAI = isDefault ? "" : plugin.id
+                        }
+                    }
                     Button(L("Reorder on Action Bar", "调整动作栏顺序")) { controller.selectedTab = SettingsWindowController.actionsTab }
                     Button(L("Show in Finder", "在访达中显示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([pluginStore.fileURL(for: plugin.id)])
@@ -258,7 +302,7 @@ struct PluginWorkshopTab: View {
                 .buttonStyle(PopTactileButtonStyle())
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help(L("More actions: test, export, or delete", "更多操作：测试、导出或删除"))
+                .help(L("More actions: test, publish, export, or delete", "更多操作：测试、发布、导出或删除"))
                 .accessibilityLabel(L("More actions for \(plugin.name)", "\(plugin.name) 的更多操作"))
 
                 Toggle(L("Enable \(plugin.name)", "启用 \(plugin.name)"), isOn: Binding(
@@ -281,8 +325,8 @@ struct PluginWorkshopTab: View {
         .padding(.vertical, 10)
     }
 
-    private func iconTile(_ raw: String, color: Color, palette: PopPalette) -> some View {
-        PopActionIconView(raw: raw, size: 15, color: color)
+    private func iconTile(_ icon: ActionIcon, color: Color, palette: PopPalette) -> some View {
+        PopActionIconView(icon, size: 15, color: color)
             .frame(width: 32, height: 32)
             .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
             .overlay(
@@ -300,21 +344,11 @@ struct PluginWorkshopTab: View {
     private func consumePreloadedDraftIfNeeded() {
         guard let draft = controller.preloadedPluginDraft else { return }
         controller.preloadedPluginDraft = nil
-        openStudio(code: draft, mode: .source)
+        openSource(draft)
     }
 
-    private func openStudio(
-        code: String,
-        editing pluginID: String? = nil,
-        mode: PluginStudioMode = .visual,
-        runTest: Bool = false
-    ) {
-        studioSession = PluginStudioSession(
-            editingPluginID: pluginID,
-            initialCode: PluginSignature.stripped(code),
-            initialMode: mode,
-            autoFocusTest: runTest
-        )
+    private func openSource(_ code: String, editing pluginID: String? = nil, runTest: Bool = false) {
+        sourceSession = PluginSourceSession(editingPluginID: pluginID, code: PluginSignature.stripped(code), runsTest: runTest)
     }
 
     private func pickPluginFiles() {
@@ -362,7 +396,9 @@ extension PluginStore {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = client.map { L("\($0) wants to delete plugin \"\(plugin.name)\"", "\($0) 请求删除插件「\(plugin.name)」") } ?? L("Delete plugin \"\(plugin.name)\"?", "删除插件「\(plugin.name)」？")
+        let isDefaultAI = settings.defaultPluginAI == plugin.id
         alert.informativeText = L("The plugin file will be removed from this Mac and its button will disappear from the Action Bar.", "插件文件将从本机移除，动作栏中的对应按钮也会一并移除。")
+            + (isDefaultAI ? "\n" + L("It is also your default AI. Afterwards this applies again: \(settings.preferredAIRoute.title).", "它也是你的默认 AI，删除后恢复为「\(settings.preferredAIRoute.title)」。") : "")
         alert.addButton(withTitle: L("Delete", "删除"))
         alert.addButton(withTitle: L("Cancel", "取消"))
         if client != nil {
@@ -373,10 +409,24 @@ extension PluginStore {
         }
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         deletePlugin(id: plugin.id)
+        if isDefaultAI { settings.defaultPluginAI = "" }
         settings.disabledActionIDs.remove(plugin.actionID)
         settings.actionOrder.removeAll { $0 == plugin.actionID }
         ToastHUDController.shared.show(message: L("Deleted \"\(plugin.name)\"", "已删除「\(plugin.name)」"))
     }
+}
+
+/// The plugin in the text on the clipboard, or nil after saying that there is none. One with mistakes is still returned.
+@MainActor
+private func pluginOnClipboard() -> String? {
+    let source = PluginParser.source(inReply: NSPasteboard.general.string(forType: .string) ?? "")
+    do {
+        _ = try PluginParser.parse(source)
+    } catch PluginParseError.missingHeaderMarker {
+        ToastHUDController.shared.show(message: L("There is no plugin on the clipboard. Copy the AI's whole answer first.", "剪贴板中没有插件，请先复制 AI 的完整回答"), symbol: "exclamationmark.triangle")
+        return nil
+    } catch {}
+    return PluginSignature.stripped(source)
 }
 
 @MainActor
@@ -394,69 +444,23 @@ private func exportPluginFile(_ plugin: PluginDefinition) {
     }
 }
 
-// MARK: - Developer Guide Sheet
-
-struct PluginGuideSheet: View {
-    @State private var destination: Int?
-    private let sections = PluginDeveloperGuide.markdown.components(separatedBy: "\n## ")
-
-    @Environment(\.colorScheme) private var scheme
-    let onDismiss: () -> Void
-
-    var body: some View {
-        let palette = PopPalette(colorScheme: scheme)
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(L("Plugin Developer Guide", "插件开发文档"))
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(palette.primaryText)
-                Spacer()
-                Menu(L("Contents", "目录")) {
-                    ForEach(sections.indices, id: \.self) { index in
-                        Button(index == 0 ? L("Overview", "概览") : String(sections[index].prefix { !$0.isNewline }).replacingOccurrences(of: "`", with: "")) {
-                            destination = index
-                        }
-                    }
-                }
-                .fixedSize()
-                Button(L("Copy Guide", "复制文档")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(PluginDeveloperGuide.markdown, forType: .string)
-                    ToastHUDController.shared.show(message: L("Guide copied", "已复制开发文档"))
-                }
-                .buttonStyle(PopSecondaryButtonStyle())
-                .controlSize(.small)
-                Button(L("Close", "关闭"), action: onDismiss)
-                    .buttonStyle(PopSecondaryButtonStyle())
-                    .controlSize(.small)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 13)
-            .background(palette.cardSurface)
-            Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        ForEach(sections.indices, id: \.self) { index in
-                            MarkdownBlockView(text: index == 0 ? sections[index] : "## " + sections[index],
-                                              foregroundColor: palette.primaryText)
-                                .equatable()
-                                .id(index)
-                        }
-                    }
-                    .padding(24)
-                }
-                .onChange(of: destination) { _, index in
-                    guard let index else { return }
-                    proxy.scrollTo(index, anchor: .top)
-                    destination = nil
-                }
-            }
-            .background(palette.windowCanvas)
-        }
-        .frame(width: 700, height: 610)
+/// Hands the source to the directory's submit page, where the user signs in, sees it checked and submits it.
+@MainActor
+private func publishPlugin(_ source: String) {
+    let source = PluginSignature.stripped(source)
+    if SensitiveImageDetector.maskSecrets(in: source).count > 0 {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("This plugin seems to contain a key or password", "这个插件里似乎有密钥或密码")
+        alert.informativeText = L("Everyone can read a published plugin. Have an AI turn the key into an option instead: each user then enters their own, and it stays in the Keychain.", "发布后任何人都能看到源码。建议让 AI 把密钥改成选项，由每位用户自己填写，并保存在钥匙串中。")
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        alert.addButton(withTitle: L("Publish Anyway", "仍然发布"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
     }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(source, forType: .string)
+    NSWorkspace.shared.open(PluginDirectory.submitURL(source: source))
+    ToastHUDController.shared.show(message: L("Check it on the page, then submit. The source is on the clipboard too.", "请在网页上确认后提交。源码也已复制，网页没有自动填入时可直接粘贴"), symbol: "square.and.arrow.up", duration: 4)
 }
 
 private final class LockedURLCollector: @unchecked Sendable {
@@ -476,180 +480,43 @@ private final class LockedURLCollector: @unchecked Sendable {
     }
 }
 
-// MARK: - Plugin Studio Sheet (Visual Builder + Raw Source + Playground)
+// MARK: - Plugin Source Sheet (what an AI wrote: read, test, hand back or save)
 
-private enum PluginStudioMode: String, CaseIterable {
-    case visual
-    case source
-
-    var title: String {
-        switch self {
-        case .visual: return L("Form", "表单")
-        case .source: return L("Code", "代码")
-        }
-    }
-}
-
-private enum PluginActionKindOption: String, CaseIterable, Identifiable {
-    case openURL
-    case aiPrompt
-    case shell
-    case python
-    case appleScript
-    case javaScript
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .openURL: return L("Open Web URL", "打开网页链接")
-        case .aiPrompt: return L("Ask AI", "发送给 AI")
-        case .shell: return L("Run Shell Script", "运行 Shell 脚本")
-        case .python: return L("Run Python Script", "运行 Python 脚本")
-        case .appleScript: return L("Run AppleScript", "运行 AppleScript")
-        case .javaScript: return L("Run JavaScript (JXA)", "运行 JavaScript (JXA)")
-        }
-    }
-
-    var isScript: Bool {
-        switch self {
-        case .openURL, .aiPrompt: return false
-        case .shell, .python, .appleScript, .javaScript: return true
-        }
-    }
-
-    var envHint: String {
-        switch self {
-        case .shell: return L("Read text: $POP_TEXT or stdin · Read image path: $POP_IMAGE_PATH or $1", "读取文本：$POP_TEXT 或 stdin；读取截图路径：$POP_IMAGE_PATH 或 $1")
-        case .python: return L("Read text: os.environ.get(\"POP_TEXT\") · Read image path: os.environ.get(\"POP_IMAGE_PATH\")", "读取文本：os.environ.get(\"POP_TEXT\")；读取截图路径：os.environ.get(\"POP_IMAGE_PATH\")")
-        case .appleScript: return L("Read input via `on run argv` or `system attribute \"POP_TEXT\"`", "通过 on run argv 或 system attribute \"POP_TEXT\" 获取输入内容")
-        case .javaScript: return L("Read POP_TEXT and POP_IMAGE_PATH via $.NSProcessInfo.processInfo.environment", "通过 $.NSProcessInfo.processInfo.environment 获取 POP_TEXT 与 POP_IMAGE_PATH")
-        case .openURL, .aiPrompt: return ""
-        }
-    }
-}
-
-private struct PluginStudioSession: Identifiable {
+private struct PluginSourceSession: Identifiable {
     let id = UUID()
     let editingPluginID: String?
-    let initialCode: String
-    let initialMode: PluginStudioMode
-    let autoFocusTest: Bool
-
-    static let blankSource = "\(PluginParser.header)\nname: \nicon: kubai:puzzle\nwhen: text\n\n--- open\n"
+    let code: String
+    let runsTest: Bool
 }
 
-private struct PluginStudioSheet: View {
+private struct PluginSourceSheet: View {
     @Environment(\.colorScheme) private var scheme
-    let session: PluginStudioSession
+    let session: PluginSourceSession
     let onDismiss: () -> Void
 
-    @State private var mode: PluginStudioMode
     @State private var editorCode: String
-
-    // Structured Visual Builder State
-    @State private var pluginID: String = ""
-    @State private var name: String = ""
-    @State private var summary: String = ""
-    @State private var author: String = ""
-    @State private var version: String = ""
-    @State private var homepage: String = ""
-    @State private var minAppVersion: String = ""
-    @State private var iconRaw: String = "kubai:puzzle"
-    @State private var actionKind: PluginActionKindOption = .openURL
-    @State private var urlTemplate: String = ""
-    @State private var promptOrScriptBody: String = ""
-    @State private var supportsText: Bool = true
-    @State private var supportsImage: Bool = false
-    @State private var requiresEditable: Bool = false
-    @State private var outputHandling: PluginOutputHandling = .toast
-    @State private var permissions: Set<PluginPermission> = []
-    @State private var matchRegex: String = ""
-    @State private var contentTypes: Set<PluginContentType> = []
-
-    // Disclosures
-    @State private var showAdvancedTrigger: Bool = false
-    @State private var showPackageMeta: Bool = false
-
-    // Playground Test State
-    @State private var showPlayground: Bool
+    @State private var showPlayground = true
+    @State private var testKind = PayloadKind.text
     @State private var testInputText: String = L("PopAllInOne Plugin Test", "PopAllInOne 插件测试")
     @State private var testImageURL: URL?
+    /// Entered here for a version that is not installed. Kept once the user approves it, else gone with this sheet.
+    @State private var draftOptions: [String: String] = [:]
+    /// Shows what a script says while it runs.
+    @StateObject private var testStatus = StreamingSessionViewModel(channelTitle: "", trustBadge: .plugin, payload: ActionEditorSummary.probePayload)
     @State private var testOutputMessage: String = ""
     @State private var testPreviewURL: URL?
-    @State private var isRunningTest: Bool = false
+    @State private var testOutputImage: NSImage?
+    @State private var testTask: Task<Void, Never>?
+    private var isRunningTest: Bool { testTask != nil }
 
-    @State private var copiedSource = false
-    @State private var isShowingGuide = false
-    @State private var modeSwitchNotice: String?
-
-    private static let curatedIcons: [String] = [
-        "search", "globe", "sparkles", "code", "languages", "bookmark",
-        "terminal", "wand", "zap", "file-code", "braces", "package",
-        "image", "ruler", "link", "send"
-    ]
-
-    init(session: PluginStudioSession, onDismiss: @escaping () -> Void) {
+    init(session: PluginSourceSession, onDismiss: @escaping () -> Void) {
         self.session = session
         self.onDismiss = onDismiss
-        _mode = State(initialValue: session.initialMode)
-        _editorCode = State(initialValue: session.initialCode)
-        _showPlayground = State(initialValue: session.autoFocusTest)
-
-        if let parsed = try? PluginParser.parse(session.initialCode) {
-            let resolvedID = (session.editingPluginID != nil || !parsed.id.hasPrefix("ext_")) ? parsed.id : ""
-            _pluginID = State(initialValue: resolvedID)
-            _name = State(initialValue: parsed.name)
-            _summary = State(initialValue: parsed.summary ?? "")
-            _author = State(initialValue: parsed.author ?? "")
-            _version = State(initialValue: parsed.version ?? "")
-            _homepage = State(initialValue: parsed.homepage ?? "")
-            _minAppVersion = State(initialValue: parsed.minAppVersion ?? "")
-            _iconRaw = State(initialValue: parsed.iconRaw)
-            _supportsText = State(initialValue: parsed.supportedKinds.contains(.text))
-            _supportsImage = State(initialValue: parsed.supportedKinds.contains(.image))
-            _requiresEditable = State(initialValue: parsed.requiresEditable)
-            _outputHandling = State(initialValue: parsed.outputHandling)
-            _permissions = State(initialValue: Set(parsed.permissions))
-            _matchRegex = State(initialValue: parsed.matchRegex ?? "")
-            _contentTypes = State(initialValue: Set(parsed.contentTypes))
-            _showAdvancedTrigger = State(initialValue: parsed.requiresEditable || parsed.isContentSpecific)
-            _showPackageMeta = State(initialValue:
-                !(parsed.author ?? "").isEmpty
-                || !(parsed.version ?? "").isEmpty
-                || !(parsed.homepage ?? "").isEmpty
-                || !(parsed.minAppVersion ?? "").isEmpty
-            )
-            switch parsed.execution {
-            case .openURL(let tpl):
-                _actionKind = State(initialValue: .openURL)
-                _urlTemplate = State(initialValue: tpl)
-            case .aiPrompt(let tpl):
-                _actionKind = State(initialValue: .aiPrompt)
-                _promptOrScriptBody = State(initialValue: tpl)
-            case .shell(let script):
-                _actionKind = State(initialValue: .shell)
-                _promptOrScriptBody = State(initialValue: script)
-            case .python(let script):
-                _actionKind = State(initialValue: .python)
-                _promptOrScriptBody = State(initialValue: script)
-            case .appleScript(let script):
-                _actionKind = State(initialValue: .appleScript)
-                _promptOrScriptBody = State(initialValue: script)
-            case .javaScript(let script):
-                _actionKind = State(initialValue: .javaScript)
-                _promptOrScriptBody = State(initialValue: script)
-            }
-        }
+        _editorCode = State(initialValue: session.code)
     }
 
     private var parsedResult: Result<PluginDefinition, Error> {
         Result { try PluginParser.parse(editorCode) }
-    }
-
-    private var contentTypesTitle: String {
-        guard supportsText, !contentTypes.isEmpty else { return L("Any Text", "任意文本") }
-        return PluginContentType.allCases.filter(contentTypes.contains).map(\.title).joined(separator: L(", ", "、"))
     }
 
     private var parsedPlugin: PluginDefinition? {
@@ -660,493 +527,117 @@ private struct PluginStudioSheet: View {
         let palette = PopPalette(colorScheme: scheme)
 
         VStack(spacing: 0) {
-            // Top Sheet Header + Live Capsule Preview + Mode Switch
             sheetHeader(palette: palette)
-
             Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-
-            // Main Editor Canvas
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let modeSwitchNotice {
-                        inlineNotice(modeSwitchNotice, tint: .orange)
-                    }
-
-                    if mode == .visual {
-                        visualBuilderForm(palette: palette)
-                    } else {
-                        sourceCodeEditor(palette: palette)
-                    }
-                }
-                .padding(20)
+                sourceEditor(palette: palette).padding(20)
             }
             .background(palette.windowCanvas)
-
             Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-
-            // Playground Test Bar + Output
             playgroundDock(palette: palette)
-
             Rectangle().fill(palette.subtleDivider).frame(height: 0.7)
-
-            // Bottom Action Bar
             sheetFooter(palette: palette)
         }
         .frame(width: 700, height: 610)
         .onAppear {
-            if session.autoFocusTest {
-                runPlaygroundTest()
-            }
+            if session.runsTest { runPlaygroundTest() }
         }
-        .sheet(isPresented: $isShowingGuide) {
-            PluginGuideSheet(onDismiss: { isShowingGuide = false })
+        .onDisappear {
+            testTask?.cancel()
+            if let plugin = parsedPlugin, !isInstalled(plugin) { PluginStore.shared.forget(testCopy(of: plugin)) }
         }
     }
 
-    // MARK: - Header
-
     private func sheetHeader(palette: PopPalette) -> some View {
-        let previewName = parsedPlugin?.name ?? (name.isEmpty ? L("Untitled Plugin", "未命名插件") : name)
-        let previewIcon = parsedPlugin?.iconRaw ?? iconRaw
-
-        return HStack(spacing: 12) {
-            // Live Capsule Button Preview
-            HStack(spacing: 6) {
-                PopActionIconView(raw: previewIcon, size: 15, color: palette.primaryText)
-                    .frame(width: 28, height: 28)
-                    .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous)
-                            .strokeBorder(palette.hairlineBorder, lineWidth: 0.8)
-                    )
-                    .help(L("Action Bar button preview: \(previewName)", "动作栏按钮预览：\(previewName)"))
-            }
-
+        HStack(spacing: 12) {
+            PopActionIconView(parsedPlugin?.actionIcon ?? .kubai("puzzle"), size: 15, color: palette.primaryText)
+                .frame(width: 32, height: 32)
+                .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(session.editingPluginID != nil ? L("Edit Plugin", "编辑插件") : L("New Plugin", "新建插件"))
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(palette.primaryText)
-
-                    switch parsedResult {
-                    case .success(let parsed):
-                        PopStatusPill(
-                            parsed.hasFullAccess ? L("Full Access", "完全访问") : L("Ready", "格式有效"),
-                            tone: parsed.hasFullAccess ? .warning : .success,
-                            showDot: true
-                        )
-                    case .failure:
-                        PopStatusPill(L("Incomplete", "待补全"), tone: .neutral)
-                    }
-                }
-                Text(previewName)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
+                Text(parsedPlugin?.name ?? L("Plugin", "插件"))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(palette.primaryText)
                     .lineLimit(1)
+                if let plugin = parsedPlugin {
+                    Text(plugin.displaySubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+                }
             }
-
-            Spacer(minLength: 8)
-
-            PopSegmentedPicker(
-                selection: Binding(
-                    get: { mode },
-                    set: { targetMode in switchMode(to: targetMode) }
-                ),
-                options: PluginStudioMode.allCases,
-                title: \.title
-            )
+            Spacer(minLength: 12)
+            Button(action: copyForAI) {
+                Label(L("Copy for AI to Change", "复制给 AI 修改"), kubai: "sparkles", size: 12)
+            }
+            .help(L("Copies the guide, this source and the last test result. Paste them into any AI and say what to change.", "复制开发文档、当前源码和上次测试结果。粘贴给任意 AI，再说明要改什么。"))
+            Button(L("Paste New Version", "粘贴新版本")) {
+                guard let source = pluginOnClipboard() else { return }
+                let id = parsedPlugin?.id
+                editorCode = source
+                if parsedPlugin?.id != id { draftOptions = [:] } // another plugin has no business with these
+            }
         }
+        .buttonStyle(PopSecondaryButtonStyle())
+        .controlSize(.small)
         .padding(.horizontal, 20)
         .padding(.vertical, 13)
         .background(palette.cardSurface)
     }
 
-    // MARK: - Mode 1: Visual Builder Form
+    private func copyForAI() {
+        var notes: [String]
+        switch parsedResult {
+        case .success(let plugin):
+            notes = [plugin.iconProblem].compactMap { $0 } + PluginLinter.issues(in: editorCode).filter { $0.severity == .error }.map(\.message)
+            notes.append(testOutputMessage)
+        case .failure(let error): notes = [error.localizedDescription]
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(PluginDeveloperGuide.instructionsForAI(changing: editorCode, result: notes.joined(separator: "\n")), forType: .string)
+        ToastHUDController.shared.show(message: L("Copied. Paste it into an AI and say what to change.", "已复制。粘贴给 AI，再说明要改什么"))
+    }
 
-    private func visualBuilderForm(palette: PopPalette) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            PopSettingsGroup(L("Basics", "基本信息")) {
-                formRow(L("Name", "名称"), palette: palette) {
-                    TextField(L("e.g., GitHub Search", "例如：GitHub 搜索"), text: $name)
-                        .textFieldStyle(.pop)
-                        .font(.system(size: 13))
-                        .onChange(of: name) { _, _ in syncCodeFromFields() }
-                }
-                divider(palette)
-                formRow(L("Summary", "简介"), palette: palette) {
-                    TextField(L("Optional one-line description", "可选：一句话说明插件用途"), text: $summary)
-                        .textFieldStyle(.pop)
-                        .font(.system(size: 13))
-                        .onChange(of: summary) { _, _ in syncCodeFromFields() }
-                }
-                divider(palette)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        Text(L("Icon", "图标"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                            .frame(width: 68, alignment: .leading)
-
-                        PopActionIconView(raw: iconRaw, size: 15, color: palette.primaryText)
-                            .frame(width: 28, height: 28)
-                            .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous)
-                                    .strokeBorder(palette.hairlineBorder, lineWidth: 0.6)
-                            )
-
-                        TextField(L("kubai:search, symbol:globe, or 1-2 character monogram", "kubai:search、symbol:globe 或 1~2 字缩写"), text: $iconRaw)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 12, design: .monospaced))
-                            .onChange(of: iconRaw) { _, _ in syncCodeFromFields() }
-                    }
-
-                    // Curated Kubai Icon Strip
-                    HStack(spacing: 5) {
-                        ForEach(Self.curatedIcons, id: \.self) { key in
-                            let token = "kubai:\(key)"
-                            let selected = iconRaw.trimmingCharacters(in: .whitespaces) == token
-                            Button {
-                                iconRaw = token
-                                syncCodeFromFields()
-                            } label: {
-                                PopIconView(key, size: 13, color: selected ? .white : palette.secondaryText)
-                                    .frame(width: 26, height: 26)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous)
-                                            .fill(selected ? Color.accentColor : palette.elevatedSurface.opacity(0.8))
-                                    )
-                            }
-                            .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(RoundedRectangle(cornerRadius: PopRadius.xs, style: .continuous))))
-                            .help(token)
-                            .accessibilityLabel(L("Icon \(key)", "图标 \(key)"))
+    private func sourceEditor(palette: PopPalette) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch parsedResult {
+            case .success(let parsed):
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(parsed.capabilities) { item in
+                        HStack(alignment: .top, spacing: 8) {
+                            PopIconView(item.iconKey, size: 14, color: item.isRisky ? .orange : palette.secondaryText)
+                                .frame(width: 16)
+                            Text(item.text)
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.leading, 80)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
+                if let problem = parsed.iconProblem { inlineNotice(problem, tint: .orange) }
+            case .failure(let error):
+                inlineNotice(error.localizedDescription, tint: .red)
             }
 
-            PopSettingsGroup(L("Action Behavior", "点击后执行")) {
-                formRow(L("Action", "动作"), palette: palette) {
-                    PopMenuPicker(selection: $actionKind, options: PluginActionKindOption.allCases, width: 250, title: \.title)
-                        .onChange(of: actionKind) { _, newKind in
-                            if newKind == .openURL {
-                                supportsText = true
-                                supportsImage = false
-                            } else if newKind == .aiPrompt {
-                                outputHandling = .panel
-                            } else if outputHandling == .none {
-                                outputHandling = .toast
-                            }
-                            syncCodeFromFields()
-                        }
-                    Spacer()
-                }
-                divider(palette)
+            TextEditor(text: $editorCode)
+                .font(.system(size: 12, design: .monospaced))
+                .lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 250)
+                .padding(10)
+                .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous)
+                        .strokeBorder(palette.hairlineBorder, lineWidth: 0.8)
+                )
+                .accessibilityLabel(L("Plugin source", "插件源码"))
 
-                // Type-Specific Configuration
-                if actionKind == .openURL {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 12) {
-                            Text(L("URL", "链接模板"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(palette.primaryText)
-                                .frame(width: 68, alignment: .leading)
-                            TextField("https://github.com/search?q={text}", text: $urlTemplate)
-                                .textFieldStyle(.pop)
-                                .font(.system(size: 12, design: .monospaced))
-                                .onChange(of: urlTemplate) { _, _ in syncCodeFromFields() }
-                        }
-                        HStack {
-                            Spacer().frame(width: 80)
-                            if let blocked = PluginRunner.blockedURLScheme(in: urlTemplate) {
-                                Text(L("URLs starting with \(blocked): are blocked for safety", "不允许打开 \(blocked): 协议链接"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.red)
-                            } else {
-                                Text(L("{text} is replaced with the selected text (URL-encoded)", "{text} 会自动替换为选中的文字"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.mutedText)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                } else if actionKind == .aiPrompt {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(L("AI Prompt", "AI 提示词"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(palette.primaryText)
-                            Spacer()
-                            Text(L("{text} is replaced with the selected content", "{text} 会替换为选中的内容"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(palette.mutedText)
-                        }
-                        TextEditor(text: $promptOrScriptBody)
-                            .font(.system(size: 13))
-                            .lineSpacing(3)
-                            .scrollContentBackground(.hidden)
-                            .frame(height: 108)
-                            .padding(8)
-                            .background(palette.elevatedSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous)
-                                    .strokeBorder(palette.hairlineBorder, lineWidth: 0.7)
-                            )
-                            .onChange(of: promptOrScriptBody) { _, _ in syncCodeFromFields() }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Text(L("Output", "输出处理"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(palette.primaryText)
-                                .frame(width: 68, alignment: .leading)
-                            PopMenuPicker(selection: $outputHandling, options: PluginOutputHandling.allCases, width: 290, title: \.title)
-                                .onChange(of: outputHandling) { _, _ in syncCodeFromFields() }
-                            Spacer()
-                        }
-
-                        permissionPicker(palette: palette)
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(actionKind.envHint)
-                                .font(.system(size: 11))
-                                .foregroundStyle(palette.mutedText)
-                            TextEditor(text: $promptOrScriptBody)
-                                .font(.system(size: 12, design: .monospaced))
-                                .lineSpacing(3)
-                                .scrollContentBackground(.hidden)
-                                .frame(height: 136)
-                                .padding(8)
-                                .background(palette.codeBlockBackground, in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous)
-                                        .strokeBorder(palette.hairlineBorder, lineWidth: 0.7)
-                                )
-                                .onChange(of: promptOrScriptBody) { _, _ in syncCodeFromFields() }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                }
-
-                divider(palette)
-
-                // Supported Inputs
-                formRow(L("Input", "适用输入"), palette: palette) {
-                    HStack(spacing: 16) {
-                        Toggle(L("Selected Text", "选中的文字"), isOn: Binding(
-                            get: { supportsText },
-                            set: { newVal in
-                                supportsText = newVal
-                                if !supportsText && !supportsImage { supportsText = true }
-                                syncCodeFromFields()
-                            }
-                        ))
-                        .toggleStyle(PopCheckboxToggleStyle())
-                        .disabled(actionKind == .openURL)
-
-                        Toggle(L("Captured Image", "圈选的图片"), isOn: Binding(
-                            get: { supportsImage },
-                            set: { newVal in
-                                supportsImage = newVal
-                                if !supportsText && !supportsImage { supportsText = true }
-                                syncCodeFromFields()
-                            }
-                        ))
-                        .toggleStyle(PopCheckboxToggleStyle())
-                        .disabled(actionKind == .openURL)
-                    }
-                    Spacer()
-                }
-            }
-
-            // Advanced Trigger Conditions (Collapsible)
-            PopSettingsGroup {
-                PopSettingsRow(
-                    L("When to Show", "触发条件"),
-                    subtitle: matchRegex.isEmpty && !requiresEditable && contentTypes.isEmpty
-                        ? L("Shown on every selection by default; optionally restrict to specific content or editable fields", "默认每次都显示；可限定仅在特定内容或可编辑框中出现")
-                        : [contentTypes.isEmpty ? nil : contentTypesTitle, requiresEditable ? L("Editable fields only", "仅可编辑框") : nil, matchRegex.isEmpty ? nil : L("Regex: \(matchRegex)", "正则：\(matchRegex)")].compactMap { $0 }.joined(separator: " · "),
-                    showDivider: showAdvancedTrigger
-                ) {
-                    Button(showAdvancedTrigger ? L("Hide", "收起") : L("Expand", "展开")) {
-                        showAdvancedTrigger.toggle()
-                    }
-                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                    .font(.system(size: 12, weight: .medium))
-                }
-
-                if showAdvancedTrigger {
-                    PopSettingsRow(L("Detected Content Types", "识别到特定内容时出现"), subtitle: L("Matched locally by Smart Content Detection — no regex needed", "由本机智能内容识别自动判断，无需编写正则")) {
-                        Menu {
-                            ForEach(PluginContentType.allCases) { type in
-                                Toggle(type.title, isOn: Binding(
-                                    get: { contentTypes.contains(type) },
-                                    set: { isOn in
-                                        if isOn { contentTypes.insert(type) } else { contentTypes.remove(type) }
-                                        syncCodeFromFields()
-                                    }
-                                ))
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(contentTypesTitle).lineLimit(1)
-                                PopIconView("chevron-down", size: 11, color: palette.secondaryText)
-                            }
-                            .frame(maxWidth: 220)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(PopSecondaryButtonStyle())
-                        .fixedSize()
-                        .disabled(!supportsText)
-                        .accessibilityLabel(L("Show when content matches: \(contentTypesTitle)", "识别到这些内容时出现：\(contentTypesTitle)"))
-                    }
-
-                    PopSettingsRow(L("Editable Text Fields Only", "仅在可编辑输入框中出现"), subtitle: L("Best for plugins that replace selected text in place", "适合需要原地替换原文的插件")) {
-                        Toggle(L("Editable Text Fields Only", "仅在可编辑输入框中出现"), isOn: $requiresEditable)
-                            .labelsHidden()
-                            .toggleStyle(PopSwitchToggleStyle())
-                            .onChange(of: requiresEditable) { _, _ in syncCodeFromFields() }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 12) {
-                            Text(L("Regex", "正则匹配"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(palette.primaryText)
-                                .frame(width: 68, alignment: .leading)
-                            TextField(L("Optional, e.g., ^PROJ-\\d+$", "可选，例如 ^PROJ-\\d+$"), text: $matchRegex)
-                                .textFieldStyle(.pop)
-                                .font(.system(size: 12, design: .monospaced))
-                                .onChange(of: matchRegex) { _, _ in syncCodeFromFields() }
-                        }
-                        HStack {
-                            Spacer().frame(width: 80)
-                            if !matchRegex.isEmpty, (try? NSRegularExpression(pattern: matchRegex)) == nil {
-                                Text(L("Invalid regular expression — ignored when saved", "正则表达式语法有误，保存后将被忽略"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.orange)
-                            } else {
-                                Text(L("Only appears when selected text matches, taking priority in the Smart slot", "仅在选中文本匹配时出现，并优先进入智能推荐位"))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.mutedText)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                }
-            }
-
-            // Package Metadata (Collapsible — for sharing & future Official Plugin Library)
-            PopSettingsGroup {
-                PopSettingsRow(
-                    L("Sharing & Publishing", "分享与发布"),
-                    subtitle: [pluginID.isEmpty ? nil : "ID: \(pluginID)", version.isEmpty ? nil : "v\(version)", author.isEmpty ? nil : author].compactMap { $0 }.joined(separator: " · ").isEmpty
-                        ? L("Add author, version, and ID before sharing or publishing", "分享给他人或提交发布前，建议补充作者、版本号与插件 ID")
-                        : [pluginID.isEmpty ? nil : "ID: \(pluginID)", version.isEmpty ? nil : "v\(version)", author.isEmpty ? nil : author].compactMap { $0 }.joined(separator: " · "),
-                    showDivider: showPackageMeta
-                ) {
-                    Button(showPackageMeta ? L("Hide", "收起") : L("Expand", "展开")) {
-                        showPackageMeta.toggle()
-                    }
-                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                    .font(.system(size: 12, weight: .medium))
-                }
-
-                if showPackageMeta {
-                    formRow(L("Plugin ID", "插件 ID"), palette: palette) {
-                        TextField(L("e.g., github-search (auto-generated if blank)", "例如 github-search（留空则按名称生成）"), text: $pluginID)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 12, design: .monospaced))
-                            .onChange(of: pluginID) { _, _ in syncCodeFromFields() }
-                    }
-                    divider(palette)
-                    HStack(spacing: 12) {
-                        Text(L("Ver / Author", "版本 / 作者"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                            .frame(width: 68, alignment: .leading)
-                        TextField("1.0.0", text: $version)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 110)
-                            .onChange(of: version) { _, _ in syncCodeFromFields() }
-                        TextField(L("Author name or @handle", "作者名或 @handle"), text: $author)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 13))
-                            .onChange(of: author) { _, _ in syncCodeFromFields() }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    divider(palette)
-                    HStack(spacing: 12) {
-                        Text(L("Web / App", "主页 / 兼容"))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                            .frame(width: 68, alignment: .leading)
-                        TextField(L("https://... (optional homepage)", "https://...（可选项目主页）"), text: $homepage)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 12))
-                            .onChange(of: homepage) { _, _ in syncCodeFromFields() }
-                        TextField(L("Min app 1.2.0", "最低版本 1.2.0"), text: $minAppVersion)
-                            .textFieldStyle(.pop)
-                            .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 124)
-                            .onChange(of: minAppVersion) { _, _ in syncCodeFromFields() }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    divider(palette)
-                    publishChecklist(palette: palette)
-                }
-            }
+            if parsedPlugin != nil { publishChecklist(palette: palette) }
         }
     }
 
-    private func permissionPicker(palette: PopPalette) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(L("Permissions", "运行权限"))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(palette.primaryText)
-                .frame(width: 68, alignment: .leading)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 16) {
-                    ForEach(PluginPermission.allCases) { permission in
-                        Toggle(permission.title, isOn: Binding(
-                            get: { permissions.contains(permission) },
-                            set: { isOn in
-                                if isOn { permissions.insert(permission) } else { permissions.remove(permission) }
-                                syncCodeFromFields()
-                            }
-                        ))
-                        .toggleStyle(PopCheckboxToggleStyle())
-                        .disabled(permission != .full && permissions.contains(.full))
-                        .help(permission.detail)
-                    }
-                }
-                Text(permissions.contains(.full)
-                    ? L("Runs unsandboxed with your full macOS user privileges", "不进入沙盒，拥有与你当前登录账户相同的系统权限")
-                    : L("Runs in a macOS sandbox; anything unchecked is blocked by the OS", "脚本在系统沙盒中运行，未勾选的权限会被系统直接拦截"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(permissions.contains(.full) ? Color.orange : palette.mutedText)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    /// Live result of the same checks a reviewer runs (`paio check`).
-    @ViewBuilder
     private func publishChecklist(palette: PopPalette) -> some View {
         let issues = PluginLinter.issues(in: editorCode)
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
             Text(issues.contains { $0.severity == .error }
                  ? L("Works locally — resolve these items before publishing:", "本地使用不受影响，发布前需完善以下项目：")
                  : L("Check for Publishing passed", "已满足发布格式检查") + (issues.isEmpty ? "" : L(" — items for manual review:", "，发布审核需留意：")))
@@ -1165,86 +656,12 @@ private struct PluginStudioSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    // MARK: - Mode 2: Full Raw Source Editor
-
-    private func sourceCodeEditor(palette: PopPalette) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button(L("Paste from Clipboard", "从剪贴板粘贴")) {
-                        if let raw = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !raw.isEmpty {
-                            editorCode = PluginSignature.stripped(raw)
-                            hydrateFieldsFromCode(raw)
-                            modeSwitchNotice = nil
-                        }
-                    }
-                    .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
-                    .font(.system(size: 11, weight: .medium))
-
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(editorCode, forType: .string)
-                        copiedSource = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedSource = false }
-                    } label: {
-                        HStack(spacing: 4) {
-                            PopIconView(copiedSource ? "check" : "copy", size: 12, color: copiedSource ? .green : palette.secondaryText)
-                            Text(copiedSource ? L("Copied", "已复制") : L("Copy Code", "复制源码"))
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(copiedSource ? .green : palette.secondaryText)
-                    }
-                    .buttonStyle(PopInlineButtonStyle(hInset: 5, vInset: 2))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.04))
-
-                Rectangle().fill(palette.subtleDivider).frame(height: 0.6)
-
-                TextEditor(text: $editorCode)
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineSpacing(3)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 270)
-                    .padding(10)
-            }
-            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous)
-                    .strokeBorder(palette.hairlineBorder, lineWidth: 0.8)
-            )
-
-            switch parsedResult {
-            case .success(let parsed):
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(parsed.capabilities) { item in
-                        HStack(alignment: .top, spacing: 8) {
-                            PopIconView(item.iconKey, size: 14, color: item.isRisky ? .orange : palette.secondaryText)
-                                .frame(width: 16)
-                            Text(item.text)
-                                .font(.system(size: 12))
-                                .foregroundStyle(palette.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            case .failure(let error):
-                inlineNotice(error.localizedDescription, tint: .red)
-            }
-        }
     }
 
     // MARK: - Playground Test Dock
 
     private func playgroundDock(palette: PopPalette) -> some View {
-        let imageOnly = parsedPlugin.map { $0.supportedKinds == [.image] } ?? (!supportsText && supportsImage)
+        let kinds = parsedPlugin?.supportedKinds ?? [.text]
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -1262,7 +679,10 @@ private struct PluginStudioSheet: View {
                 .buttonStyle(PopInlineButtonStyle(hInset: 4, vInset: 3))
 
                 if showPlayground {
-                    if imageOnly {
+                    if kinds.count > 1 {
+                        PopSegmentedPicker(selection: $testKind, options: kinds) { $0 == .text ? L("Text", "文字") : L("Screenshot", "截图") }
+                    }
+                    if kind(for: parsedPlugin) == .image {
                         PopStatusPill(testImageURL?.lastPathComponent ?? L("Sample Image (240×120)", "内置示例图片 (240×120)"), tone: .neutral)
                         Button(L("Choose Image…", "选择图片…")) {
                             pickTestImage()
@@ -1277,18 +697,25 @@ private struct PluginStudioSheet: View {
                             .onSubmit { runPlaygroundTest() }
                     }
 
-                    Button {
-                        runPlaygroundTest()
-                    } label: {
-                        if isRunningTest {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(L("Run", "运行"), kubai: "play", size: 12)
+                    if let plugin = parsedPlugin, !plugin.options.isEmpty {
+                        Button(L("Options…", "选项…")) { editOptions(of: plugin) }
+                            .buttonStyle(PopSecondaryButtonStyle())
+                            .controlSize(.small)
+                    }
+                    if isRunningTest {
+                        ProgressView().controlSize(.small)
+                        if !testStatus.activity.isEmpty {
+                            Text(testStatus.activity).font(.system(size: 12)).foregroundStyle(palette.secondaryText).lineLimit(1)
                         }
+                    }
+                    Button {
+                        if isRunningTest { testTask?.cancel() } else { runPlaygroundTest() }
+                    } label: {
+                        Label(isRunningTest ? L("Stop", "停止") : L("Run", "运行"), kubai: isRunningTest ? "x" : "play", size: 12)
                     }
                     .buttonStyle(PopSecondaryButtonStyle())
                     .controlSize(.small)
-                    .disabled(isRunningTest || parsedPlugin == nil)
+                    .disabled(!isRunningTest && parsedPlugin == nil)
                 } else {
                     Text(L("Preview output before saving", "保存前测试运行效果"))
                         .font(.system(size: 11))
@@ -1307,6 +734,10 @@ private struct PluginStudioSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 88)
+                    if let testOutputImage {
+                        Image(nsImage: testOutputImage).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 120, alignment: .leading)
+                            .accessibilityLabel(L("The picture the plugin made", "插件生成的图片"))
+                    }
 
                     HStack(spacing: 12) {
                         if let previewURL = testPreviewURL {
@@ -1321,6 +752,7 @@ private struct PluginStudioSheet: View {
                         Spacer()
                         Button(L("Clear Output", "清空输出")) {
                             testOutputMessage = ""
+                            testOutputImage = nil
                             testPreviewURL = nil
                         }
                         .buttonStyle(PopInlineButtonStyle(tint: palette.mutedText))
@@ -1340,7 +772,7 @@ private struct PluginStudioSheet: View {
 
     private func sheetFooter(palette: PopPalette) -> some View {
         HStack(spacing: 10) {
-            Button(L("Developer Guide", "开发文档")) { isShowingGuide = true }
+            Button(L("Developer Guide", "开发文档")) { NSWorkspace.shared.open(PluginDirectory.guideURL) }
                 .buttonStyle(PopInlineButtonStyle(tint: .popAccent))
 
             Button(L("Export…", "导出…")) {
@@ -1348,6 +780,11 @@ private struct PluginStudioSheet: View {
             }
             .buttonStyle(PopSecondaryButtonStyle())
             .disabled(parsedPlugin == nil)
+
+            Button(L("Publish…", "发布…")) { publishPlugin(editorCode) }
+                .buttonStyle(PopSecondaryButtonStyle())
+                .disabled(PluginLinter.issues(in: editorCode).contains { $0.severity == .error })
+                .help(L("Opens the submit page of the plugin directory with this source. What is missing is listed under the source.", "打开插件商店的投稿页并带上这份源码；还缺什么会列在源码下方"))
 
             Spacer()
 
@@ -1370,24 +807,6 @@ private struct PluginStudioSheet: View {
         .background(palette.cardSurface)
     }
 
-    // MARK: - Small UI Helpers
-
-    private func formRow<Content: View>(_ label: String, palette: PopPalette, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(palette.primaryText)
-                .frame(width: 68, alignment: .leading)
-            content()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private func divider(_ palette: PopPalette) -> some View {
-        Rectangle().fill(palette.subtleDivider).frame(height: 0.6).padding(.leading, 16)
-    }
-
     private func inlineNotice(_ text: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: tint == .red ? "xmark.octagon.fill" : "exclamationmark.shield.fill")
@@ -1404,128 +823,7 @@ private struct PluginStudioSheet: View {
         .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
     }
 
-    // MARK: - Sync & Execution Logic
-
-    @State private var suppressSync = false
-
-    private func switchMode(to target: PluginStudioMode) {
-        guard target != mode else { return }
-        modeSwitchNotice = nil
-        if target == .visual {
-            do {
-                let parsed = try PluginParser.parse(editorCode)
-                suppressSync = true
-                applyParsedToFields(parsed)
-                mode = .visual
-                DispatchQueue.main.async { suppressSync = false }
-            } catch {
-                modeSwitchNotice = L("\(error.localizedDescription). Fix the syntax error before switching back to Form.", "\(error.localizedDescription)。修正格式错误后即可切回表单。")
-            }
-        } else {
-            mode = .source
-        }
-    }
-
-    private func hydrateFieldsFromCode(_ raw: String) {
-        if let parsed = try? PluginParser.parse(raw) {
-            suppressSync = true
-            applyParsedToFields(parsed)
-            DispatchQueue.main.async { suppressSync = false }
-        }
-    }
-
-    private func applyParsedToFields(_ parsed: PluginDefinition) {
-        // Only preserve explicit custom IDs (not auto-generated `ext_xxxxxxxx` hashes unless editing an existing plugin)
-        if session.editingPluginID != nil || !parsed.id.hasPrefix("ext_") {
-            pluginID = parsed.id
-        } else {
-            pluginID = ""
-        }
-        name = parsed.name
-        summary = parsed.summary ?? ""
-        author = parsed.author ?? ""
-        version = parsed.version ?? ""
-        homepage = parsed.homepage ?? ""
-        minAppVersion = parsed.minAppVersion ?? ""
-        iconRaw = parsed.iconRaw
-        supportsText = parsed.supportedKinds.contains(.text)
-        supportsImage = parsed.supportedKinds.contains(.image)
-        requiresEditable = parsed.requiresEditable
-        outputHandling = parsed.outputHandling
-        permissions = Set(parsed.permissions)
-        matchRegex = parsed.matchRegex ?? ""
-        contentTypes = Set(parsed.contentTypes)
-        showAdvancedTrigger = parsed.requiresEditable || parsed.isContentSpecific
-        showPackageMeta = !author.isEmpty || !version.isEmpty || !homepage.isEmpty || !minAppVersion.isEmpty
-
-        switch parsed.execution {
-        case .openURL(let tpl):
-            actionKind = .openURL
-            urlTemplate = tpl
-            promptOrScriptBody = ""
-        case .aiPrompt(let tpl):
-            actionKind = .aiPrompt
-            urlTemplate = ""
-            promptOrScriptBody = tpl
-        case .shell(let script):
-            actionKind = .shell
-            urlTemplate = ""
-            promptOrScriptBody = script
-        case .python(let script):
-            actionKind = .python
-            urlTemplate = ""
-            promptOrScriptBody = script
-        case .appleScript(let script):
-            actionKind = .appleScript
-            urlTemplate = ""
-            promptOrScriptBody = script
-        case .javaScript(let script):
-            actionKind = .javaScript
-            urlTemplate = ""
-            promptOrScriptBody = script
-        }
-    }
-
-    private func syncCodeFromFields() {
-        guard mode == .visual, !suppressSync else { return }
-        let execution: PluginExecutionBody
-        switch actionKind {
-        case .openURL:
-            execution = .openURL(template: urlTemplate)
-        case .aiPrompt:
-            execution = .aiPrompt(template: promptOrScriptBody)
-        case .shell:
-            execution = .shell(script: promptOrScriptBody)
-        case .python:
-            execution = .python(script: promptOrScriptBody)
-        case .appleScript:
-            execution = .appleScript(script: promptOrScriptBody)
-        case .javaScript:
-            execution = .javaScript(script: promptOrScriptBody)
-        }
-        var kinds: [PayloadKind] = []
-        if supportsText { kinds.append(.text) }
-        if supportsImage { kinds.append(.image) }
-        if kinds.isEmpty { kinds = [.text] }
-
-        editorCode = PluginSerializer.serialize(
-            id: pluginID.isEmpty ? nil : pluginID,
-            name: name,
-            summary: summary.isEmpty ? nil : summary,
-            author: author.isEmpty ? nil : author,
-            version: version.isEmpty ? nil : version,
-            homepage: homepage.isEmpty ? nil : homepage,
-            minAppVersion: minAppVersion.isEmpty ? nil : minAppVersion,
-            iconRaw: iconRaw,
-            supportedKinds: kinds,
-            contentTypes: Array(contentTypes),
-            requiresEditable: requiresEditable,
-            outputHandling: outputHandling,
-            permissions: Array(permissions),
-            matchRegex: matchRegex.isEmpty ? nil : matchRegex,
-            execution: execution
-        )
-    }
+    // MARK: - Test and Save
 
     private func pickTestImage() {
         let panel = NSOpenPanel()
@@ -1563,50 +861,123 @@ private struct PluginStudioSheet: View {
         return tempURL
     }
 
+    private func isInstalled(_ plugin: PluginDefinition) -> Bool {
+        PluginStore.shared.plugin(id: plugin.id).map { PluginSignature.stripped($0.rawSource) == PluginSignature.stripped(plugin.rawSource) } ?? false
+    }
+
+    /// Any other version is tested under a name of its own: the saved keys and data are not meant for it before it is approved.
+    private func testCopy(of plugin: PluginDefinition) -> PluginDefinition {
+        guard !isInstalled(plugin) else { return plugin }
+        var copy = plugin
+        copy.id = PluginStore.draftPrefix + session.id.uuidString.lowercased()
+        return copy
+    }
+
+    private func testInputs(for plugin: PluginDefinition) -> PluginInputs {
+        // The question is not asked here: its default, or its first choice, stands in.
+        let answer = plugin.question.map { $0.defaultValue.isEmpty && !$0.isOptional ? L("(your answer)", "（你的回答）") : $0.defaultValue }
+        guard !isInstalled(plugin) else { return PluginStore.shared.inputs(for: plugin, answer: answer) }
+        return PluginInputs(options: Dictionary(plugin.options.map { option in
+            let value = draftOptions[option.key] ?? ""
+            let isValid = !value.isEmpty && (option.kind != .choice || option.choices.contains { $0.value == value })
+            return (option.key, isValid ? value : option.defaultValue)
+        }) { $1 }, answer: answer)
+    }
+
+    private func editOptions(of plugin: PluginDefinition, then goOn: @escaping () -> Void = {}) {
+        if isInstalled(plugin) {
+            PluginOptionsWindowController.shared.present(plugin, onSaved: goOn)
+        } else {
+            PluginOptionsWindowController.shared.present(plugin, values: testInputs(for: plugin).options, save: { draftOptions = $0 }, onSaved: goOn)
+        }
+    }
+
+    private func kind(for plugin: PluginDefinition?) -> PayloadKind {
+        guard let kinds = plugin?.supportedKinds, !kinds.contains(testKind) else { return testKind }
+        return kinds.first ?? .text
+    }
+
     private func runPlaygroundTest() {
         showPlayground = true
         testPreviewURL = nil
+        testOutputImage = nil
         do {
-            let plugin = try PluginParser.parse(editorCode)
-            switch plugin.execution {
-            case .openURL(let tpl):
-                if let url = PluginRunner.renderURLTemplate(tpl, text: testInputText) {
-                    testPreviewURL = url
-                    testOutputMessage = L("Will open:\n\(url.absoluteString)", "将打开链接：\n\(url.absoluteString)")
-                } else {
-                    testOutputMessage = L("Invalid URL template or disallowed URL scheme", "链接模板无效，或使用了不允许的协议")
+            let parsed = try PluginParser.parse(editorCode), inputs = testInputs(for: parsed)
+            if parsed.options.contains(where: { $0.isRequired && (inputs.options[$0.key] ?? "").isEmpty }) {
+                editOptions(of: parsed, then: runPlaygroundTest)
+                return
+            }
+            let plugin = testCopy(of: parsed), isText = kind(for: parsed) == .text
+            let imageURL = isText ? nil : makeSampleTestImageURL()
+            let sample = CapturePayload(
+                source: isText ? .mouseSelection : .brushLasso,
+                text: isText ? testInputText : nil,
+                imageURL: imageURL,
+                anchorRectOnScreen: .zero,
+                screenFrame: .zero
+            )
+            // Everything works, and then the button never shows up: say it here.
+            let isShown = plugin.matches(sample.text, analysis: isText ? SmartContentDetector.analyze(text: testInputText, preferences: AppSettings.shared.smartDetection) : nil)
+            let note = isShown ? "" : "\n\n" + L("The button does not show for this text, because of `when` or `match`.", "由于 when 或 match 的限制，选中这段文字时不会显示该按钮。")
+            var prompt = ""
+            switch try PluginRunner.preview(plugin, text: sample.text ?? "", inputs: inputs, imagePath: imageURL?.path) {
+            case .opens(let url):
+                testPreviewURL = url
+                testOutputMessage = L("Will open:\n\(url.absoluteString)", "将打开链接：\n\(url.absoluteString)") + note
+                return
+            case .asks(let prompt):
+                testOutputMessage = L("Prompt preview (not sent):\n\(prompt)", "提示词预览（未发送）：\n\(prompt)") + note
+                return
+            case .terminal(let words):
+                testOutputMessage = L("Will run in Terminal:\n\(words.joined(separator: " "))", "将在终端中运行：\n\(words.joined(separator: " "))") + note
+                return
+            case .runs(let question):
+                prompt = question
+                if plugin.execution.isScriptSubprocess, plugin.providesAI, !isText { prompt = AppCoordinator.shared.mainAIAction(for: sample).promptTemplate }
+            }
+            guard confirmUnsandboxedTest(of: parsed) else { return }
+            let links = ProviderStringCollector(), status = testStatus
+            var host = PluginHost()
+            host.status = { text in Task { @MainActor in status.activity = text } }
+            host.open = { links.append("\n\($0.absoluteString)") }
+            host.ask = { prompt, image in try await AppCoordinator.shared.answerPlugin(prompt, image: image, sendsSecrets: false, for: status) }
+            status.activity = ""
+            let startedAt = Date()
+            testOutputMessage = L("Running…", "正在运行…")
+            testTask = Task { @MainActor in
+                do {
+                    let out = try await PluginRunner.run(plugin, payload: sample, inputs: inputs, prompt: prompt, host: host)
+                    let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
+                    var body = out.text.isEmpty ? L("(no output)", "（无输出）") : out.text
+                    if !links.value.isEmpty { body += "\n\n" + L("Would open:", "将打开的网页：") + links.value }
+                    testOutputImage = out.image.flatMap(NSImage.init(data:))
+                    testOutputMessage = L("Succeeded in \(ms) ms (\(plugin.outputHandling.shortLabel)):\n\(body)", "运行成功，耗时 \(ms) ms（\(plugin.outputHandling.shortLabel)）：\n\(body)") + note
+                } catch is CancellationError {
+                    testOutputMessage = L("Stopped", "已停止")
+                } catch {
+                    testOutputMessage = L("Failed: \(error.localizedDescription)", "运行失败：\(error.localizedDescription)")
                 }
-            case .aiPrompt(let tpl):
-                let rendered = tpl.contains(PluginParser.placeholder)
-                    ? tpl.replacingOccurrences(of: PluginParser.placeholder, with: testInputText)
-                    : "\(tpl)\n\n\(testInputText)"
-                testOutputMessage = L("Prompt preview (not sent):\n\(rendered)", "提示词预览（未发送）：\n\(rendered)")
-            case .shell, .python, .appleScript, .javaScript:
-                isRunningTest = true
-                let imgURL = plugin.supportedKinds.contains(.image) ? makeSampleTestImageURL() : nil
-                let samplePayload = CapturePayload(
-                    source: imgURL != nil && !plugin.supportedKinds.contains(.text) ? .brushLasso : .mouseSelection,
-                    text: plugin.supportedKinds.contains(.text) ? testInputText : nil,
-                    imageURL: imgURL,
-                    anchorRectOnScreen: .zero,
-                    screenFrame: .zero
-                )
-                let startedAt = Date()
-                Task { @MainActor in
-                    do {
-                        let out = try await PluginRunner.executeSubprocessScript(plugin: plugin, payload: samplePayload, timeoutSeconds: 15)
-                        let ms = Int(Date().timeIntervalSince(startedAt) * 1000)
-                        let body = out.isEmpty ? L("(no output)", "（无输出）") : out
-                        testOutputMessage = L("Succeeded in \(ms) ms (\(plugin.outputHandling.shortLabel)):\n\(body)", "运行成功，耗时 \(ms) ms（\(plugin.outputHandling.shortLabel)）：\n\(body)")
-                    } catch {
-                        testOutputMessage = L("Failed: \(error.localizedDescription)", "运行失败：\(error.localizedDescription)")
-                    }
-                    isRunningTest = false
+                // This text is shown, and copied for an AI.
+                for case let secret? in plugin.options.filter({ $0.kind == .secret }).map({ inputs.options[$0.key] }) where secret.count > 3 {
+                    testOutputMessage = testOutputMessage.replacingOccurrences(of: secret, with: "•••")
                 }
+                testTask = nil
             }
         } catch {
             testOutputMessage = error.localizedDescription
         }
+    }
+
+    /// Without a sandbox a test can do as much harm as the installed plugin, and nobody has approved this source yet.
+    private func confirmUnsandboxedTest(of plugin: PluginDefinition) -> Bool {
+        guard plugin.hasFullAccess, !isInstalled(plugin) else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Run \"\(plugin.name)\" without a sandbox?", "不使用沙盒运行「\(plugin.name)」？")
+        alert.informativeText = L("This plugin asks for full access. The test can read and change your files and control other apps. Read the source first.", "该插件要求完全访问。测试时可读写你的文件并控制其他 App，请先阅读源码。")
+        alert.addButton(withTitle: L("Cancel", "取消"))
+        alert.addButton(withTitle: L("Run", "运行"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func reviewAndSavePlugin() {
@@ -1616,7 +987,10 @@ private struct PluginStudioSheet: View {
             PluginReviewWindowController.shared.presentReview(
                 for: plugin,
                 source: .workshop,
+                isOwnEdit: session.editingPluginID == plugin.id,
                 onApproved: {
+                    let store = PluginStore.shared
+                    if !draftOptions.isEmpty { try? store.saveOptions(store.inputs(for: plugin).options.merging(draftOptions) { $1 }, for: plugin) }
                     onDismiss()
                 }
             )

@@ -491,17 +491,6 @@ public enum CaptureImageCodec {
         return provider
     }
 
-    /// Materializes a temporary decrypted `.png` inside a caller-owned scratch directory (e.g. script plugin execution).
-    public static func materializeTemporaryPlaintextPNG(from url: URL, in directory: URL, key: SymmetricKey? = nil) throws -> URL {
-        if !isEncryptedImage(at: url) { return url }
-        let pngData = try readPNGData(at: url, key: key)
-        let dest = directory.appendingPathComponent("image_\(UUID().uuidString).png")
-        guard writeAtomicPrivateFile(pngData, to: dest) else {
-            throw HistoryEnvelopeError.corruptedFormat
-        }
-        return dest
-    }
-
     /// Removes any temporary plaintext files created during Drag & Drop operations.
     public static func cleanupDragStagingFiles() {
         try? FileManager.default.removeItem(at: dragStagingDirectory)
