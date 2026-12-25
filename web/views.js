@@ -80,10 +80,10 @@ ${source && html`<link rel="alternate" type="text/markdown" href="${ctx.origin}$
     </ul>
   </div>
   <div class="credits">
-    <p>${t(html`I’m <a href="https://jovidalao.com">jovidalao</a>, an indie developer. I also make <a href="https://peelday.jovidalao.com">Peelday</a> (a sticker diary) and <a href="https://converloopai.com">Converloop</a> (an AI language partner).`,
-      html`我是独立开发者 <a href="https://jovidalao.com">jovidalao</a>，还做了贴纸手帐 <a href="https://peelday.jovidalao.com/zh">Peelday</a> 和 AI 外语陪练 <a href="https://converloopai.com/zh">Converloop</a>。`)}</p>
-    <p>${t(html`Special thanks to <a href="https://x.com/Kubai087">Kubai</a>, who designed the PopAllInOne app icon.`,
-      html`特别鸣谢 <a href="https://x.com/Kubai087">Kubai</a> 老师为 PopAllInOne 设计 App 图标。`)}</p>
+    <p>${t(html`Created by indie developer <a href="https://jovidalao.com">jovidalao</a>. Also builds <a href="https://peelday.jovidalao.com">Peelday</a> (sticker diary) and <a href="https://converloopai.com">Converloop</a> (AI language tutor).`,
+      html`由独立开发者 <a href="https://jovidalao.com">jovidalao</a> 开发，另著有贴纸手帐 <a href="https://peelday.jovidalao.com/zh">Peelday</a> 与 AI 外语陪练 <a href="https://converloopai.com/zh">Converloop</a>。`)}</p>
+    <p>${t(html`Special thanks to <a href="https://x.com/Kubai087">Kubai</a> for designing the PopAllInOne app icon.`,
+      html`特别鸣谢 <a href="https://x.com/Kubai087">Kubai</a> 为 PopAllInOne 设计应用图标。`)}</p>
   </div>
 </footer>
 </body>
@@ -130,8 +130,8 @@ export function directory(ctx, plugins) {
     body: html`
     <div class="store-head">
       <div>
-        <h1>${t('Add a button for the thing you do every day', raw('给每天都做的事<wbr>加一个按钮'))}</h1>
-        <p class="lead">${t('Each plugin is one readable text file. A person reads the source and signs it before it is listed, and the app checks that signature when you install it.', '每个插件都是一个可直接阅读的文本文件。上架前由人工阅读源码并签名，安装时 App 会校验签名。')}</p>
+        <h1>${t('Extend the action bar for your workflow', raw('按需扩展动作栏能力'))}</h1>
+        <p class="lead">${t('Each plugin is a single readable text file. Every submission is manually reviewed and signed before listing, and verified by the app on install.', '每个插件均为单个可读文本文件。上架前经人工审核源码并签名，安装时由应用自动校验签名。')}</p>
       </div>
       <p class="store-actions"><a class="button quiet" href="${ctx.path('/plugins/submit')}">${icon('upload', 16)}${t('Submit a plugin', '投稿插件')}</a>${ctx.user && html`<a href="${ctx.path('/plugins/mine')}">${t('My plugins', '我的插件')}</a>`}</p>
     </div>
@@ -140,7 +140,7 @@ export function directory(ctx, plugins) {
       <fieldset><legend class="hidden">${t('Kind', '类型')}</legend>${groups.map(([value, label], i) => html`<label class="chip"><input type="radio" name="kind" value="${value}"${i ? '' : raw(' checked')}><span>${label}</span></label>`)}</fieldset>
     </form>
     <ul class="plugins">${plugins.map(p => pluginRow(ctx, p))}</ul>
-    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No matching plugins. An AI can write one for you:', '没有匹配的插件，可以让 AI 写一个：') : t('The first plugins are being reviewed. Meanwhile:', '首批插件正在审核中，你也可以：')} <a href="${ctx.path('/plugins/guide')}">${t('see how', '看看怎么做')}</a></p>
+    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No matching plugins found. See the documentation to generate one with AI:', '未找到匹配的插件，可查阅文档由 AI 协助编写：') : t('Initial plugins are under review. Meanwhile, refer to the guide:', '首批插件正在审核中，可先查阅开发文档：')} <a href="${ctx.path('/plugins/guide')}">${t('Plugin docs', '查看开发文档')}</a></p>
     ${installHelp(ctx)}`
   })
 }
@@ -173,11 +173,11 @@ export function detail(ctx, p, history) {
     ${p.delisted_at ? html`<p class="notice bad">${t('This plugin was removed from the directory', '该插件已下架')}${t(': ', '：')}${p.delist_reason}</p>` : ''}
     <div class="plugin-body">
       <div>
-        <h2>${t('What it can do', '它能做什么')}</h2>
-        <p class="note">${t('Worked out from the code by the same checker the app uses, not from the description.', '由 App 同一套检查工具直接分析代码得出，而不是取自描述。')}</p>
+        <h2>${t('Capabilities', '权限与能力')}</h2>
+        <p class="note">${t('Derived directly from the source by the same checker used in the app, rather than from the description.', '由与应用一致的检查工具分析源码得出，并非取自插件简介。')}</p>
         ${abilities(ctx, p.report)}
         <h2>${t('Source', '源代码')}</h2>
-        <p class="note">${t('This is the whole plugin.', '这就是整个插件。')}</p>
+        <p class="note">${t('Complete source of this plugin.', '以下为该插件的完整源代码。')}</p>
         ${source(p.source)}
       </div>
       <aside>
@@ -224,15 +224,15 @@ export function submit(ctx, { source: text = '', note = '', report } = {}) {
     body: html`
     <p class="crumb"><a href="${ctx.path('/plugins')}">${t('Plugins', '插件商店')}</a></p>
     <h1>${t('Submit a plugin', '投稿插件')}</h1>
-    <p class="lead">${t('Drop in a .paio file or paste it. It is checked as you type, with no account needed.', '拖入 .paio 文件或直接粘贴，边写边检查，不需要登录。')} <a href="${ctx.path('/plugins/guide')}">${t('How to have an AI write one', '怎么让 AI 写一个')}</a></p>
+    <p class="lead">${t('Drop in or paste a .paio file for live validation before signing in.', '拖入或粘贴 .paio 文件即可实时校验，无需登录。')} <a href="${ctx.path('/plugins/guide')}">${t('Plugin documentation', '插件开发文档')}</a></p>
     <form method="post" action="${ctx.path('/plugins/submit')}" class="submit-grid" data-submit data-lang="${ctx.lang}" data-signed-in="${ctx.user ? 'yes' : ''}">
       <div class="editor">
-        <div class="editor-bar"><label class="button quiet small file">${icon('file-up', 16)}${t('Choose file', '选择文件')}<input type="file" accept=".paio,text/plain" data-file></label><button type="button" class="link" data-sample="${SAMPLE}">${t('Use an example', '填入示例')}</button></div>
+        <div class="editor-bar"><label class="button quiet small file">${icon('file-up', 16)}${t('Choose file', '选择文件')}<input type="file" accept=".paio,text/plain" data-file></label><button type="button" class="link" data-sample="${SAMPLE}">${t('Load example', '填入示例')}</button></div>
         <label class="hidden" for="source">${t('Plugin source', '插件源代码')}</label>
         <textarea id="source" name="source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" required placeholder="paio 1">${text}</textarea>
       </div>
       <div class="side">
-        <div data-report aria-live="polite">${report ? reportBox(ctx, report) : html`<div class="report"><h3>${t('What gets checked', '会检查什么')}</h3><p>${t('Format, version, id ownership, permissions, where it connects, and patterns such as downloading and running remote code. Then a person reads the source.', '格式、版本号、id 归属、权限、访问的网址，以及下载并执行远程代码等危险写法。之后由人工阅读源码。')}</p></div>`}</div>
+        <div data-report aria-live="polite">${report ? reportBox(ctx, report) : html`<div class="report"><h3>${t('Automated checks', '自动校验范围')}</h3><p>${t('Validates format, version, id ownership, declared permissions, target hosts, and unsafe patterns such as downloading and executing remote code, followed by manual source review.', '校验格式、版本号、id 归属、声明权限、目标域名，以及下载并执行远程代码等风险模式；随后进入人工源码审核。')}</p></div>`}</div>
         ${ctx.user ? html`
         <label for="note">${t('Note for the reviewer (optional)', '给审核者的说明（选填）')}</label>
         <textarea id="note" name="note" rows="3" maxlength="1000" placeholder="${t('What changed, or why it needs a permission', '更新了什么，或为什么需要某项权限')}">${note}</textarea>
@@ -243,18 +243,18 @@ export function submit(ctx, { source: text = '', note = '', report } = {}) {
       </div>
     </form>
     <section class="rules">
-      <h2>${t('What happens next', '提交之后')}</h2>
+      <h2>${t('Review process', '审核流程')}</h2>
       <ol>
-        <li>${t('The automatic checks run again on the server. Anything with an error never enters the queue.', '服务器会重新运行自动检查，有错误的插件不会进入审核队列。')}</li>
-        <li>${t('The maintainer reads the source line by line. Link and AI plugins that need no permissions are reviewed first.', '维护者逐行阅读源码。不需要权限的链接类和 AI 类插件优先审核。')}</li>
-        <li>${t('The decision and reason appear under My plugins. If changes are needed, upload a new file with the same id.', '审核结果和原因会显示在「我的插件」。如果需要修改，用相同 id 重新上传即可。')}</li>
-        <li>${t('Approved plugins are signed and listed right away. Only you can publish updates to your id.', '通过后立即签名并上架。只有你能为自己的 id 发布更新。')}</li>
+        <li>${t('The server re-runs automated checks; submissions with validation errors do not enter the review queue.', '服务器会重新执行自动校验，存在错误的投稿不会进入审核队列。')}</li>
+        <li>${t('Maintainers review the source line by line. Link and AI prompt plugins requiring no extra permissions are prioritized.', '维护者逐行审阅源码；无需额外权限的链接类与 AI 提示词类插件优先处理。')}</li>
+        <li>${t('Review decisions and feedback appear under My plugins. To revise a submission, upload a new file using the same id.', '审核结论与说明会显示在「我的插件」；如需修改，使用相同 id 重新提交即可。')}</li>
+        <li>${t('Approved plugins are signed and published immediately. Updates to an id are restricted to its owner.', '通过审核后将立即签名并上架；同一 id 仅限原提交者发布更新。')}</li>
       </ol>
-      <h2>${t('What gets turned down', '哪些不会通过')}</h2>
+      <h2>${t('Rejection criteria', '不予收录的情形')}</h2>
       <ul>
-        <li>${t('Hidden or encoded code, or code that downloads and runs something else.', '隐藏或编码过的代码，或下载并运行其他程序的代码。')}</li>
-        <li>${t('More permissions than the job needs, or sending selected text somewhere the description does not mention.', '权限超出实际需要，或把所选文字发到描述中没有说明的地方。')}</li>
-        <li>${t('Pretending to be another product, or copying someone else\'s plugin.', '冒充其他产品，或照搬别人的插件。')}</li>
+        <li>${t('Obfuscated or encoded logic, or scripts that download and execute remote code.', '包含混淆或编码逻辑，或下载并执行远程代码的脚本。')}</li>
+        <li>${t('Excessive permissions beyond the stated function, or transmitting selected text to undisclosed destinations.', '声明超出功能所需的权限，或将所选文本发送至描述中未说明的目标地址。')}</li>
+        <li>${t('Impersonating another product or duplicating an existing plugin.', '冒充其他产品或照搬现有插件。')}</li>
       </ul>
     </section>`
   })
@@ -420,34 +420,34 @@ export function privacy(ctx) {
   return layout(ctx, {
     title: t('Privacy', '隐私'), page: 'docs single', description: t('What PopAllInOne and this website do with your data.', 'PopAllInOne 与本网站如何处理你的数据。'),
     body: html`<article class="prose">
-    <h1>${t('Privacy', '隐私')}</h1>
-    <p>${t('PopAllInOne has no accounts, no analytics and no server of its own that receives your selections. The code is public, so you can check every statement here.', 'PopAllInOne 没有账号系统，没有统计分析，也没有接收你所选内容的自有服务器。代码是公开的，下面每一条都可以查证。')}</p>
-    <h2>${t('What stays on your Mac', '留在你 Mac 上的内容')}</h2>
+    <h1>${t('Privacy', '隐私说明')}</h1>
+    <p>${t('PopAllInOne has no accounts, no analytics and no server that receives your selections. The source code is publicly auditable.', 'PopAllInOne 无账号系统、无统计分析，也不设接收所选内容的自有服务器。全部源代码公开可查。')}</p>
+    <h2>${t('Processed locally on your Mac', '仅在本地处理的数据')}</h2>
     ${list([
-      t('Reading selections, recognizing content such as links, colors and dates, and text transformations.', '读取所选文字，识别链接、颜色、日期等内容，以及文本转换。'),
-      t('Text recognition with Apple Vision and automatic screenshot redaction.', '使用 Apple Vision 提取文字，以及截图自动打码。'),
-      t('History, encrypted with AES-256-GCM. You choose how long it is kept.', '历史记录，使用 AES-256-GCM 加密，保留时长由你决定。'),
-      t('API keys, stored in the macOS Keychain.', 'API 密钥，保存在 macOS 钥匙串。')
+      t('Reading selections, offline content recognition (links, colors, dates, math, etc.) and text transformations.', '文本读取、离线内容识别（链接、颜色、日期、算式等）及文本转换。'),
+      t('Text extraction via Apple Vision and automatic screenshot privacy redaction.', '基于 Apple Vision 的文字识别与截图自动隐私脱敏。'),
+      t('Capture history encrypted with AES-256-GCM, with configurable retention.', '使用 AES-256-GCM 加密保存的历史记录，保留时长可自主配置。'),
+      t('API keys stored in the macOS Keychain.', '保存在 macOS 钥匙串中的 API 密钥。')
     ])}
-    <h2>${t('What leaves your Mac, and when', '什么时候会有内容离开你的 Mac')}</h2>
+    <h2>${t('When data leaves your Mac', '对外发送数据的场景')}</h2>
     ${list([
-      t('When you click an action that uses an online service, the selection goes from your Mac straight to that service: for example Google Translate, DeepL, your search engine, or the AI provider you set up. Their privacy policies apply.', '点击需要在线服务的动作时，所选内容会从你的 Mac 直接发送到该服务，例如 Google 翻译、DeepL、你的搜索引擎或你配置的 AI 服务，并适用它们各自的隐私政策。'),
-      t('If you turn on iCloud sync, history is end-to-end encrypted before it is uploaded to your own iCloud.', '开启 iCloud 同步后，历史记录会先端到端加密，再上传到你自己的 iCloud。'),
-      t('If you allow automatic updates, the app asks GitHub whether there is a new version. Nothing about you is sent with the request.', '你同意自动更新后，App 会向 GitHub 查询有没有新版本，请求里不附带任何关于你的信息。'),
-      t('Plugins do what their page and the install window say. Scripts run in a sandbox without network access unless they declare it.', '插件的行为会在插件页面和安装窗口中列明。脚本在沙盒中运行，未声明联网权限就无法联网。'),
-      t('Local AI agents get nothing unless you turn this on, and what they receive is redacted first.', '本机 AI 智能体默认拿不到任何内容；开启后，发给它们的内容也会先脱敏。')
+      t('Invoking an online action sends the selected content directly from your Mac to the configured provider (such as Google Translate, DeepL, search engines or AI APIs), subject to their privacy policies.', '调用在线动作时，所选内容由本机直连至用户配置的对应服务商（如 Google 翻译、DeepL、搜索引擎或 AI 接口），并适用其各自隐私政策。'),
+      t('When iCloud sync is enabled, history is end-to-end encrypted before uploading to your own iCloud storage.', '启用 iCloud 同步后，历史记录经端到端加密后再上传至用户个人的 iCloud 存储。'),
+      t('With automatic updates enabled, the app queries GitHub for release metadata without transmitting personal identifiers.', '启用自动更新后，应用仅向 GitHub 查询版本元数据，不附带任何用户标识信息。'),
+      t('Plugins operate strictly within the permissions displayed during review; scripts run sandboxed without network access unless explicitly declared.', '插件仅在安装审阅时列明的权限范围内运行；未声明联网权限的脚本在沙盒中无法访问网络。'),
+      t('Local AI agent access is disabled by default; when enabled, returned text and screenshots are automatically redacted first.', '本地 AI 智能体桥接默认关闭；启用后，返回的文本与截图均会先经自动脱敏处理。')
     ])}
     <h2>${t('System permissions', '系统权限')}</h2>
     ${list([
-      t('Accessibility, called System & App Protection Override since macOS 27.3, to read the text you select and put a replacement back.', '「辅助功能」（macOS 27.3 起叫「系统与App保护覆盖」）：读取你选中的文字，并把替换结果写回去。'),
-      t('Screen Recording, only for Screen Brush and screenshots.', '「屏幕录制」：仅用于屏幕画笔和截图。')
+      t('Accessibility (System & App Protection Override on macOS 27.3+): reads selected text and performs safe in-place replacement.', '「辅助功能」（macOS 27.3 及以上为「系统与App保护覆盖」）：读取所选文本并执行原位替换。'),
+      t('Screen Recording: used exclusively for Screen Brush OCR and screenshots.', '「屏幕录制」：仅用于屏幕画笔文字识别与截图。')
     ])}
     <h2>${t('This website', '本网站')}</h2>
     ${list([
-      t('No analytics, no ads, no third-party scripts. Traffic passes through Cloudflare, which protects the site and sees standard request data.', '没有统计分析、广告和第三方脚本。访问流量会经过 Cloudflare，由它负责防护，并会看到常规请求数据。'),
-      t('A plugin download adds one to that plugin\'s counter. Nothing about you is stored with it.', '下载插件时，该插件的下载次数加一，不会记录与你有关的信息。'),
-      t('If you sign in to submit a plugin, we store your GitHub ID, username and display name, your submissions and review results. One cookie keeps you signed in for up to 30 days. We request no access to your repositories or email.', '登录投稿时，我们会保存你的 GitHub ID、用户名、显示名称、投稿内容和审核结果。登录状态由一个 Cookie 保存，最长 30 天。我们不会请求访问你的仓库或邮箱。'),
-      t('To have your account data removed, open an issue on GitHub from that account.', '如需删除账号数据，请用该账号在 GitHub 上提交 issue。')
+      t('No analytics, ads or third-party scripts. Traffic is routed through Cloudflare for security protection, which processes standard request metadata.', '无统计分析、广告及第三方脚本。访问流量经由 Cloudflare 提供安全防护并处理常规请求元数据。'),
+      t('Plugin downloads increment an anonymous counter without storing personal data.', '插件下载仅累加匿名下载计数，不记录任何用户信息。'),
+      t('Signing in to submit a plugin stores your GitHub ID, username, display name, submissions and review decisions, using a session cookie valid for up to 30 days. No repository or email access is requested.', '登录投稿时仅保存 GitHub ID、用户名、显示名称、投稿内容与审核记录，会话 Cookie 有效期最长 30 天，不请求访问仓库或邮箱。'),
+      t('To request removal of account data, open an issue on GitHub from that account.', '如需删除账号数据，请使用对应账号在 GitHub 提交 issue。')
     ])}
     </article>`
   })

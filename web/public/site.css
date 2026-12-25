@@ -149,32 +149,41 @@ main { padding: 0 var(--gutter) }
 .home .top .wordmark b { color: light-dark(#062a80, #9fd0ff) }
 .home .top nav a:hover { background: light-dark(rgb(255 255 255 / .35), rgb(255 255 255 / .12)) }
 .home .hero { margin-top: 8px; min-height: min(calc(100svh - 16px), 940px); padding-top: clamp(128px, 21svh, 210px); padding-bottom: 96px }
-.hero h1 { width: fit-content; font-size: clamp(38px, 5.5vw, 84px); line-height: 1.1; letter-spacing: -.04em; font-weight: 750 }
-.hero h1:lang(zh-Hans) { font-size: clamp(36px, 5.9vw, 88px); line-height: 1.26; letter-spacing: 0 }
-.hero .lead { max-width: 27em; margin: clamp(22px, 2.4vw, 34px) 0 26px }
+.hero h1 { width: fit-content; font-size: clamp(34px, 4.7vw, 72px); line-height: 1.12; letter-spacing: -.04em; font-weight: 750 }
+.hero h1:lang(zh-Hans) { font-size: clamp(34px, 5.2vw, 76px); line-height: 1.26; letter-spacing: 0 }
+.hero .lead { max-width: 28em; margin: clamp(22px, 2.4vw, 34px) 0 26px }
 .hero .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px } .hero .get .note { margin: 0; line-height: 1.55 }
 /* A heading does what it says: selected, drawn over with Screen Brush, covered. The app's welcome guide marks its titles the same way. */
 .picked { background: linear-gradient(var(--pick), var(--pick)) 0 0 / 100% 100% no-repeat; position: relative; display: inline-block; padding: 0 .06em; margin-left: -.06em }
-.picked::before, .picked::after { content: ''; position: absolute; width: 3px; top: 0; bottom: 0; background: var(--fill) }
+.picked::before, .picked::after { content: ''; position: absolute; width: 3px; top: 0; bottom: 0; background: var(--fill); transition: opacity .16s ease }
 .picked::before { left: 0 } .picked::after { left: calc(100% - 3px) }
+.picked.cleared { background-image: none; animation: none !important }
+.picked.cleared::before, .picked.cleared::after { opacity: 0; animation: none !important }
 .brushed { position: relative; display: inline-block; isolation: isolate }
 .brushed::before { content: ''; position: absolute; z-index: -1; inset: .1em -.2em .04em; border-radius: 99px; background: light-dark(rgb(255 230 0 / .72), rgb(255 230 0 / .4)); transform: rotate(-1.4deg) }
 .covered { display: inline-block; padding: 0 .16em; border-radius: .1em; background: var(--ink); color: var(--bg) }
 @media (prefers-reduced-motion: no-preference) {
-  .hero .picked, .hero .picked::after { animation: pick .7s cubic-bezier(.3, .1, .2, 1) .5s backwards } .hero .picked::after { animation-name: caret } .hero .picked.still, .hero .picked.still::after { animation: none }
+  .hero .picked:not(.cleared), .hero .picked:not(.cleared)::after { animation: pick .7s cubic-bezier(.3, .1, .2, 1) .5s backwards } .hero .picked:not(.cleared)::after { animation-name: caret } .hero .picked.still, .hero .picked.still::after { animation: none }
   @supports (animation-timeline: view()) { .brushed::before { animation: stroke linear both; animation-timeline: view(); animation-range: cover 12% cover 38% } }
 }
 @keyframes pick { from { background-size: 0 100% } } @keyframes caret { from { left: 0 } } @keyframes stroke { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0 -1em 0 0) } }
 .then { display: block }
 
-/* Scenes: words on the left, the desk on the right, like the welcome guide. The chosen line is selected. */
-.scenes { display: grid; grid-template-columns: minmax(300px, 4fr) minmax(0, 8fr); border-radius: 20px; overflow: clip; background: var(--card) }
-.scenes fieldset { display: grid; align-content: center; gap: 4px; min-width: 0; padding: clamp(24px, 3vw, 44px) } .scenes legend { display: contents } .scenes h2 { margin-bottom: 20px }
-.scenes label { position: relative; padding: 9px 0; cursor: pointer; font-size: 16px; line-height: 1.6 } .scenes input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer }
-.scenes label b { display: block; width: fit-content; padding: 1px 6px; margin-left: -6px; font: 600 19px/1.5 var(--head); color: var(--soft) } .scenes label:hover b { color: var(--ink) }
-.scenes label span { display: none; color: var(--soft); margin-top: 6px }
-.scenes :checked ~ b { color: var(--ink); background: var(--pick); box-shadow: -2px 0 var(--fill), 2px 0 var(--fill) } .scenes :checked ~ span { display: block } .scenes :focus-visible ~ b { outline: 3px solid var(--blue); outline-offset: 5px; border-radius: 3px }
-.scenes .desk { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 640px; border-radius: 0; overflow: hidden }
+/* Scenes: compact horizontal tabs above the desk stage */
+.scenes { display: grid; gap: 0; border-radius: 20px; overflow: clip; background: var(--card); border: 1px solid var(--line) }
+.scenes-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 28px; padding: clamp(22px, 2.8vw, 34px) clamp(22px, 3vw, 40px) 0 }
+.scenes-head h2 { font-size: clamp(24px, 2.8vw, 34px) }
+.scenes fieldset { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--raised) }
+.scenes .tab { position: relative; cursor: pointer }
+.scenes .tab input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer }
+.scenes .tab span { display: block; padding: 8px 16px; border-radius: 9px; font: 600 15px/1.3 var(--body); color: var(--soft); white-space: nowrap; transition: background .15s, color .15s, box-shadow .15s }
+.scenes .tab:hover span { color: var(--ink) }
+.scenes .tab :checked + span { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .1), 0 0 0 .5px var(--line) }
+.scenes .tab :focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px }
+.scenes-desc { padding: 14px clamp(22px, 3vw, 40px) 22px }
+.scenes-desc .desc { display: none; margin: 0; color: var(--soft); font-size: 16px; line-height: 1.6 }
+.scenes:has([value=read]:checked) .desc.read, .scenes:has([value=ask]:checked) .desc.ask, .scenes:has([value=fix]:checked) .desc.fix, .scenes:has([value=send]:checked) .desc.send { display: block }
+.scenes .desk { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 600px; border-radius: 0; overflow: hidden }
 .scene { display: none; width: min(560px, 100%); grid-template-columns: minmax(0, 1fr) } @media (min-width: 1240px) { .scene { zoom: 1.15 } }
 .scenes:has([value=read]:checked) .read, .scenes:has([value=ask]:checked) .ask, .scenes:has([value=fix]:checked) .fix, .scenes:has([value=send]:checked) .send { display: grid; justify-items: center }
 .scene .window { width: 100%; padding: 46px 32px 84px; font-size: 16px; line-height: 1.75 } .scene .window p { margin: 0 } .scene h3 { font: 700 20px/1.4 var(--body); letter-spacing: 0; margin: 4px 0 12px }
@@ -216,10 +225,19 @@ main { padding: 0 var(--gutter) }
 .get .note { margin: 10px 0 0 }
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px clamp(32px, 6vw, 96px); align-items: center }
 .split h2 + p { margin-top: 18px } .split > img { width: 100%; height: auto; border-radius: 14px }
-.paper { background: var(--card); border: 1px solid var(--line); padding: clamp(20px, 3vw, 40px); font-size: clamp(17px, 1.6vw, 20px); line-height: 2; border-radius: 12px }
-.paper p { margin: 0 0 .5em } .paper p:last-child { margin: 0 }
-.paper button { font: 500 .88em/1.5 var(--mono); color: inherit; background: none; border: 0; border-bottom: 2px solid var(--fill); padding: 5px 2px; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left }
-.paper button:hover, .paper button[aria-expanded=true] { background: var(--pick) }
+/* Offline content recognition single-line carousel */
+.carousel-stage { display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; min-height: 360px; padding: clamp(92px, 10vw, 120px) clamp(16px, 4vw, 48px) 24px; gap: 28px; overflow: visible }
+.carousel-track { width: 100%; display: grid; place-items: center }
+.carousel-slide { max-width: 100%; animation: slideIn .32s cubic-bezier(.16, 1, .3, 1) }
+@keyframes slideIn { from { opacity: 0; transform: translateY(8px) } }
+.carousel-line { margin: 0; padding: 18px clamp(20px, 3.2vw, 34px); border-radius: 14px; background: #fff; color: #1d1f24; font-size: clamp(18px, 2vw, 23px); line-height: 1.6; text-align: center; box-shadow: 0 0 0 .5px rgb(0 0 0 / .24), 0 18px 46px rgb(0 0 0 / .3); max-width: min(760px, 100%) }
+.carousel-line button { font: 500 .9em/1.45 var(--mono); color: #15181e; background: rgb(42 112 238 / .08); border: 0; border-bottom: 2px solid var(--fill); border-radius: 6px 6px 2px 2px; padding: 3px 8px; margin: 0 2px; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; transition: background .14s, transform .1s }
+.carousel-line button:hover, .carousel-line button[aria-expanded=true], .carousel-line button.clicking { background: #b8d3ff }
+.carousel-line button.clicking { transform: scale(.97) }
+.carousel-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; position: relative; z-index: 4 }
+.carousel-dots button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 99px; background: rgb(16 18 24 / .5); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: rgb(255 255 255 / .84); font: 500 13px/1 var(--body); cursor: pointer; transition: background .16s, color .16s }
+.carousel-dots button:hover { background: rgb(16 18 24 / .72); color: #fff }
+.carousel-dots button[aria-selected=true] { background: #fff; color: #15181e; font-weight: 600; box-shadow: 0 2px 8px rgb(0 0 0 / .22) }
 
 .section-head { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px clamp(32px, 6vw, 96px); align-items: end; margin-bottom: 32px } .section-head p { margin: 0; color: var(--soft) }
 [data-brush] { display: grid; grid-template-columns: minmax(0, 1fr) 328px; gap: 32px; align-items: start; cursor: crosshair; user-select: none; -webkit-user-select: none; overflow: hidden; padding-bottom: 104px } [data-brush] > .caps { position: absolute; left: clamp(14px, 4vw, 56px); bottom: 28px; margin: 0; pointer-events: none }
@@ -359,8 +377,9 @@ label { font-size: 15px } textarea, input:not([type]), select { width: 100%; pad
 
 @media (max-width: 1080px) { [data-brush] { grid-template-columns: minmax(0, 1fr) } .landing { justify-items: center } }
 @media (max-width: 860px) {
-  .split, .section-head, .steps > li, .faq, .plugin-body, .submit-grid, .scenes, .wall, .docs main { grid-template-columns: minmax(0, 1fr) }
+  .split, .section-head, .steps > li, .faq, .plugin-body, .submit-grid, .wall, .docs main { grid-template-columns: minmax(0, 1fr) }
   .redact > :first-child { order: 0 } .under .note { margin-left: 0 } .mail { margin-left: 0 }
+  .scenes .tab span { padding: 7px 12px; font-size: 14px } .carousel-stage { min-height: 330px; padding-top: 104px }
   .install-head { grid-template-columns: auto minmax(0, 1fr) } .install-head .get { grid-column: 1 / -1 }
   .toc { position: static; max-height: none } .toc a { padding-block: 9px } .toc summary { padding: 8px 0 }
   .facts dl div { grid-template-columns: 1fr } .extras > div { grid-template-columns: minmax(0, 1fr) } .extras figure, .extras .wide { grid-column: auto }

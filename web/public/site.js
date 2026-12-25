@@ -115,15 +115,15 @@ function wire(root, { text, translation, swap, close, found, acts: more = {} }) 
       $('[data-source]', card).textContent = known.source.replace(/\n/g, ' ')
       const answer = $('p[data-text]', card)
       wire(card, { text: () => known.text, close, acts: {
-        back: (b, bubble) => bubble(b, t('The app translates the result back, so you can check that the meaning held.', 'App 会把译文翻回原语言，方便确认意思没变。')),
-        explain: (b, bubble) => bubble(b, t('Select a word in the original, and the app asks AI what it means in this sentence.', '在原文里选中一个词，App 会让 AI 解释它在这句话里的意思。')),
-        other: (b, bubble) => bubble(b, t('The app opens this engine’s translation here, next to the first one.', 'App 会在这里展开这个引擎的译文，和上面的对照着看。'))
+        back: (b, bubble) => bubble(b, t('Translates the result back to the source language to verify meaning.', '将译文回译至源语言，便于核对语义是否准确。')),
+        explain: (b, bubble) => bubble(b, t('Select a word in the original text to have AI explain it in context.', '选中原文中的词语后，调用 AI 结合语境进行解释。')),
+        other: (b, bubble) => bubble(b, t('Expands this engine’s translation inline for side-by-side comparison.', '在此展开该引擎的译文，与上方结果进行对照。'))
       } })
       swap(card)
       stream(answer, known.text)
     },
-    save: b => bubble(b, t('The app saves this to Apple Notes, Obsidian, Notion, Logseq, Bear or a Markdown file.', 'App 会把它存进 Apple 备忘录、Obsidian、Notion、Logseq、Bear 或 Markdown 文件。')),
-    ai: b => stream(bubble(b), t('The app sends this to the AI you connected, and the answer streams in right here.', 'App 会把它发给你接入的 AI，回答就在这里逐字出现。')),
+    save: b => bubble(b, t('Saves to Apple Notes, Obsidian, Notion, Logseq, Bear or a Markdown file.', '保存至 Apple 备忘录、Obsidian、Notion、Logseq、Bear 或 Markdown 文件。')),
+    ai: b => stream(bubble(b), t('Sends the selection to your configured AI provider and streams the response here.', '将选中内容发送至已配置的 AI 服务，回答将在此流式输出。')),
     more: b => menu(b, [
       link(t('Search Google', '用 Google 搜索'), `https://www.google.com/search?q=${encodeURIComponent(text())}`),
       el('button', { type: 'button', textContent: t('Read aloud', '朗读'), onclick: e => { e.stopPropagation(); acts.speak(b) } }),
@@ -181,9 +181,12 @@ function popup(host) {
       box.style.top = `${beside ? title.top - o.top : host.clientHeight - height - 72}px`
       return
     }
-    const above = content.matches('.bar') && rect.top - height - 10 > o.y + 6
+    const title = host.matches('.hero') ? $('h1', host).getBoundingClientRect() : null
+    const secondLine = title && rect.top > title.top + 12
+    const gap = host.matches('.carousel-stage') ? 26 : 10
+    const above = content.matches('.bar') && !secondLine && rect.top - height - gap > o.y + 6
     box.style.left = `${Math.max(10, Math.min(o.width - width - 10, x + rect.width / 2 - width / 2)) + (host === document.body ? scrollX : 0)}px`
-    box.style.top = `${(above ? rect.top - height - 10 : rect.bottom + 10) - o.top}px`
+    box.style.top = `${(above ? rect.top - height - gap : rect.bottom + 10) - o.top}px`
   }
   const show = (text, rect, { from = null, line = null } = {}) => {
     hide()
@@ -202,22 +205,104 @@ function popup(host) {
 
 if ($('#bar')) {
   const floating = popup(document.body)
-  $('[data-note]')?.addEventListener('click', e => {
-    const b = e.target.closest('button')
-    if (!b) return
-    const bar = floating.show(b.textContent, b.getBoundingClientRect(), { from: b })
-    if (e.detail === 0) $('.slot button', bar).focus()
-  })
   let fresh = false // a press that selects nothing must not bring back the bar of an older selection
   document.addEventListener('selectionchange', () => { fresh = true })
   document.addEventListener('pointerdown', e => { fresh = false; if (!floating.box.contains(e.target)) floating.hide() })
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { const back = floating.anchor(); floating.hide(); back?.focus() } })
   document.addEventListener('pointerup', e => setTimeout(() => {
     const s = getSelection(), text = s.toString().trim()
-    if (!fresh || !text || e.target.closest?.('.pop, .glass, [data-brush]') || !$('main').contains(s.anchorNode)) return
+    if (!fresh || !text || e.target.closest?.('.pop, .glass, [data-brush], [data-note-carousel]') || !$('main').contains(s.anchorNode)) return
     const line = s.anchorNode.parentElement.closest('[data-line]')
     floating.show(text, s.getRangeAt(0).getBoundingClientRect(), { line: line?.contains(s.focusNode) ? line : null })
   }))
+}
+
+// MARK: - Offline content recognition single-line carousel
+
+const carousel = $('[data-note-carousel]')
+if (carousel && $('#bar')) {
+  const slides = [...carousel.querySelectorAll('[data-slide]')], tabs = [...carousel.querySelectorAll('[data-slide-to]')], cursor = $('.cursor', carousel), pop = popup(carousel)
+  let index = 0, run = 0, visible = false, pausedUntil = 0
+  const at = (x, y) => { const r = carousel.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
+  const move = async (x, y, ms) => {
+    const to = at(x, y)
+    await cursor.animate([{ transform: cursor.style.transform || to }, { transform: to }], { duration: calm ? 0 : ms, easing: 'cubic-bezier(.45, 0, .2, 1)' }).finished
+    cursor.style.transform = to
+  }
+  const selectSlide = i => {
+    index = (i + slides.length) % slides.length
+    pop.hide()
+    cursor.classList.remove('on')
+    slides.forEach((s, k) => { s.hidden = k !== index; s.classList.toggle('active', k === index) })
+    tabs.forEach((b, k) => b.setAttribute('aria-selected', String(k === index)))
+    return $('button', slides[index])
+  }
+  const openFor = btn => pop.show(btn.textContent, btn.getBoundingClientRect(), { from: btn })
+
+  async function loop(startAt = index) {
+    const mine = ++run, over = () => mine !== run
+    index = startAt
+    while (!over()) {
+      while (!over() && (!visible || document.hidden || Date.now() < pausedUntil)) await wait(250)
+      if (over()) return
+      const btn = selectSlide(index)
+      if (calm) { openFor(btn); return }
+      await wait(420); if (over()) return
+      const br = btn.getBoundingClientRect(), sr = carousel.getBoundingClientRect()
+      cursor.style.transform = at(sr.left + sr.width * .62, sr.top + sr.height * .72)
+      cursor.classList.add('on')
+      await move(br.left + br.width / 2, br.top + br.height * .55, 480); if (over()) return
+      btn.classList.add('clicking')
+      await wait(120); if (over()) return
+      btn.classList.remove('clicking')
+      const bar = openFor(btn)
+      const smart = $('.slot button', bar)
+      const hasDetail = Boolean(btn.dataset.says || detect(btn.textContent)?.show)
+      if (hasDetail && smart) {
+        await wait(520); if (over()) return
+        const tr = smart.getBoundingClientRect()
+        await move(tr.left + tr.width / 2, tr.top + tr.height * .55, 420); if (over()) return
+        smart.classList.add('hover')
+        await wait(240); if (over()) return
+        smart.click()
+        smart.classList.remove('hover')
+        await wait(220); if (over()) return
+        cursor.classList.remove('on')
+        await wait(2600); if (over()) return
+      } else {
+        await wait(320); if (over()) return
+        cursor.classList.remove('on')
+        await wait(2200); if (over()) return
+      }
+      index = (index + 1) % slides.length
+    }
+  }
+
+  carousel.addEventListener('click', e => {
+    const tab = e.target.closest('[data-slide-to]')
+    if (tab) {
+      run++; pausedUntil = Date.now() + 7000
+      const btn = selectSlide(Number(tab.dataset.slideTo))
+      openFor(btn)
+      if (!calm) loop((index + 1) % slides.length)
+      return
+    }
+    const token = e.target.closest('.carousel-line button')
+    if (token) {
+      run++; pausedUntil = Date.now() + 7000
+      cursor.classList.remove('on')
+      const bar = openFor(token)
+      if (e.detail === 0) $('.slot button', bar)?.focus()
+      if (!calm) loop((index + 1) % slides.length)
+    }
+  })
+  carousel.addEventListener('pointerenter', () => { pausedUntil = Math.max(pausedUntil, Date.now() + 4000) })
+  carousel.addEventListener('pointerdown', e => { if (pop.box.contains(e.target)) { run++; cursor.classList.remove('on'); pausedUntil = Date.now() + 8000; if (!calm) loop((index + 1) % slides.length) } })
+
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting
+    if (visible && run === 0) loop(0)
+  }, { threshold: .35 }).observe(carousel)
 }
 
 // MARK: - Selecting, shown by a pointer until the visitor does it
@@ -226,7 +311,8 @@ for (const desk of document.querySelectorAll('[data-select]')) {
   const line = $('[data-line]', desk), node = line.firstChild, cursor = $('.cursor', desk), pop = popup(desk)
   let run = 0
   const mark = range => { if (globalThis.Highlight) range ? CSS.highlights.set('demo', new Highlight(range)) : CSS.highlights.delete('demo') }
-  const stop = () => { run++; mark(null); pop.hide(); cursor.classList.remove('on') }
+  const clearMark = () => { mark(null); if (line.matches('.picked')) line.classList.add('cleared') }
+  const stop = () => { run++; clearMark(); pop.hide(); cursor.classList.remove('on') }
   const at = (x, y) => { const r = desk.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
   const move = async (x, y, ms) => {
     const to = at(x, y)
@@ -244,6 +330,7 @@ for (const desk of document.querySelectorAll('[data-select]')) {
     const n = node.length, title = line.matches('.picked')
     if (title) { // selected by its own animation, which the pointer follows
       const { left, right, bottom } = line.getBoundingClientRect()
+      line.classList.remove('cleared')
       line.classList.add('still'); line.getBoundingClientRect(); line.classList.remove('still') // from the start again
       cursor.style.transform = at(left, bottom - 24)
       await wait(calm ? 0 : 500); if (over()) return
@@ -269,10 +356,11 @@ for (const desk of document.querySelectorAll('[data-select]')) {
     b.classList.add('hover')
     await wait(calm ? 0 : 450); if (over()) return
     b.click()
+    clearMark()
     await wait(calm ? 0 : 600); if (over()) return
     cursor.classList.remove('on')
   }
-  desk.addEventListener('pointerdown', e => { if (!pop.box.contains(e.target) && !e.target.closest('[data-replay]')) stop(); else if (pop.box.contains(e.target)) { run++; cursor.classList.remove('on') } })
+  desk.addEventListener('pointerdown', e => { if (!pop.box.contains(e.target) && !e.target.closest('[data-replay]')) stop(); else if (pop.box.contains(e.target)) { run++; clearMark(); cursor.classList.remove('on') } })
   $('[data-replay]', desk).addEventListener('click', play)
   new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); if (!calm) play() } }, { threshold: .5 }).observe(desk)
 }
