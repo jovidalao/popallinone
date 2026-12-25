@@ -226,7 +226,7 @@ export function home(ctx, plugins) {
       <h2>${t('Missing a button? Make one in ten lines.', raw('少一个按钮？<wbr>十行文字<wbr>就能做一个。'))}</h2>
       <p>${t('A plugin is a single text file: a link, an AI prompt or a small script. Scripts run in a sandbox and get network or file access only if the plugin requests it and you allow it.', '插件就是一个文本文件，内容可以是链接、AI 提示词或一小段脚本。脚本在沙盒中运行，只有插件声明并经你同意后，才能联网或读写文件。')}</p>
       <p class="note">${t('Prefer the Shortcuts app? Translate, Ask AI, Save to Notes App, Redact Image and Open Screen Brush are available as actions.', '习惯用「快捷指令」？翻译、问 AI、存笔记、图片打码和打开屏幕画笔都能直接调用。')}</p>
-      <p class="pair"><a class="button quiet" href="${path('/plugins')}">${t('Browse plugins', '浏览插件')}</a> <a href="${path('/plugins/guide')}">${t('Write your own', '自己写一个')}</a></p>
+      <p class="pair"><a class="button quiet" href="${path('/plugins')}">${t('Browse plugins', '浏览插件')}</a> <a href="${path('/plugins/guide')}">${t('Have an AI make one', '让 AI 做一个')}</a></p>
       <figure class="file"><figcaption>github-search.paio</figcaption><pre><code>${PLUGIN}</code></pre></figure>
     </div>
     ${picture(ctx, 'review', t('Before a plugin is installed, the app shows what it does and its full source', '安装插件前，App 会列出它能做什么，并显示完整源代码'))}

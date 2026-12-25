@@ -590,3 +590,52 @@ document.addEventListener('click', e => {
   clearTimeout(help.timer)
   help.timer = setTimeout(() => { help.hidden = true }, 12_000)
 })
+
+// MARK: - Documents: contents, copying
+
+const contents = $('.toc details')
+if (contents) {
+  const wide = matchMedia('(min-width: 861px)'), links = [...contents.querySelectorAll('a')]
+  const places = links.map(a => document.getElementById(decodeURIComponent(a.hash.slice(1))))
+  const fit = () => { contents.open = wide.matches }
+  const mark = () => {
+    const here = links[Math.max(0, places.findLastIndex(h => h.getBoundingClientRect().top < innerHeight / 4))]
+    if (here.ariaCurrent) return
+    for (const a of links) a.ariaCurrent = a === here ? 'true' : null
+    const box = contents.parentElement, top = here.offsetTop
+    if (wide.matches && (top < box.scrollTop || top + here.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = top - box.clientHeight / 2
+  }
+  fit()
+  mark()
+  wide.addEventListener('change', fit)
+  addEventListener('scroll', mark, { passive: true })
+  contents.addEventListener('click', e => { if (e.target.closest('a') && !wide.matches) contents.open = false })
+}
+
+/** Says on the button itself whether it worked. */
+const copyWith = (button, write) => button.addEventListener('click', async () => {
+  const label = [...button.childNodes]
+  let done = true
+  try { await write() } catch { done = false }
+  button.textContent = done ? t('Copied', '已复制') : t('The browser blocked copying', '浏览器阻止了复制')
+  setTimeout(() => button.replaceChildren(...label), 2000)
+})
+
+for (const pre of document.querySelectorAll('.docs .prose pre')) {
+  const button = el('button', { type: 'button', className: 'copy', textContent: t('Copy', '复制') }), box = el('div', { className: 'snippet' })
+  pre.replaceWith(box)
+  box.append(pre, button)
+  copyWith(button, () => navigator.clipboard.writeText(pre.textContent))
+}
+
+const guideButton = $('[data-copy-guide]')
+if (guideButton) {
+  guideButton.hidden = false
+  // A promise inside the item: Safari allows copying only while the click is being handled.
+  copyWith(guideButton, () => navigator.clipboard.write([new ClipboardItem({
+    'text/plain': fetch(guideButton.dataset.copyGuide).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(guide => new Blob([
+      t('Write a plugin for the macOS utility PopAllInOne, following the guide below. What I want is at the very end.', '请按照下面的文档，为 macOS 工具 PopAllInOne 编写一个插件。我的需求在最后。'),
+      `\n\n${guide}\n\n`, t('The plugin I want: ', '我想要的插件：')
+    ], { type: 'text/plain' }))
+  })]))
+}

@@ -62,7 +62,7 @@ icon: kubai:git-branch
 https://github.com/search?q={text}
 ```
 
-更多插件在[插件商店](https://popallin.one/zh/plugins)。也可以[自己写一个](Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md)，内容可以是链接、AI 提示词或脚本。脚本在沙盒里运行，安装前都能看到完整源码。
+更多插件在[插件商店](https://popallin.one/zh/plugins)。也可以让 AI 做一个：在设置中复制说明，说出想要的功能，再把回答粘贴回来。插件可以打开链接、发送提示词、运行脚本，也能用脚本可以实现的任何方式接入新的 AI，例如 Ollama 或你自己的服务器。全部能力见[插件开发文档](https://popallin.one/zh/plugins/guide)，另有[供 AI 读取的 Markdown 版本](https://popallin.one/zh/plugins/guide.md)。脚本和程序都在沙盒里运行，安装前都能看到完整源码。
 
 ## 让 AI 助手接入
 
@@ -106,6 +106,10 @@ AI 助手使用的命令行工具：
 ```
 
 先看 [CONTRIBUTING.md](CONTRIBUTING.md)。其他文档（均为英文）：[架构](DEVELOPMENT.md)、[编程助手须遵守的规则](AGENTS.md)、[产品承诺](PLAN.md)、[插件审核流程](PLUGIN_REVIEW.md)、[官网](web/README.md)、[报告安全问题](SECURITY.md)。
+
+## 鸣谢
+
+特别鸣谢 [Kubai](https://x.com/Kubai087) 老师为 PopAllInOne 设计 App 图标。应用内和官网的界面图标来自开源图标库 [Kubai Icons](https://icons.kubai.design)。
 
 ## 许可证
 

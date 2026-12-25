@@ -40,6 +40,25 @@ test('pages render in both languages and unknown ones are 404', async () => {
   assert.match((await guest.go('/')).headers.get('content-security-policy'), /script-src 'self'/)
 })
 
+test('the plugin docs are a page for people and Markdown for an AI', async () => {
+  for (const [prefix, source] of [['', 'PluginGuide.md'], ['/zh', 'PluginGuide.zh-Hans.md']]) {
+    const original = readFileSync(new URL(`../../Sources/PopAllInOneCore/Plugins/${source}`, import.meta.url), 'utf8')
+    const page = await guest.go(`${prefix}/plugins/guide`, { headers: { accept: 'text/html,*/*' } })
+    assert.match(page.headers.get('content-type'), /text\/html/)
+    assert.equal(page.headers.get('vary'), 'Accept')
+    assert.ok(page.text.includes(`type="text/markdown" href="${BASE}${prefix}/plugins/guide.md"`))
+    for (const answer of [await guest.go(`${prefix}/plugins/guide.md`), await guest.go(`${prefix}/plugins/guide`, { headers: { accept: 'text/markdown, text/html, */*' } })]) {
+      assert.match(answer.headers.get('content-type'), /text\/markdown/)
+      assert.equal(answer.text, original)
+    }
+    const ids = [...page.text.matchAll(/ id="([^"]+)"/g)].map(m => m[1]), links = [...page.text.matchAll(/href="#([^"]+)"/g)].map(m => m[1])
+    assert.equal(new Set(ids).size, ids.length, 'two sections have the same address')
+    for (const link of links) assert.ok(ids.includes(link), `#${link} leads nowhere`)
+    assert.ok(!page.text.includes('```') && !/<p>\|/.test(page.text), 'Markdown left on the page')
+  }
+  assert.ok((await guest.go('/llms.txt')).text.includes('/plugins/guide.md'))
+})
+
 test('every file the pages name is served', async () => {
   const pages = await Promise.all(['/', '/zh', '/download', '/zh/download'].map(p => guest.go(p)))
   const urls = new Set(pages.flatMap(p => [...p.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1].replaceAll('&#38;', '&'))))
@@ -104,6 +123,7 @@ test('a plugin goes from upload to published to updated to removed', async () =>
 
   assert.match((await bob.submit(plugin({ version: '9.0.0' }))).text, /already belongs to @alice/)
   assert.match((await alice.submit(plugin({ version: '1.0.0' }))).text, /must be higher/)
+  assert.match((await alice.submit(plugin().replace(/^version: .*\n/m, ''))).text, /<code>version<\/code>/)
   const update = alice.idOf(await alice.submit(plugin({ version: '1.10.0', extra: 'permissions: network\noutput: copy', body: '--- shell\ncurl -s https://api.example.com/?q=1' })))
   const review = await admin.go(`/admin/submissions/${update}`)
   assert.match(review.text, /adds permissions: network/)
@@ -118,6 +138,32 @@ test('a plugin goes from upload to published to updated to removed', async () =>
   assert.equal((await guest.go('/plugins/word-count.paio')).status, 404)
   assert.equal((await guest.go('/plugins/word-count')).status, 410)
   assert.equal(JSON.parse((await guest.go('/plugins.json')).text).removed[0].id, 'word-count')
+})
+
+test('a plugin that starts a program shows its own drawing, and a new command is pointed out', async () => {
+  const drawing = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>'
+  const local = (version, command, icon = drawing) => plugin({ id: 'local-ai', name: 'Local AI', version, extra: `command: ${command}\npermissions: localhost, ~/.ollama`, body: `--- icon\n${icon}\n\n--- ai\n{text}` })
+  assert.match((await guest.go('/plugins/check', { method: 'POST', body: local('1.0.0', 'ollama run x', '<svg viewBox="0 0 1 1"><script>alert(1)</script></svg>') })).text, /is not allowed/)
+  const first = alice.idOf(await alice.submit(local('1.0.0', 'ollama run llama3.2')))
+  assert.equal(store.submission(first).risk, 'high')
+  await admin.post(`/admin/submissions/${first}`, { decision: 'approve' })
+  const page = (await guest.go('/plugins')).text
+  assert.match(page, /<img class="svg-icon plain"[^>]+src="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"/)
+  assert.match(page, /Local program/)
+  assert.match(page, /Local services/)
+  const second = alice.idOf(await alice.submit(local('1.1.0', 'other run')))
+  const review = await admin.go(`/admin/submissions/${second}`)
+  await alice.post(`/submissions/${second}/withdraw`)
+  assert.match(review.text, /changes <code>command<\/code> from &#34;ollama run llama3.2&#34; to &#34;other run&#34;/)
+})
+
+test('every permission and the apps are named on the page', async () => {
+  const source = plugin({ id: 'all-access', name: 'All Access', extra: 'permissions: page, ai, links, localhost:1234, ~/Notes, write:~/Drafts\napps: com.apple.Safari', body: '--- shell\npop ask "$POP_TEXT"\npop open "$POP_PAGE_URL"' })
+  await admin.post(`/admin/submissions/${alice.idOf(await alice.submit(source))}`, { decision: 'approve' })
+  const [en, zh] = await Promise.all(['', '/zh'].map(async lang => (await guest.go(`${lang}/plugins`)).text))
+  for (const label of ['Sees the web page address', 'Asks your AI', 'Opens web pages', 'Local port 1234', 'Reads ~/Notes', 'Changes ~/Drafts']) assert.ok(en.includes(`<li class="warn">${label}</li>`), label)
+  for (const label of ['读取当前网页的网址', '向你的 AI 提问', '打开网页', '本机端口 1234', '读取 ~/Notes', '修改 ~/Drafts']) assert.ok(zh.includes(`<li class="warn">${label}</li>`), label)
+  assert.match((await guest.go('/plugins/all-access')).text, /<dt>Only in<\/dt><dd>com\.apple\.Safari<\/dd>/)
 })
 
 test('names, ids and limits', async () => {

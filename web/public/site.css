@@ -85,7 +85,7 @@ kbd { font: 600 13px/1 var(--body); display: inline-grid; place-items: center; m
 .bottom ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 20px }
 .bottom li a { display: inline-block; padding: 8px 0; color: var(--ink); text-decoration: none }
 .bottom li a:hover { text-decoration: underline }
-.siblings { margin: 20px 0 0 }
+.credits { margin-top: 20px } .credits p { margin: 0 }
 
 /* The app's panels, at the app's own sizes (PanelStyle, CapsuleAndCardsViews.swift) */
 .bar, .glass, .bubble { color: var(--glass-ink); background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7); box-shadow: var(--glass-shadow) }
@@ -295,6 +295,7 @@ fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap
 .tile { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--ink); flex: none }
 .tile.large { width: 76px; height: 76px; border-radius: 19px }
 .mono-icon { font: 700 17px/1 var(--head) } .large .mono-icon { font-size: 28px }
+@media (prefers-color-scheme: dark) { .svg-icon.plain { filter: invert(.92) } }
 .official { display: inline-flex; align-items: center; gap: 4px; color: var(--blue) }
 .tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 12px } .tags .warn { color: var(--warn) }
 .empty { color: var(--soft); margin: 32px 0 }
@@ -346,16 +347,22 @@ label { font-size: 15px } textarea, input:not([type]), select { width: 100%; pad
 .message { margin: 12vh 0; max-width: 620px } .message p { margin-top: 16px }
 
 /* Documents */
-.docs main { display: grid; grid-template-columns: 220px minmax(0, 720px); gap: 24px clamp(32px, 6vw, 96px); padding-top: 32px } .docs.single main { grid-template-columns: minmax(0, 720px) }
-.toc { font-size: 15px; position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto } .toc ul { list-style: none; margin: 0 0 16px; padding: 0 } .toc a:not(.button) { display: block; padding: 6px 0; color: var(--soft); text-decoration: none } .toc a:not(.button):hover { color: var(--ink) }
-.prose h1 { margin-bottom: 24px } .prose h2 { font-size: 28px; margin: 56px 0 14px } .prose h3 { font-size: 20px; margin: 36px 0 10px } .prose ul, .prose ol { padding-left: 1.3em } .prose li { margin: .35em 0 } .prose code { font: .9em var(--mono); background: var(--raised); padding: .12em .35em; border-radius: 5px; overflow-wrap: anywhere } .prose pre { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; overflow-x: auto; font: 14.5px/1.65 var(--mono) } .prose pre code { background: none; padding: 0; font: inherit; overflow-wrap: normal }
+.docs main { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: 24px clamp(32px, 6vw, 96px); padding-top: 32px } .docs.single main { grid-template-columns: minmax(0, 720px) }
+.toc { font-size: 15px; position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto } .toc p { margin: 18px 0 4px; font-weight: 600 } .toc ul { list-style: none; margin: 0; padding: 0 } .toc a { display: block; padding: 5px 0 5px 12px; border-left: 2px solid var(--line); color: var(--soft); line-height: 1.45; text-decoration: none } .toc a:hover { color: var(--ink) } .toc a[aria-current] { color: var(--blue); border-color: currentColor }
+.toc summary { font-weight: 600 } @media (min-width: 861px) { .toc details[open] summary { display: none } } .toc details[open] > p:first-of-type { margin-top: 0 }
+.prose h1 { margin-bottom: 24px } .prose h2 { font-size: 28px; margin: 56px 0 14px } .prose h3 { font-size: 20px; margin: 36px 0 10px } .prose :is(h2, h3) { scroll-margin-top: 24px } .prose :is(h2, h3) > a { color: inherit; text-decoration: none } .prose :is(h2, h3) > a:hover::after { content: ' #'; color: var(--soft); font-weight: 400 }
+.prose ul, .prose ol { padding-left: 1.3em } .prose li { margin: .35em 0 } .prose code { font: .9em var(--mono); background: var(--raised); padding: .12em .35em; border-radius: 5px; overflow-wrap: anywhere } .prose pre { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; overflow-x: auto; font: 14.5px/1.65 var(--mono) } .prose pre code { background: none; padding: 0; font: inherit; overflow-wrap: normal } .prose pre b { color: var(--blue); font-weight: 600 }
+.docs:not(.single) .prose h2 { margin-top: 72px; padding-top: 28px; border-top: 1px solid var(--line); font-size: 32px } .docs:not(.single) .prose h3 { font-size: 23px; margin-top: 48px }
+.prose .table { margin: 18px 0 } .prose td:first-child { min-width: 9em } .prose td:first-child > code { white-space: nowrap } .prose table:has(th:nth-child(3)) { min-width: 40rem } /* scrolls on a phone instead of breaking every command */
+.snippet { position: relative } .snippet .copy { position: absolute; top: 8px; right: 8px; min-height: 32px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--soft); font: 13px/1.4 var(--body); cursor: pointer } .snippet .copy:hover { color: var(--ink) }
+.for-ai { margin: 0 0 28px; padding: 18px 20px; border-radius: 12px; background: var(--raised) } .for-ai p { margin: 0 } .for-ai p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px } .for-ai .note { margin-top: 10px }
 
 @media (max-width: 1080px) { [data-brush] { grid-template-columns: minmax(0, 1fr) } .landing { justify-items: center } }
 @media (max-width: 860px) {
   .split, .section-head, .steps > li, .faq, .plugin-body, .submit-grid, .scenes, .wall, .docs main { grid-template-columns: minmax(0, 1fr) }
   .redact > :first-child { order: 0 } .under .note { margin-left: 0 } .mail { margin-left: 0 }
   .install-head { grid-template-columns: auto minmax(0, 1fr) } .install-head .get { grid-column: 1 / -1 }
-  .toc { position: static; max-height: none }
+  .toc { position: static; max-height: none } .toc a { padding-block: 9px } .toc summary { padding: 8px 0 }
   .facts dl div { grid-template-columns: 1fr } .extras > div { grid-template-columns: minmax(0, 1fr) } .extras figure, .extras .wide { grid-column: auto }
   .home .hero { padding-bottom: 320px; background-position: 60% bottom } .hero .cursor { display: none } .scenes .desk { min-height: 600px; align-items: start }
   .plugin-body aside { order: -1 } .plugin-body aside dl { margin-top: 20px }
@@ -365,7 +372,7 @@ label { font-size: 15px } textarea, input:not([type]), select { width: 100%; pad
 @media (max-width: 520px) {
   body { font-size: 16px }
   .top { padding-top: 12px; padding-bottom: 12px } .top nav { margin: 0 -10px }
-  .top nav a[href^="https://github"] { display: none }
+  .top nav a:is([href^="https://github"], [href$="/changelog"]:not([hreflang])) { display: none }
   .mail { font-size: 16px } .engine { display: none } .translate header > .tool:first-of-type { margin-left: auto } .scene .window { padding-inline: 20px } .hero h1:not(:lang(zh-Hans)) { font-size: clamp(29px, 8.2vw, 38px) } .sheet :is(th, td) { padding-inline: 9px !important; font-size: 14px } [data-brush] > .caps { left: 50%; bottom: 12px; translate: -50% 0; display: none }
   .plugin { gap: 12px }
   .rows > li { grid-template-columns: auto minmax(0, 1fr) } .rows > li > :nth-child(3) { grid-column: 2 }

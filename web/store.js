@@ -23,8 +23,9 @@ export function compareVersions(a, b) {
 
 /** Decides review order only. Every submission is still read by a person. */
 export function riskOf(report) {
-  const { action, permissions } = report.plugin
+  const { action, permissions, command, app } = report.plugin
   if (permissions.length || report.cautions.length) return 'high'
+  if (command || app) return 'medium'
   return action === 'open' || action === 'ai' ? 'low' : 'medium'
 }
 
@@ -94,7 +95,7 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
       errors.push(say(`Another author has already submitted "${id}". Choose another id.`, `已有其他作者提交了「${id}」，请换一个 id`))
     }
     const newest = all(`SELECT version FROM submissions WHERE plugin_id = ? AND status = 'approved'`, id).map(r => r.version).sort(compareVersions).at(-1)
-    if (newest && compareVersions(version, newest) <= 0) {
+    if (newest && version && compareVersions(version, newest) <= 0) { // a missing version is in the report already
       errors.push(say(`Version ${version} must be higher than the published ${newest}.`, `版本号 ${version} 需要高于已发布的 ${newest}`))
     }
     if (user && !isAdmin(user) && [name, author ?? ''].some(s => squash(s).includes('popallinone'))) {
@@ -107,6 +108,10 @@ export function openStore(path, { check, sign, adminId, now = Date.now }) {
       const newPermissions = added(permissions, listed.info.permissions), newHosts = added(hosts, listed.info.hosts)
       if (newPermissions.length) cautions.push(say(`This update adds permissions: ${newPermissions.join(', ')}`, `本次更新新增权限：${newPermissions.join('、')}`))
       if (newHosts.length) cautions.push(say(`This update connects to new hosts: ${newHosts.join(', ')}`, `本次更新新增访问域名：${newHosts.join('、')}`))
+      for (const key of ['command', 'app']) {
+        const before = listed.info[key] ?? '', after = report.plugin[key] ?? ''
+        if (before !== after) cautions.push(say(`This update changes \`${key}\` from "${before}" to "${after}"`, `本次更新把 \`${key}\` 从「${before}」改为「${after}」`))
+      }
       if (listed.info.action !== report.plugin.action) cautions.push(say(`This update changes the action from ${listed.info.action} to ${report.plugin.action}`, `本次更新把动作从 ${listed.info.action} 改为 ${report.plugin.action}`))
     }
     return { errors, cautions, listed }
