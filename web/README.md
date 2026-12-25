@@ -23,6 +23,8 @@ In development you are signed in as the maintainer. `AS=alice npm run dev` signs
 | `home.js`, `views.js`, `html.js` | Pages. `html` escapes every value |
 | `public/` | Styles, scripts, fonts, images |
 
+`GET /plugins/guide` is the plugin documentation, made from `Sources/PopAllInOneCore/Plugins/PluginGuide*.md`. The same text as Markdown for AI is at `/plugins/guide.md`, and at `/plugins/guide` for a request with `Accept: text/markdown`. `GET /llms.txt` points there. Publish it together with the app version it describes.
+
 `GET /plugins.json` lists every plugin. `GET /plugins/feed.xml` is the feed.
 
 ## Running it

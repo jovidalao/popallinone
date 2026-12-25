@@ -12,7 +12,7 @@ export async function publish(store, maintainer, files) {
     const source = readFileSync(file, 'utf8')
     const report = await check(source)
     const listed = report.plugin && store.plugin(report.plugin.id)
-    if (listed && compareVersions(report.plugin.version, listed.version) <= 0) {
+    if (listed && report.plugin.version && compareVersions(report.plugin.version, listed.version) <= 0) {
       if (listed.source !== report.source) { failed++; console.error(`✗ ${file}: changed without a higher version`) } else console.log(`· ${report.plugin.id} ${listed.version} is current`)
       continue
     }

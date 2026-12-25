@@ -4,6 +4,12 @@ const source = form.elements.source, report = form.querySelector('[data-report]'
 const KEY = 'plugin-draft'
 let timer, latest = 0
 
+// Publish in the app opens this page with the source after the #, which never reaches the server by itself.
+const packed = /^#source=([\w-]+)$/.exec(location.hash)?.[1]
+if (packed) {
+  history.replaceState(null, '', location.pathname + location.search)
+  try { source.value = new TextDecoder().decode(Uint8Array.from(atob(packed.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))) } catch { /* a broken link */ }
+}
 try { source.value ||= sessionStorage.getItem(KEY) ?? '' } catch { /* storage is off */ }
 
 const keep = () => { try { sessionStorage.setItem(KEY, source.value) } catch { /* storage is off */ } }

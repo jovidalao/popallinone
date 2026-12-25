@@ -7,10 +7,12 @@ const doc = (name, path) => {
   const local = new URL(`docs/${name}`, import.meta.url)
   return readFileSync(existsSync(local) ? local : new URL(`../${path}`, import.meta.url), 'utf8')
 }
-const guides = {
-  en: markdown(doc('PluginGuide.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.md')),
-  zh: markdown(doc('PluginGuide.zh-Hans.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md'))
+/** The plugin guide as written. The app has the same files inside, for the AI instructions it copies. */
+export const guideSource = {
+  en: doc('PluginGuide.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.md'),
+  zh: doc('PluginGuide.zh-Hans.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md')
 }
+const guides = { en: markdown(guideSource.en), zh: markdown(guideSource.zh) }
 const changes = { en: markdown(doc('CHANGELOG.md', 'CHANGELOG.md')), zh: markdown(doc('CHANGELOG.zh-CN.md', 'CHANGELOG.zh-CN.md')) }
 
 const day = (ctx, ms) => html`<time datetime="${new Date(ms).toISOString()}">${new Intl.DateTimeFormat(ctx.lang === 'zh' ? 'zh-CN' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(ms)}</time>`
@@ -18,10 +20,10 @@ const moment = ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
 
 export const wordmark = html`<span class="wordmark" aria-label="PopAllInOne"><b>Pop</b> All <i>in</i> One</span>`
 
-export function layout(ctx, { title, description = '', body, page = '', index = true, script = 'site.js' }) {
+export function layout(ctx, { title, description = '', body, page = '', index = true, script = 'site.js', source }) {
   const { t, path, pathname, user } = ctx
   const full = pathname === '/' ? title : `${title} · PopAllInOne`
-  const link = (href, label) => html`<a href="${path(href)}"${pathname === href || (href === '/plugins' && pathname.startsWith('/plugins/')) ? raw(' aria-current="page"') : ''}>${label}</a>`
+  const link = (href, label) => html`<a href="${path(href)}"${pathname === href || (href === '/plugins' && pathname.startsWith('/plugins/') && pathname !== '/plugins/guide') ? raw(' aria-current="page"') : ''}>${label}</a>`
   return html`<html lang="${ctx.lang === 'zh' ? 'zh-Hans' : 'en'}">
 <head>
 <meta charset="utf-8">
@@ -33,6 +35,7 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
 <link rel="alternate" hreflang="en" href="${ctx.origin}${path(pathname, 'en')}">
 <link rel="alternate" hreflang="zh-Hans" href="${ctx.origin}${path(pathname, 'zh')}">
 <link rel="alternate" hreflang="x-default" href="${ctx.origin}${path(pathname, 'en')}">
+${source && html`<link rel="alternate" type="text/markdown" href="${ctx.origin}${path(source)}">`}
 <link rel="alternate" type="application/atom+xml" title="PopAllInOne plugins" href="${path('/plugins/feed.xml')}">
 <meta property="og:title" content="${full}">
 <meta property="og:description" content="${description}">
@@ -55,6 +58,7 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
   <nav aria-label="${t('Main', '主导航')}">
     ${link('/download', t('Install', '安装'))}
     ${link('/plugins', t('Plugins', '插件'))}
+    ${link('/plugins/guide', t('Docs', '开发文档'))}
     ${link('/changelog', t('Changelog', '更新日志'))}
     <a href="https://github.com/${ctx.repo}">GitHub</a>
     <a href="${path(pathname, ctx.lang === 'zh' ? 'en' : 'zh')}" hreflang="${ctx.lang === 'zh' ? 'en' : 'zh-Hans'}" lang="${ctx.lang === 'zh' ? 'en' : 'zh-Hans'}">${ctx.lang === 'zh' ? 'English' : '中文'}</a>
@@ -68,17 +72,19 @@ ${index ? '' : html`<meta name="robots" content="noindex">`}
     <ul>
       <li><a href="${path('/download')}">${t('Install', '下载与安装')}</a></li>
       <li><a href="${path('/plugins')}">${t('Plugins', '插件商店')}</a></li>
-      <li><a href="${path('/plugins/guide')}">${t('Write a plugin', '编写插件')}</a></li>
+      <li><a href="${path('/plugins/guide')}">${t('Plugin docs', '插件开发文档')}</a></li>
       <li><a href="${path('/changelog')}">${t('Changelog', '更新日志')}</a></li>
       <li><a href="${path('/privacy')}">${t('Privacy', '隐私')}</a></li>
       <li><a href="https://github.com/${ctx.repo}/issues">${t('Report a bug', '反馈问题')}</a></li>
       <li><a href="https://github.com/${ctx.repo}">${t('Source code', '源代码')}</a></li>
     </ul>
   </div>
-  <p class="siblings">${t('From the same maker:', '同一作者的其他作品：')}
-    <a href="https://peelday.jovidalao.com">Peelday</a>,
-    <a href="https://converloopai.com">Converloop</a>,
-    <a href="https://jovidalao.com">jovidalao.com</a></p>
+  <div class="credits">
+    <p>${t(html`I’m <a href="https://jovidalao.com">jovidalao</a>, an indie developer. I also make <a href="https://peelday.jovidalao.com">Peelday</a> (a sticker diary) and <a href="https://converloopai.com">Converloop</a> (an AI language partner).`,
+      html`我是独立开发者 <a href="https://jovidalao.com">jovidalao</a>，还做了贴纸手帐 <a href="https://peelday.jovidalao.com/zh">Peelday</a> 和 AI 外语陪练 <a href="https://converloopai.com/zh">Converloop</a>。`)}</p>
+    <p>${t(html`Special thanks to <a href="https://x.com/Kubai087">Kubai</a>, who designed the PopAllInOne app icon.`,
+      html`特别鸣谢 <a href="https://x.com/Kubai087">Kubai</a> 老师为 PopAllInOne 设计 App 图标。`)}</p>
+  </div>
 </footer>
 </body>
 </html>`
@@ -91,14 +97,18 @@ export function message(ctx, title, text, action) {
 // MARK: - Plugins
 
 const permissionLabel = (ctx, p) => ({
-  network: ctx.t('Network', '联网'), files: ctx.t('Personal folders', '读写个人文件夹'), full: ctx.t('Full access', '完全访问')
-})[p] ?? p
+  network: ctx.t('Network', '联网'), localhost: ctx.t('Local services', '访问本机服务'), files: ctx.t('Personal folders', '读写个人文件夹'), full: ctx.t('Full access', '完全访问'),
+  ai: ctx.t('Asks your AI', '向你的 AI 提问'), links: ctx.t('Opens web pages', '打开网页'), page: ctx.t('Sees the web page address', '读取当前网页的网址')
+})[p] ?? (p.startsWith('localhost:') ? ctx.t(`Local port ${p.slice(10)}`, `本机端口 ${p.slice(10)}`)
+  : p.startsWith('write:') ? ctx.t(`Changes ${p.slice(6)}`, `修改 ${p.slice(6)}`) : ctx.t(`Reads ${p}`, `读取 ${p}`))
 const actionLabel = (ctx, a) => ({
   open: ctx.t('Opens a link', '打开链接'), ai: ctx.t('AI prompt', 'AI 提示词'), shell: 'Shell', python: 'Python', applescript: 'AppleScript', javascript: 'JavaScript'
 })[a] ?? a
+/** What runs: a prompt may be answered by a program or an app on the user's Mac instead of their own AI. */
+const runs = (ctx, info) => info.command ? ctx.t('Local program', '本机程序') : info.app ? ctx.t('AI app', 'AI 应用') : actionLabel(ctx, info.action)
 const group = p => p.info.action === 'open' ? 'open' : p.info.action === 'ai' ? 'ai' : 'script'
 
-const tags = (ctx, p) => html`<ul class="tags"><li>${actionLabel(ctx, p.info.action)}</li>${p.info.permissions.map(x => html`<li class="warn">${permissionLabel(ctx, x)}</li>`)}</ul>`
+const tags = (ctx, p) => html`<ul class="tags"><li>${runs(ctx, p.info)}</li>${p.info.permissions.map(x => html`<li class="warn">${permissionLabel(ctx, x)}</li>`)}</ul>`
 const by = (ctx, p) => p.official ? html`<span class="official">${icon('circle-check', 14)}${ctx.t('Official', '官方')}</span>` : html`@${p.owner}`
 
 export const pluginRow = (ctx, p) => html`<li class="plugin" data-group="${group(p)}" data-text="${[p.info.name, p.info.description, p.id, p.owner].join(' ').toLowerCase()}">
@@ -130,7 +140,7 @@ export function directory(ctx, plugins) {
       <fieldset><legend class="hidden">${t('Kind', '类型')}</legend>${groups.map(([value, label], i) => html`<label class="chip"><input type="radio" name="kind" value="${value}"${i ? '' : raw(' checked')}><span>${label}</span></label>`)}</fieldset>
     </form>
     <ul class="plugins">${plugins.map(p => pluginRow(ctx, p))}</ul>
-    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No matching plugins. You can write one in five minutes:', '没有匹配的插件。自己写一个只要五分钟：') : t('The first plugins are being reviewed. Meanwhile:', '首批插件正在审核中，你也可以：')} <a href="${ctx.path('/plugins/guide')}">${t('read the guide', '阅读编写指南')}</a></p>
+    <p class="empty" data-empty${plugins.length ? raw(' hidden') : ''}>${plugins.length ? t('No matching plugins. An AI can write one for you:', '没有匹配的插件，可以让 AI 写一个：') : t('The first plugins are being reviewed. Meanwhile:', '首批插件正在审核中，你也可以：')} <a href="${ctx.path('/plugins/guide')}">${t('see how', '看看怎么做')}</a></p>
     ${installHelp(ctx)}`
   })
 }
@@ -176,6 +186,7 @@ export function detail(ctx, p, history) {
           <dt>${t('Version', '版本')}</dt><dd>${p.version}</dd>
           <dt>${t('Updated', '更新时间')}</dt><dd>${day(ctx, p.updated_at)}</dd>
           <dt>${t('Works on', '适用内容')}</dt><dd>${p.info.when.join(', ')}</dd>
+          ${p.info.apps?.length > 0 && html`<dt>${t('Only in', '仅限 App')}</dt><dd>${p.info.apps.join(', ')}</dd>`}
           <dt>${t('Downloads', '下载次数')}</dt><dd>${p.downloads}</dd>
           ${homepage && html`<dt>${t('Website', '主页')}</dt><dd><a href="${homepage}" rel="nofollow ugc noopener">${new URL(homepage).host}</a></dd>`}
         </dl>
@@ -213,7 +224,7 @@ export function submit(ctx, { source: text = '', note = '', report } = {}) {
     body: html`
     <p class="crumb"><a href="${ctx.path('/plugins')}">${t('Plugins', '插件商店')}</a></p>
     <h1>${t('Submit a plugin', '投稿插件')}</h1>
-    <p class="lead">${t('Drop in a .paio file or paste it. It is checked as you type, with no account needed.', '拖入 .paio 文件或直接粘贴，边写边检查，不需要登录。')} <a href="${ctx.path('/plugins/guide')}">${t('How to write one', '怎么写一个插件')}</a></p>
+    <p class="lead">${t('Drop in a .paio file or paste it. It is checked as you type, with no account needed.', '拖入 .paio 文件或直接粘贴，边写边检查，不需要登录。')} <a href="${ctx.path('/plugins/guide')}">${t('How to have an AI write one', '怎么让 AI 写一个')}</a></p>
     <form method="post" action="${ctx.path('/plugins/submit')}" class="submit-grid" data-submit data-lang="${ctx.lang}" data-signed-in="${ctx.user ? 'yes' : ''}">
       <div class="editor">
         <div class="editor-bar"><label class="button quiet small file">${icon('file-up', 16)}${t('Choose file', '选择文件')}<input type="file" accept=".paio,text/plain" data-file></label><button type="button" class="link" data-sample="${SAMPLE}">${t('Use an example', '填入示例')}</button></div>
@@ -299,11 +310,12 @@ export function queue(ctx, pending, recent) {
 
 /** What a person must confirm, limited to the lines that apply to this file. */
 function checklist(ctx, s) {
-  const { t } = ctx, script = !['open', 'ai'].includes(s.info.action)
+  const { t } = ctx, script = !!s.info.command || !['open', 'ai'].includes(s.info.action)
   return [
     t('Name, icon and description match what the code does', '名称、图标和描述与代码行为一致'),
     s.info.action === 'open' && t('The link goes to the site named in the description', '链接指向描述中说明的网站'),
     s.info.action === 'ai' && t('The prompt has no instruction that would leak data or mislead', '提示词中没有会泄露数据或误导用户的指令'),
+    s.info.command && t('The program in `command` is well known, and the description says how to get it', 'command 中的程序广为人知，且描述中说明了如何安装'),
     script && t('I read every line. The selection is always treated as data, never run or pasted into a command', '已逐行阅读。所选文字始终当作数据处理，不会被执行或拼进命令'),
     s.info.permissions.length > 0 && t('Every permission is needed for the job', '每项权限都是功能所必需的'),
     s.info.hosts.length > 0 && script && t(`Only connects to: ${s.info.hosts.join(', ')}`, `只访问：${s.info.hosts.join('、')}`),
@@ -381,11 +393,17 @@ export function audit(ctx, entries) {
 // MARK: - Documents
 
 export function guide(ctx) {
-  const { body, headings } = guides[ctx.lang]
+  const { t } = ctx, { body, headings } = guides[ctx.lang], source = '/plugins/guide.md'
+  const [title, rest] = body.s.split(/(?<=<\/h1>)/)
   return layout(ctx, {
-    title: ctx.t('Write a plugin', '编写插件'), page: 'docs',
-    description: ctx.t('The complete guide to writing a PopAllInOne plugin: one text file, six kinds of action.', '编写 PopAllInOne 插件的完整指南：一个文本文件，六种动作。'),
-    body: html`<nav class="toc" aria-label="${ctx.t('On this page', '本页目录')}"><ul>${headings.filter(h => h.level === 2).map(h => html`<li><a href="#${h.id}">${h.text}</a></li>`)}</ul><p><a class="button quiet small" href="${ctx.path('/plugins/submit')}">${ctx.t('Submit a plugin', '投稿插件')}</a></p></nav><article class="prose">${body}</article>`
+    title: t('Plugin docs', '插件开发文档'), page: 'docs', source,
+    description: t('Everything a PopAllInOne plugin can do, with complete examples: links, prompts, scripts, and new ways to reach an AI. Also as Markdown for AI.', 'PopAllInOne 插件的全部能力与完整示例：链接、提示词、脚本，以及接入新 AI 的方式。另有供 AI 读取的 Markdown 版本。'),
+    body: html`<nav class="toc" aria-label="${t('On this page', '本页目录')}"><details><summary>${t('On this page', '本页目录')}</summary>
+    ${headings.filter(h => h.level === 2).map(group => html`<p>${group.text}</p><ul>${headings.slice(headings.indexOf(group) + 1).filter((h, i, after) => h.level === 3 && !after.slice(0, i).some(x => x.level === 2)).map(h => html`<li><a href="#${h.id}">${h.text}</a></li>`)}</ul>`)}</details></nav>
+    <article class="prose">${raw(title)}
+    <div class="for-ai"><p><button class="button" data-copy-guide="${ctx.path(source)}" hidden>${icon('copy', 18)}${t('Copy for AI', '复制给 AI')}</button> <a href="${ctx.path(source)}">${t('View as Markdown', '查看 Markdown 版本')}</a></p>
+    <p class="note">${t('Paste it into any AI and say what plugin you want. An AI that opens web pages can read this address by itself.', '粘贴给任意 AI，再说出你想要的插件。能打开网页的 AI 也可以直接读取本页网址。')}</p></div>
+    ${raw(rest)}</article>`
   })
 }
 
@@ -462,7 +480,7 @@ export const llms = (ctx, plugins) => `# PopAllInOne
 ## Plugins
 
 - [Directory](${ctx.origin}/plugins), also as [JSON](${ctx.origin}/plugins.json) and [Atom](${ctx.origin}/plugins/feed.xml)
-- [How to write a .paio plugin](${ctx.origin}/plugins/guide)
+- [Plugin guide](${ctx.origin}/plugins/guide.md): the complete \`.paio\` format with examples, in one Markdown file. Read it before writing a plugin. [In Chinese](${ctx.origin}/zh/plugins/guide.md)
 - [Submit a plugin](${ctx.origin}/plugins/submit)
 ${plugins.map(p => `- [${p.info.name}](${ctx.origin}/plugins/${p.id}): ${p.info.description}`).join('\n')}
 `

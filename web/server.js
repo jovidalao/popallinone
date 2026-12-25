@@ -118,7 +118,12 @@ const routes = [
     removed: store.listAll().filter(p => p.delisted_at).map(p => ({ id: p.id, version: p.version, reason: p.delist_reason }))
   })],
   ['GET', /^\/plugins\/feed\.xml$/, ctx => ctx.send(200, 'application/atom+xml; charset=utf-8', views.feed(ctx, store.list()))],
-  ['GET', /^\/plugins\/guide$/, ctx => ctx.page(views.guide(ctx))],
+  // The same address answers people with a page and an AI that asks for Markdown with the text itself.
+  ['GET', /^\/plugins\/guide(\.md)?$/, (ctx, md) => {
+    ctx.res.setHeader('Vary', 'Accept')
+    if (md || /\btext\/markdown\b/.test(ctx.req.headers.accept)) ctx.send(200, 'text/markdown; charset=utf-8', views.guideSource[ctx.lang])
+    else ctx.page(views.guide(ctx))
+  }],
   ['GET', /^\/plugins\/submit$/, ctx => ctx.page(views.submit(ctx))],
   ['GET', /^\/plugins\/mine$/, ctx => { ctx.needUser(); ctx.page(views.mine(ctx, store.submissionsBy(ctx.user), store.listAll().filter(p => p.owner_id === ctx.user.id))) }],
   ['GET', /^\/plugins\/([a-z0-9-]{3,40})\.paio$/, (ctx, id) => {

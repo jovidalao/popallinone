@@ -62,7 +62,7 @@ icon: kubai:git-branch
 https://github.com/search?q={text}
 ```
 
-Find more in the [plugin directory](https://popallin.one/plugins), or [write your own](Sources/PopAllInOneCore/Plugins/PluginGuide.md) with a link, an AI prompt or a script. Scripts run in a sandbox, and you see the full source before you install anything.
+Find more in the [plugin directory](https://popallin.one/plugins), or have an AI make one: copy the instructions in Settings, say what you want, and paste the answer back. A plugin can open a link, send a prompt, run a script, or connect a new AI in any way a script can reach it, from Ollama to your own server. The [plugin docs](https://popallin.one/plugins/guide) have all of it, also [as Markdown for AI](https://popallin.one/plugins/guide.md). Scripts and programs run in a sandbox, and you see the full source before you install anything.
 
 ## AI agents
 
@@ -106,6 +106,10 @@ You need Xcode 26 or later and an Apple Development certificate, which you can c
 ```
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md). See also the [architecture](DEVELOPMENT.md), the [rules for coding agents](AGENTS.md), [what the product promises](PLAN.md), [how plugins are reviewed](PLUGIN_REVIEW.md), [the website](web/README.md) and [how to report a security problem](SECURITY.md).
+
+## Thanks
+
+Special thanks to [Kubai](https://x.com/Kubai087), who designed the PopAllInOne app icon. The interface icons in the app and on the website come from the open-source library [Kubai Icons](https://icons.kubai.design).
 
 ## License
 

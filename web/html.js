@@ -42,13 +42,17 @@ export function icon(name, size = 18, stroke = 1.6) {
   return raw(`<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`)
 }
 
-/** `kubai:name`, or the monogram the app would draw. SF Symbols exist only on Apple systems, so they become an initial. */
+/**
+ * The plugin's own drawing, `kubai:name`, or the monogram the app would draw. SF Symbols and app icons exist only on a
+ * Mac, so they become an initial. A drawing is shown as a picture: whatever is in it, the browser runs and loads nothing.
+ */
 export function pluginIcon(plugin, size = 20) {
+  if (plugin.iconSVG) return html`<img class="${plugin.iconHasColors ? 'svg-icon' : 'svg-icon plain'}" width="${size}" height="${size}" alt="" src="data:image/svg+xml;base64,${Buffer.from(plugin.iconSVG).toString('base64')}">`
   const value = plugin.icon ?? ''
   const kubai = value.startsWith('kubai:') ? value.slice(6) : null
   if (kubai && icons[kubai]) return icon(kubai, size)
   const text = value && !value.includes(':') ? value : plugin.name
-  return html`<span class="mono-icon">${[...text].slice(0, value && !value.includes(':') ? 2 : 1).join('')}</span>`
+  return html`<span class="mono-icon">${[...text].slice(0, value && !value.includes(':') ? 3 : 1).join('')}</span>`
 }
 
 /** Line diff by longest common subsequence: [' ' | '-' | '+', line]. ponytail: O(n·m), fine for files capped at 64 KB. */
@@ -76,6 +80,13 @@ const inline = s => esc(s)
   .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   .replace(/!?\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, text, url) => /^(https:\/\/|\/|#)/.test(url) ? `<a href="${url}">${text}</a>` : text)
 
+/** In a plugin file, the field names and the `---` lines stand out. */
+const code = text => {
+  if (!text.startsWith('paio 1\n')) return esc(text)
+  const body = text.indexOf('\n---')
+  return esc(text.slice(0, body)).replace(/^[\w.]+(?=:)/gm, '<b>$&</b>') + esc(text.slice(body)).replace(/^--- (icon|open|ai|shell|python|applescript|javascript)$/gm, '<b>$&</b>')
+}
+
 /** Markdown subset for our own documents: headings, lists, code fences, tables, quotes, paragraphs. */
 export function markdown(source) {
   const out = [], headings = []
@@ -86,15 +97,16 @@ export function markdown(source) {
     const line = lines[i]
     let m
     if ((m = line.match(/^\s*```(\w*)/))) {
-      const indent = line.match(/^\s*/)[0].length, code = []
-      while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i].slice(Math.min(indent, lines[i].match(/^\s*/)[0].length)))
+      const indent = line.match(/^\s*/)[0].length, block = []
+      while (++i < lines.length && !/^\s*```/.test(lines[i])) block.push(lines[i].slice(Math.min(indent, lines[i].match(/^\s*/)[0].length)))
       if (!indent) closeList(0)
-      out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`)
+      out.push(`<pre><code>${code(block.join('\n'))}</code></pre>`)
     } else if ((m = line.match(/^(#{1,4}) (.+)/))) {
       closeList(0)
       const id = slug(m[2])
       headings.push({ level: m[1].length, text: m[2].replace(/`/g, ''), id })
-      out.push(`<h${m[1].length} id="${id}">${inline(m[2])}</h${m[1].length}>`)
+      const text = inline(m[2])
+      out.push(`<h${m[1].length} id="${id}">${m[1].length > 1 && !text.includes('<a ') ? `<a href="#${id}">${text}</a>` : text}</h${m[1].length}>`)
     } else if ((m = line.match(/^(\s*)([-*]|\d+\.) (.+)/))) {
       const depth = Math.floor(m[1].length / 2) + 1, tag = /\d/.test(m[2]) ? 'ol' : 'ul'
       if (list.length >= depth) { closeList(depth); out.push('</li>') } else while (list.length < depth) { list.push(tag); out.push(`<${tag}>`) }
