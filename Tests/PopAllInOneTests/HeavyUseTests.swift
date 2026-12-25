@@ -33,12 +33,13 @@ final class HeavyUseTests: XCTestCase {
     }
 
     func testSyncWritesNothingWhenNothingChanged() async throws {
-        let (a, _, cloud) = twoMacs()
+        let (a, b, cloud) = twoMacs()
         let kept = item("keep"), gone = item("gone")
         a.record(kept)
         a.record(gone)
         a.deleteItem(id: gone.id)
         _ = await a.syncNowAndWait()
+        _ = await b.syncNowAndWait() // takes over what A wrote, and would still be writing below
         func stamps() throws -> [String: Date] {
             var found: [String: Date] = [:]
             for case let url as URL in try XCTUnwrap(FileManager.default.enumerator(at: cloud, includingPropertiesForKeys: nil)) where !url.hasDirectoryPath {
