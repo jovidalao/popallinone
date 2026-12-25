@@ -89,8 +89,8 @@ public final class AppSettings: ObservableObject {
         ]
         public var hasAddedDoubaoV1: Bool = true
         public var customDesktopAITargets: [CustomDesktopAITargetConfig] = []
-        /// 投喂桌面 AI 客户端时填好内容后自动回车发送（无预设 Prompt 时附带默认指令）
-        public var desktopAIAutoSubmit: Bool = false
+        /// Off: an AI action first opens its instruction for editing. (`desktopAIAutoSubmit` of 1.2.0 is not carried over: it was about desktop apps only.)
+        public var sendsToAIDirectly: Bool = false
         /// 用户删过 magpie 网关后不再自动加回
         public var magpieRemovedByUser: Bool = false
         public var preferredTerminalBundleID: String = "com.mitchellh.ghostty"
@@ -110,6 +110,8 @@ public final class AppSettings: ObservableObject {
         /// Raw values, so a capability removed later never makes the whole file unreadable.
         public var agentCapabilities: [String] = AgentCapability.defaults.map(\.rawValue).sorted()
         public var agentStarredOnly: Bool = false
+        /// ID of the plugin the user made the default AI. This Mac only as well: it is another program that gets everything.
+        public var defaultPluginAI: String = ""
 
         public init() {}
 
@@ -223,7 +225,7 @@ public final class AppSettings: ObservableObject {
                 enabledDesktopAIAppBundleIDs.append("com.bot.pc.doubao")
             }
             customDesktopAITargets = (try? c.decodeIfPresent([CustomDesktopAITargetConfig].self, forKey: .customDesktopAITargets)) ?? d.customDesktopAITargets
-            desktopAIAutoSubmit = (try? c.decodeIfPresent(Bool.self, forKey: .desktopAIAutoSubmit)) ?? d.desktopAIAutoSubmit
+            sendsToAIDirectly = (try? c.decodeIfPresent(Bool.self, forKey: .sendsToAIDirectly)) ?? d.sendsToAIDirectly
             magpieRemovedByUser = (try? c.decodeIfPresent(Bool.self, forKey: .magpieRemovedByUser)) ?? d.magpieRemovedByUser
             preferredTerminalBundleID = (try? c.decodeIfPresent(String.self, forKey: .preferredTerminalBundleID)) ?? d.preferredTerminalBundleID
             cliConfigs = (try? c.decodeIfPresent([CLIToolConfig].self, forKey: .cliConfigs)) ?? d.cliConfigs
@@ -236,6 +238,7 @@ public final class AppSettings: ObservableObject {
             agentAccessEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .agentAccessEnabled)) ?? d.agentAccessEnabled
             agentCapabilities = (try? c.decodeIfPresent([String].self, forKey: .agentCapabilities)) ?? d.agentCapabilities
             agentStarredOnly = (try? c.decodeIfPresent(Bool.self, forKey: .agentStarredOnly)) ?? d.agentStarredOnly
+            defaultPluginAI = (try? c.decodeIfPresent(String.self, forKey: .defaultPluginAI)) ?? d.defaultPluginAI
         }
 
         private enum LegacyHotKeyKeys: String, CodingKey {
@@ -399,7 +402,7 @@ public final class AppSettings: ObservableObject {
     @Published public var aiPromptOverrides: [String: String] { didSet { save() } }
     @Published public var enabledDesktopAIAppBundleIDs: Set<String> { didSet { save() } }
     @Published public var customDesktopAITargets: [CustomDesktopAITargetConfig] { didSet { save() } }
-    @Published public var desktopAIAutoSubmit: Bool { didSet { save() } }
+    @Published public var sendsToAIDirectly: Bool { didSet { save() } }
     @Published public var magpieRemovedByUser: Bool { didSet { save() } }
     @Published public var preferredTerminalBundleID: String { didSet { save() } }
     @Published public var cliConfigs: [CLIToolConfig] { didSet { save() } }
@@ -415,6 +418,8 @@ public final class AppSettings: ObservableObject {
     @Published public var agentAccessEnabled: Bool { didSet { save() } }
     @Published public var agentCapabilities: Set<AgentCapability> { didSet { save() } }
     @Published public var agentStarredOnly: Bool { didSet { save() } }
+    /// Goes before `preferredAIRoute` unless empty. Only the user sets it.
+    @Published public var defaultPluginAI: String { didSet { save() } }
 
     public var onHotKeysChanged: (() -> Void)?
     /// Fired whenever a local user edit modifies settings (never fired during initial restore or remote iCloud apply).
@@ -572,7 +577,7 @@ public final class AppSettings: ObservableObject {
         }
         self.enabledDesktopAIAppBundleIDs = enabledApps
         self.customDesktopAITargets = loaded.customDesktopAITargets
-        self.desktopAIAutoSubmit = loaded.desktopAIAutoSubmit
+        self.sendsToAIDirectly = loaded.sendsToAIDirectly
         self.magpieRemovedByUser = loaded.magpieRemovedByUser
         self.preferredTerminalBundleID = loaded.preferredTerminalBundleID
         self.cliConfigs = loaded.cliConfigs
@@ -592,6 +597,7 @@ public final class AppSettings: ObservableObject {
         self.agentAccessEnabled = loaded.agentAccessEnabled
         self.agentCapabilities = Set(loaded.agentCapabilities.compactMap(AgentCapability.init(rawValue:)))
         self.agentStarredOnly = loaded.agentStarredOnly
+        self.defaultPluginAI = loaded.defaultPluginAI
         self.isRestoring = false
         if isSharedInstance {
             refreshLoginItemStatus()
@@ -651,11 +657,20 @@ public final class AppSettings: ObservableObject {
 
     /// Enabled and configured: the only translation engines that may be selected or run.
     public func isTranslationProviderUsable(_ provider: TranslationProviderConfig) -> Bool {
-        provider.isEnabled && provider.isConfigured(preferredAIRoute: preferredAIRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID)
+        provider.isEnabled && provider.isConfigured(preferredAIRoute: aiRoute, cliConfigs: cliConfigs, apiProviders: apiProviders, activeAPIProviderID: activeAPIProviderID)
     }
 
     public var translationPair: TranslationPair {
         TranslationPair(first: defaultTranslationTarget, second: secondTranslationLanguage)
+    }
+
+    /// What `{{language}}` in a prompt stands for: the language chosen for translations, else the one chosen for this app, else the Mac's.
+    public var answerLanguage: String {
+        switch appLanguage {
+        case .simplifiedChinese where defaultTranslationTarget == .auto: TranslationLanguage.zhHans.promptName
+        case .english where defaultTranslationTarget == .auto: TranslationLanguage.en.promptName
+        default: translationPair.first.promptName
+        }
     }
 
     public var activeTranslationProvider: TranslationProviderConfig {
@@ -768,7 +783,7 @@ public final class AppSettings: ObservableObject {
         snapshot.aiPromptOverrides = aiPromptOverrides
         snapshot.enabledDesktopAIAppBundleIDs = Array(enabledDesktopAIAppBundleIDs).sorted()
         snapshot.customDesktopAITargets = customDesktopAITargets
-        snapshot.desktopAIAutoSubmit = desktopAIAutoSubmit
+        snapshot.sendsToAIDirectly = sendsToAIDirectly
         snapshot.magpieRemovedByUser = magpieRemovedByUser
         snapshot.preferredTerminalBundleID = preferredTerminalBundleID
         snapshot.cliConfigs = cliConfigs
@@ -781,6 +796,7 @@ public final class AppSettings: ObservableObject {
         snapshot.agentAccessEnabled = agentAccessEnabled
         snapshot.agentCapabilities = agentCapabilities.map(\.rawValue).sorted()
         snapshot.agentStarredOnly = agentStarredOnly
+        snapshot.defaultPluginAI = defaultPluginAI
         return snapshot
     }
 
@@ -1167,7 +1183,7 @@ public final class AppSettings: ObservableObject {
         self.aiPromptOverrides = loaded.aiPromptOverrides
         self.enabledDesktopAIAppBundleIDs = Set(loaded.enabledDesktopAIAppBundleIDs)
         self.customDesktopAITargets = loaded.customDesktopAITargets
-        self.desktopAIAutoSubmit = loaded.desktopAIAutoSubmit
+        self.sendsToAIDirectly = loaded.sendsToAIDirectly
         self.magpieRemovedByUser = loaded.magpieRemovedByUser
         self.preferredTerminalBundleID = loaded.preferredTerminalBundleID
         self.cliConfigs = sanitizedCLIs

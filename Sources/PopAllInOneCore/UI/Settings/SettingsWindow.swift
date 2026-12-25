@@ -1555,7 +1555,7 @@ private struct SmartAndActionsSettingsTab: View {
                         smartCheckbox(L("Offline JWT Inspector", "JWT 离线解析"), subtitle: L("Inspect Header, Payload, and expiry", "查看 Header / Payload 与过期时间"), isOn: $settings.smartDetection.detectJWT, palette: palette)
                         smartCheckbox(L("Base64 & URL Encoding", "Base64 / URL 编码"), subtitle: L("Decode offline in one click", "一键离线解码还原"), isOn: $settings.smartDetection.detectEncodedText, palette: palette)
                         smartCheckbox(L("Cron Expressions", "Cron 定时表达式"), subtitle: L("Translate schedule into plain language", "转换为自然语言执行周期"), isOn: $settings.smartDetection.detectCron, palette: palette)
-                        smartCheckbox(L("Code Snippets", "代码片段"), subtitle: L("Recommends Explain instead of Polish", "优先推荐「解释说明」而非润色"), isOn: $settings.smartDetection.detectCodeSnippets, palette: palette)
+                        smartCheckbox(L("Code Snippets", "代码片段"), subtitle: L("Recommends Explain instead of Polish", "优先推荐「解释」而非润色"), isOn: $settings.smartDetection.detectCodeSnippets, palette: palette)
                     }
                 }
                 .padding(14)

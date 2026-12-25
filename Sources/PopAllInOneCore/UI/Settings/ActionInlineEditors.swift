@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Inline editors that open under the「发给 AI」and「收藏」rows of 动作栏. They bind to the same settings as the
+// Inline editors that open under the「AI 动作」and「收藏」rows of 动作栏. They bind to the same settings as the
 // 服务商 tab, so either place shows the same state; adding services and keys stays there, one link away.
 
 /// The default a row's chip shows: the AI route the capsule would use now, or the 收藏 target.
@@ -122,7 +122,7 @@ private struct EditorHeaderRow<Control: View>: View {
     }
 }
 
-// MARK: - 发给 AI
+// MARK: - AI Actions
 
 struct AIActionEditor: View {
     @Environment(\.colorScheme) private var scheme
@@ -164,7 +164,7 @@ struct AIActionEditor: View {
             case .prompts:
                 prompts
                 EditorFooter(
-                    note: L("{{input}} expands to the selected content", "{{input}} 代表选中的内容"),
+                    note: L("{{input}} is the selected content, {{language}} your language", "{{input}} 代表选中的内容，{{language}} 代表你的语言"),
                     link: L("More AI Settings…", "更多 AI 设置…"),
                     subTab: .ai
                 )
@@ -226,6 +226,14 @@ struct AIActionEditor: View {
                     EditorLine(icon: "bolt.horizontal.circle", title: api.displayName, detail: api.model, isDefault: routeID == defaultID, dimmed: !ready) {
                         PopStatusPill(statusText, tone: ready ? .success : (isRebindNeeded ? .warning : .neutral))
                     }
+                }
+            }
+
+            let plugins = PluginStore.shared.plugins.filter(\.providesAI)
+            if !plugins.isEmpty {
+                EditorGroupLabel(L("Plugins", "插件"))
+                ForEach(plugins) { plugin in
+                    EditorLine(icon: "puzzle", title: plugin.name, detail: plugin.programName, isDefault: AIRouteMenuItem.pluginPrefix + plugin.id == defaultID) { EmptyView() }
                 }
             }
 

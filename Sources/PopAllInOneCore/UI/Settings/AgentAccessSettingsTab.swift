@@ -94,7 +94,7 @@ struct AgentAccessSettingsTab: View {
 
     private var manageableContent: some View {
         PopSettingsGroup(L("Manageable Content", "可以管理的内容")) {
-            capability(.plugins, L("Inspect installed plugins; adding, editing, and deleting always require your confirmation in a dialog", "查看已安装的插件；新增、修改和删除都要你在窗口里确认"), isLast: true)
+            capability(.plugins, L("Inspect installed plugins and test new ones in a sandbox; adding, editing, deleting, and any access to folders or the network require your confirmation in a dialog", "查看已安装的插件，在沙盒中试跑新插件；新增、修改、删除，以及试跑时联网或访问文件夹，都要你在窗口里确认"), isLast: true)
         }
     }
 

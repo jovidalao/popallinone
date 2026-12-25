@@ -881,6 +881,8 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
                 return cliConfigs.contains(where: { $0.isEnabled && LoginShellPathResolver.shared.resolveExecutable($0.executableNameOrPath) != nil })
             case .desktopApp:
                 return false
+            case .plugin:
+                return true // what it lacks, it says when it runs
             }
         }
     }
@@ -945,6 +947,8 @@ public struct TranslationProviderConfig: Codable, Identifiable, Equatable {
                 return nil
             case .desktopApp:
                 return L("Default AI channel is set to Desktop App, which cannot translate inline. Switch to CLI or Direct API in AI Connections.", "当前 AI 默认通道为「桌面客户端」，无法后台原位翻译；请前往「AI 连接」改选命令行或直连 API")
+            case .plugin:
+                return nil
             }
         }
     }
@@ -1309,6 +1313,9 @@ public enum TranslationServiceRouter {
 
         case .desktopApp:
             throw NSError(domain: "PopAllInOne.Translate", code: 400, userInfo: [NSLocalizedDescriptionKey: L("Preferred AI channel is set to Desktop App, which cannot answer in the background. Set the AI channel to CLI / Direct API, or translate with another engine.", "当前 AI 首选策略为「桌面客户端」，无法在后台作答；请将 AI 策略改为 CLI / 直连 API，翻译也可改用其他引擎")])
+
+        case .plugin:
+            try await AppCoordinator.shared.askDefaultPluginAI(prompt, onChunk: onChunk)
         }
     }
 
@@ -2449,29 +2456,4 @@ final class ProviderStringCollector: @unchecked Sendable {
     var value: String {
         lock.withLock { storage }
     }
-}
-
-/// Drains a pipe on a background queue into a capped buffer, so a chatty child never blocks on a full pipe.
-final class BoundedPipeReader: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
-    private let cap: Int
-    init(cap: Int) { self.cap = cap }
-    func drain(handle: FileHandle, group: DispatchGroup) {
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { group.leave() }
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                self.lock.withLock {
-                    if self.buffer.count < self.cap {
-                        let remain = self.cap - self.buffer.count
-                        self.buffer.append(chunk.prefix(remain))
-                    }
-                }
-            }
-        }
-    }
-    var data: Data { lock.withLock { buffer } }
 }

@@ -29,6 +29,9 @@ public enum PluginPackageIO {
     /// Small enough for a person to read before installing.
     public static let maxFileBytes = 64 * 1024
 
+    /// Of the app this runs in; nil on the directory server.
+    public static var appVersion: String? { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
+
     public static func parse(_ data: Data) throws -> PluginDefinition {
         guard data.count <= maxFileBytes else { throw PluginPackageError.fileTooLarge }
         guard var text = String(data: data, encoding: .utf8) else { throw PluginPackageError.unreadable }

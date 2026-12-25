@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 public final class LoginShellPathResolver: @unchecked Sendable {
@@ -196,3 +197,4 @@ public final class LoginShellPathResolver: @unchecked Sendable {
         return ordered.joined(separator: ":")
     }
 }
+#endif

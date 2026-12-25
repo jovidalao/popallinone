@@ -6,6 +6,10 @@ public enum ActionIcon: Equatable, Codable {
     case sfSymbol(String)
     case kubai(String)
     case textBadge(String)
+    /// Icon of an installed app, by bundle ID.
+    case app(String)
+    /// A drawing that passed `PluginIcon.validate`. Never made from a one-line `icon:` value.
+    case svg(String)
 
     public static func parse(_ raw: String) -> ActionIcon {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,6 +20,9 @@ public enum ActionIcon: Equatable, Codable {
         if trimmed.hasPrefix("symbol:") {
             let sym = String(trimmed.dropFirst("symbol:".count)).trimmingCharacters(in: .whitespaces)
             return .sfSymbol(sym.isEmpty ? "sparkles" : sym)
+        }
+        if trimmed.lowercased().hasPrefix("app:") {
+            return .app(String(trimmed.dropFirst("app:".count)).trimmingCharacters(in: .whitespaces))
         }
         if KubaiLineName(rawValue: trimmed) != nil {
             return .kubai(trimmed)
@@ -31,7 +38,7 @@ public enum ActionIcon: Equatable, Codable {
         switch self {
         case .sfSymbol(let s): return s
         case .kubai(let k): return k
-        case .textBadge: return nil
+        case .textBadge, .app, .svg: return nil
         }
     }
 }
@@ -188,7 +195,7 @@ public struct ActionDescriptor: Identifiable, Equatable {
             ),
             ActionDescriptor(
                 id: "builtin.ask_ai",
-                title: L("Ask AI", "问 AI"),
+                title: L("AI Actions", "AI 动作"),
                 icon: .sfSymbol("sparkles"),
                 category: .aiMenu,
                 supportedKinds: [.text, .image],
@@ -359,7 +366,7 @@ extension ActionDescriptor {
     public static var manageAIPrompts: ActionDescriptor {
         ActionDescriptor(
             id: "special.manage_ai_prompts",
-            title: L("Customize AI Actions…", "管理 AI 操作…"),
+            title: L("Customize AI Actions…", "管理 AI 动作…"),
             icon: .sfSymbol("slider.horizontal.3"),
             category: .builtin,
             supportedKinds: [.text, .image]
@@ -376,7 +383,7 @@ public struct AIOperationMenu: Equatable {
     public var recommended: [ActionDescriptor] = []
     public var common: [ActionDescriptor] = []
     public var custom: [ActionDescriptor] = []
-    /// What the AI button itself does and says when the content clearly calls for one operation; nil → plain「发给 AI」.
+    /// What the AI button itself does and says.
     public var suggested: ActionDescriptor?
 
     public init() {}
@@ -385,7 +392,7 @@ public struct AIOperationMenu: Equatable {
 
     /// The prompt an operation id runs: the user's own first, then a shipped one with its edited template if any.
     public static func prompt(id: String, userPrompts: [CustomPromptAction], overrides: [String: String] = [:]) -> CustomPromptAction? {
-        if let own = userPrompts.first(where: { $0.id == id }) { return own }
+        if let own = userPrompts.first(where: { $0.id == id }) { return own.renewed }
         guard var shipped = CustomPromptAction.builtinAIOperations.first(where: { $0.id == id }) else { return nil }
         if let edited = overrides[id], !edited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             shipped.promptTemplate = edited
@@ -396,15 +403,15 @@ public struct AIOperationMenu: Equatable {
     /// Shipped operations grouped by when the Action Bar offers them, for the settings list.
     public static var situationGroups: [(title: String, items: [(id: String, when: String?)])] {
         [
-            (L("Direct on AI Button", "AI 按钮直接执行"), [
-                ("ai.explain", L("Code, errors, or single words", "代码、报错或单词"))
+            (L("On the AI Button", "AI 按钮上的动作"), [
+                ("ai.explain", L("Text", "文字")),
+                ("prompt.explain_image", L("Screenshots or images", "截图或图片"))
             ]),
             (L("Suggested by Context", "按内容推荐"), [
                 ("prompt.polish", L("Editable text fields", "输入框内的文字")),
                 ("ai.proofread", L("Editable text fields", "输入框内的文字")),
                 ("ai.summarize", L("Long passages (200+ chars)", "200 字以上长文")),
                 ("ai.reply", L("Chat or email messages", "聊天或邮件消息")),
-                ("prompt.explain_image", L("Screenshots or images", "截图或图片")),
                 ("ai.image_to_markdown", L("Screenshots or images", "截图或图片"))
             ]),
             (L("Manual in Menu", "菜单中手动选用"), [
@@ -449,16 +456,12 @@ public struct AIOperationMenu: Equatable {
         let picked = seen
         menu.common = common.filter { !picked.contains($0.id) }
         menu.custom = custom
-        if let id = suggestedID(kind: kind, analysis: analysis) { menu.suggested = common.first { $0.id == id } }
+        menu.suggested = common.first { $0.id == suggestedID(kind: kind) }
         return menu
     }
 
-    /// Only unambiguous signals relabel the AI button; length or editability guesses stay in the menu.
-    static func suggestedID(kind: PayloadKind, analysis: SmartContentAnalysis) -> String? {
-        guard kind == .text else { return nil }
-        if analysis.isCodeOrError || analysis.singleLookupWord != nil { return "ai.explain" }
-        return nil
-    }
+    /// What the AI button does, and says. Always the same for text: a button that changes its mind with the length of the text is hard to learn.
+    static func suggestedID(kind: PayloadKind) -> String { kind == .image ? "prompt.explain_image" : "ai.explain" }
 
     /// Ordered best first; ids missing from the pool (disabled kinds) are skipped by the caller.
     static func recommendedIDs(kind: PayloadKind, text: String?, isEditable: Bool, appCategory: SourceAppCategory, analysis: SmartContentAnalysis) -> [String] {

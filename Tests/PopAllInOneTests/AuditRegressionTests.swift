@@ -109,8 +109,8 @@ final class AuditRegressionTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PopPlugins_\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = PluginStore(directoryURL: dir)
-        let v1 = try PluginParser.parse("# popallinone-plugin\nname: Same\nurl: https://example.com/?q={{text}}\n")
-        let v2 = try PluginParser.parse("# popallinone-plugin\nname: Same\nurl: https://example.org/?q={{text}}\n")
+        let v1 = try PluginParser.parse("# popclip\nname: Same\nurl: https://example.com/?q={{text}}\n")
+        let v2 = try PluginParser.parse("# popclip\nname: Same\nurl: https://example.org/?q={{text}}\n")
         XCTAssertEqual(v1.id, v2.id)
         try store.saveApprovedPlugin(v1)
         XCTAssertThrowsError(try store.saveApprovedPlugin(v2))

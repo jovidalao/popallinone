@@ -34,6 +34,8 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+func problems(in error: any Error) -> [any Error] { (error as? PluginParseError)?.all ?? [error] }
+
 /// Prints what the plugin does and every issue. Returns false when it cannot be listed.
 func check(_ path: String) -> Bool {
     let colon = PopLocalization.isChinese ? "：" : ": "
@@ -41,7 +43,8 @@ func check(_ path: String) -> Bool {
     do {
         source = try PluginPackageIO.parse(Data(contentsOf: URL(fileURLWithPath: path))).rawSource
     } catch {
-        print("✗ \(path)\n  \(L("Error", "需修改"))\(colon)\(error.localizedDescription)")
+        print("✗ \(path)")
+        for problem in problems(in: error) { print("  \(L("Error", "需修改"))\(colon)\(problem.localizedDescription)") }
         return false
     }
     let issues = PluginLinter.issues(in: source)
@@ -65,7 +68,10 @@ struct Capability: Encodable { let en: String; let zh: String; let risky: Bool }
 struct Report: Encodable {
     struct Plugin: Encodable {
         let id, name, icon, action, output: String
-        let description, author, version, homepage, category, minAppVersion, match: String?
+        let description, author, version, homepage, category, minAppVersion, match, iconSVG, command, app: String?
+        let apps: [String]
+        /// False when the drawing in `iconSVG` should take the color of the text around it.
+        let iconHasColors: Bool
         let when, permissions, hosts: [String]
     }
     var ok = false
@@ -88,9 +94,11 @@ func bilingual<T>(_ body: () -> [T], _ text: (T) -> String) -> [(T, Bilingual)] 
 
 func hosts(of plugin: PluginDefinition) -> [String] {
     if case .openURL(let template) = plugin.execution {
-        return [PluginRunner.renderURLTemplate(template, text: "x")?.host].compactMap { $0 }
+        return [PluginRunner.renderURLTemplate(template, text: "x", values: plugin.sampleValues)?.host].compactMap { $0 }
     }
-    guard let script = plugin.execution.scriptBody,
+    let inputs = (plugin.options + [plugin.question].compactMap { $0 }).flatMap { [$0.defaultValue] + $0.choices.map(\.value) }
+    let script = ([plugin.execution.scriptBody, plugin.command].compactMap { $0 } + inputs).joined(separator: "\n")
+    guard plugin.isScriptPlugin,
           let regex = try? NSRegularExpression(pattern: #"https?://([A-Za-z0-9.-]+)"#) else { return [] }
     let found = regex.matches(in: script, range: NSRange(script.startIndex..., in: script))
         .compactMap { Range($0.range(at: 1), in: script).map { script[$0].lowercased() } }
@@ -99,12 +107,11 @@ func hosts(of plugin: PluginDefinition) -> [String] {
 
 func report(_ data: Data) -> Report {
     var report = Report()
-    func parse() -> Result<PluginDefinition, Error> { Result { try PluginPackageIO.parse(data) } }
-    guard case .success(let plugin) = parse() else {
-        report.errors = bilingual({ [parse()] }, { result in
-            if case .failure(let error) = result { return error.localizedDescription }
-            return ""
-        }).map(\.1)
+    let plugin: PluginDefinition
+    do {
+        plugin = try PluginPackageIO.parse(data)
+    } catch {
+        report.errors = bilingual({ problems(in: error) }, \.localizedDescription).map(\.1)
         return report
     }
     let source = PluginSignature.stripped(plugin.rawSource)
@@ -123,7 +130,8 @@ func report(_ data: Data) -> Report {
         output: plugin.outputHandling.rawValue, description: plugin.summary, author: plugin.author,
         version: plugin.version, homepage: plugin.homepage, category: plugin.category,
         minAppVersion: plugin.minAppVersion, match: plugin.matchRegex,
-        when: when, permissions: plugin.permissions.map(\.rawValue), hosts: hosts(of: plugin)
+        iconSVG: plugin.iconSVG, command: plugin.command, app: plugin.appBundleID, apps: plugin.apps, iconHasColors: plugin.iconSVG.map(PluginIcon.hasOwnColors) ?? false,
+        when: when, permissions: plugin.declaredPermissions, hosts: hosts(of: plugin)
     )
     return report
 }

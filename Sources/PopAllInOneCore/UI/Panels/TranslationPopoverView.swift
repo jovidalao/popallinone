@@ -132,7 +132,7 @@ public final class TranslationSessionViewModel: ObservableObject {
 
         self.isTranslating = true
 
-        let preferredRoute = settings.preferredAIRoute
+        let preferredRoute = settings.aiRoute
         let cliSnapshot = settings.cliConfigs
         let apiSnapshot = settings.apiProviders
         let activeAPI = settings.activeAPIProviderID
@@ -205,7 +205,7 @@ public final class TranslationSessionViewModel: ObservableObject {
             pair: settings.translationPair,
             source: source,
             provider: provider,
-            preferredAIRoute: settings.preferredAIRoute,
+            preferredAIRoute: settings.aiRoute,
             cliConfigs: settings.cliConfigs,
             apiProviders: settings.apiProviders,
             activeAPIProviderID: settings.activeAPIProviderID,
@@ -771,13 +771,15 @@ struct TranslationReplaceStrip: View {
 struct RewriteStrip: View {
     @ObservedObject var vm: StreamingSessionViewModel
     @ObservedObject var settings: AppSettings
+    var cancelHelp: String?
     let onOpen: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         ReplaceStrip(
-            status: vm.channelTitle, error: vm.errorMessage, count: vm.latestAssistantResponse.count, since: vm.askedAt,
-            openHelp: L("Open the Reply Window", "打开回复窗"),
+            status: vm.activity.isEmpty ? vm.channelTitle : "\(vm.channelTitle) · \(vm.activity)",
+            error: vm.errorMessage, count: vm.latestAssistantResponse.count, since: vm.askedAt,
+            openHelp: L("Open the Reply Window", "打开回复窗"), cancelHelp: cancelHelp ?? L("Cancel (Esc)", "取消（Esc）"),
             settings: settings, onOpen: onOpen, onCancel: onCancel
         )
     }
@@ -790,6 +792,7 @@ private struct ReplaceStrip: View {
     let count: Int
     var since: Date?
     let openHelp: String
+    var cancelHelp = L("Cancel (Esc)", "取消（Esc）")
     @ObservedObject var settings: AppSettings
     let onOpen: () -> Void
     let onCancel: () -> Void
@@ -803,7 +806,7 @@ private struct ReplaceStrip: View {
             }
             .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Circle())))
             .accessibilityLabel(L("Cancel", "取消"))
-            .help(L("Cancel (Esc)", "取消（Esc）"))
+            .help(cancelHelp)
 
             Button(action: onOpen) {
                 HStack(spacing: 6) {

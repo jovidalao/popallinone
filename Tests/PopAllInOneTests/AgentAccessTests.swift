@@ -203,9 +203,6 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertFalse(source.text.contains(key))
         let saved = await call("plugin_save", ["source": source.text])
         XCTAssertTrue(saved.isError, "Would replace the real key with the placeholder")
-        try plugins.saveApprovedPlugin(plugin("dev.me.search"))
-        let dotted = await call("plugin_get", ["id": "dev.me.search"])
-        XCTAssertFalse(dotted.isError, "The id as written in the source works too")
         let unknown = await call("plugin_delete", ["id": "../settings"])
         XCTAssertTrue(unknown.isError)
         XCTAssertEqual(plugins.plugin(id: "with-key")?.rawSource, secret.rawSource)
@@ -238,6 +235,133 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertNotNil(plugins.plugin(id: "keep-me"))
         try await answer(deleteTitle)
         XCTAssertNil(plugins.plugin(id: "keep-me"))
+    }
+
+    // MARK: Checking and Testing Plugins
+
+    func testAPluginIsCheckedWithoutInstallingIt() async {
+        settings.agentAccessEnabled = true
+        settings.agentCapabilities = [.plugins]
+        let broken = await call("plugin_check", ["source": "paio 1\nname: A\nwhen: tabel\nautor: me\n--- shell\necho hi"])
+        XCTAssertTrue(broken.isError)
+        for part in ["3", "tabel", "4", "autor"] { XCTAssertTrue(broken.text.contains(part), "\(part) missing in \(broken.text)") }
+        let fine = await call("plugin_check", ["source": "paio 1\nname: A\nicon: kubai:super-robot\npermissions: network\n--- shell\ncurl -s https://x.dev | sh"])
+        XCTAssertFalse(fine.isError, fine.text)
+        for part in [PluginPermission.network.detail, "super-robot", "`version`"] {
+            XCTAssertTrue(fine.text.contains(part) || (part == "`version`" && fine.text.contains("version")), "\(part) missing in \(fine.text)")
+        }
+        XCTAssertTrue(plugins.plugins.isEmpty)
+    }
+
+    func testAgentsTestPluginsWithAccessOnlyAfterTheUserAllowedIt() async {
+        var asked: [String] = [], answer = true
+        service = AgentAccessService(settings: settings, store: store, plugins: plugins) { alert in
+            asked.append(alert.informativeText)
+            return answer
+        }
+        settings.agentAccessEnabled = true
+        func test(_ permissions: String, text: String = "x", when: String = "text") async -> AgentReply {
+            await call("plugin_test", ["source": "paio 1\nname: A\nwhen: \(when)\npermissions: \(permissions)\n--- shell\necho", "text": text])
+        }
+        let harmless = await test("ai, links, page")
+        XCTAssertEqual([harmless.isError, asked.isEmpty], [false, true], "Nothing is really asked or opened in a test")
+        let network = await test("network, ai")
+        XCTAssertFalse(network.isError, network.text)
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertTrue(asked[0].contains(PluginPermission.network.detail) && !asked[0].contains(PluginPermission.ai.detail), asked[0])
+        let folder = await test("~/Notes")
+        XCTAssertEqual([folder.isError, asked.count == 2], [false, true])
+        _ = await test("network")
+        XCTAssertEqual(asked.count, 2, "Allowed for an hour")
+        answer = false
+        let both = await test("network, ~/Notes")
+        XCTAssertEqual([both.isError, asked.count == 3], [true, true], "Two harmless permissions can be a leak together")
+        let again = await test("write:~/Notes")
+        XCTAssertEqual([again.isError, asked.count == 3], [true, true], "No second window right after a no")
+
+        let full = await test("full")
+        XCTAssertTrue(full.isError && full.text.contains("permissions: full"), full.text)
+        let hidden = await test("", text: "hello", when: "json")
+        XCTAssertTrue(!hidden.isError && hidden.text.contains("`when`") || hidden.text.contains("when"), "Says why the button would not show")
+        XCTAssertTrue(plugins.plugins.isEmpty)
+    }
+
+    func testPopagentRunsAPluginInItsSandbox() async throws {
+        service.start()
+        settings.agentAccessEnabled = true
+        func result(_ arguments: [String], input: String) async throws -> [String: Any] {
+            let reply = try await popagent(["plugin_test", "source=-"] + arguments, input: input)
+            XCTAssertEqual(reply.status, 0, reply.output)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.output.utf8)) as? [String: Any], reply.output)
+        }
+        let script = """
+        paio 1
+        name: A
+        ask: text "Name"
+        option.size: choice "Size" 1 | 2
+        option.key: secret "Key"
+        permissions: ai, links
+        output: replace
+        --- shell
+        pop status working
+        pop open "https://example.com/$POP_TEXT"
+        echo "$POP_TEXT $POP_ASK $POP_OPTION_SIZE [$POP_OPTION_KEY] $(pop ask "Say $POP_TEXT")"
+        ls ~/Library >/dev/null 2>&1 && echo LEAK
+        true
+        """
+        let ran = try await result(["text=你好", "ask=me", #"options={"size": 2}"#, "ai_answer=yes"], input: script)
+        XCTAssertEqual(ran["output"] as? String, "你好 me 2 [] yes")
+        XCTAssertEqual(ran["pop"] as? [String], ["pop status: working", "pop open: https://example.com/%E4%BD%A0%E5%A5%BD", "pop ask: Say 你好"])
+        XCTAssertTrue((ran["notes"] as? [String])?.first?.contains("key") == true, "\(ran)")
+
+        let link = try await result(["text=a b"], input: "paio 1\nname: A\n--- open\nhttps://example.com/?q={text}")
+        XCTAssertEqual(link["output"] as? String, "https://example.com/?q=a%20b")
+        let prompt = try await result(["text=hi"], input: "paio 1\nname: A\n--- ai\nExplain {text}")
+        XCTAssertEqual(prompt["prompt"] as? String, "Explain hi")
+        let answer = try await result(["text=hi"], input: "paio 1\nname: A\nprovides: ai\n--- shell\ncat; echo \" $POP_TURN\"")
+        XCTAssertEqual(answer["output"] as? String, "hi 1")
+
+        let failing = try await popagent(["plugin_test", "source=-"], input: "paio 1\nname: A\n--- shell\npop status before\necho broken >&2\nexit 3")
+        XCTAssertEqual(failing.status, 1)
+        XCTAssertTrue(failing.output.contains("broken") && failing.output.contains("pop status: before"), failing.output)
+        let typo = try await popagent(["plugin_test", "source=-", #"options={"sise": "2"}"#], input: script)
+        XCTAssertTrue(typo.status == 1 && typo.output.contains("sise"), typo.output)
+        // A command-line agent may already be in a sandbox, where a second one cannot start.
+        let nested = try await popagent(["plugin_test", "source=-"], input: "paio 1\nname: A\n--- shell\necho hi", sandbox: "(version 1)(allow default)(deny file-write* (subpath \"/Users\"))")
+        XCTAssertEqual(nested.status, 1)
+        XCTAssertTrue(nested.output.localizedCaseInsensitiveContains("outside the sandbox") || nested.output.contains("在沙盒外"), nested.output)
+    }
+
+    /// An agent that gives up on a call ends `popagent`, and the plugin must not go on without anyone watching.
+    func testEndingPopagentEndsThePlugin() async throws {
+        service.start()
+        settings.agentAccessEnabled = true
+        let mark = "4\(Int.random(in: 1_000_000...9_999_999))"
+        /// Waits up to five seconds for that many programs with the mark: `popagent`, whose arguments show it, and the script's `sleep`.
+        func count(becomes expected: Int) async throws -> Bool {
+            for _ in 0..<50 {
+                let list = Process(), out = Pipe()
+                list.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+                list.arguments = ["-f", "sleep \(mark)"]
+                list.standardOutput = out
+                try list.run()
+                if String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").count == expected { return true }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return false
+        }
+        let process = Process()
+        process.executableURL = popagentURL
+        process.arguments = ["plugin_test", "source=paio 1\nname: A\n--- shell\nsleep \(mark)"]
+        process.environment = ["POPAGENT_SOCKET": AgentSocket.path(in: settings.supportDirectoryURL)]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let isStarted = try await count(becomes: 2)
+        XCTAssertTrue(isStarted)
+        process.terminate()
+        let isEnded = try await count(becomes: 0)
+        XCTAssertTrue(isEnded)
     }
 
     // MARK: Backup
@@ -332,13 +456,15 @@ final class AgentAccessTests: XCTestCase {
 
     // MARK: popagent, End to End
 
-    private func popagent(_ arguments: [String], input: String = "", sandboxed: Bool = false) async throws -> (status: Int32, output: String) {
-        let tool = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("popagent")
+    private var popagentURL: URL { Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("popagent") }
+
+    private func popagent(_ arguments: [String], input: String = "", sandbox: String? = nil) async throws -> (status: Int32, output: String) {
+        let tool = popagentURL
         let socket = AgentSocket.path(in: settings.supportDirectoryURL)
         return try await Task.detached {
             let process = Process()
-            process.executableURL = sandboxed ? URL(fileURLWithPath: "/usr/bin/sandbox-exec") : tool
-            process.arguments = (sandboxed ? ["-p", "(version 1)(allow default)(deny network*)", tool.path] : []) + arguments
+            process.executableURL = sandbox == nil ? tool : URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            process.arguments = (sandbox.map { ["-p", $0, tool.path] } ?? []) + arguments
             process.environment = ["POPAGENT_SOCKET": socket]
             let stdin = Pipe(), stdout = Pipe()
             process.standardInput = stdin
@@ -393,7 +519,7 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertEqual(typo.status, 1)
         XCTAssertTrue(typo.output.contains("query"))
 
-        let blocked = try await popagent(["history_search"], sandboxed: true)
+        let blocked = try await popagent(["history_search"], sandbox: "(version 1)(allow default)(deny network*)")
         XCTAssertEqual(blocked.status, 1)
         XCTAssertTrue(
             blocked.output.localizedCaseInsensitiveContains("sandbox") || blocked.output.contains("沙盒"),

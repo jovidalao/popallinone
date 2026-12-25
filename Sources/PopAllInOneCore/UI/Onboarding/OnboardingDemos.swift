@@ -73,7 +73,7 @@ private struct DemoBar: View {
     static let height = CapsuleActionBarView.buttonHeight + 2 * CapsuleActionBarView.barInset
     private static let iconButton = CapsuleActionBarView.iconSize + 2 * CapsuleActionBarView.buttonHPadding
 
-    /// The middle of Translate and of Ask AI, from the bar's left edge.
+    /// The middle of Translate and of Explain, from the bar's left edge.
     static var translate: CGFloat { CapsuleActionBarView.barInset + iconButton * 1.5 + 2 }
     static var ask: CGFloat {
         let label = (ActionDescriptor.standardBuiltinActions[2].title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
@@ -148,14 +148,14 @@ struct SelectDemo: View {
                     .offset(x: Self.barOrigin.x, y: Self.barOrigin.y)
                 card(L("Translate", "翻译"), "character.bubble", translation, written: 1)
                     .demoShown(DemoTime.shown(t, 3.55, 5.5))
-                card(ai ?? L("Ask AI", "问 AI"), "sparkles", answer, written: min(max((t - 6.95) / 1.3, 0), 1))
+                card(ai.map { L("Explain · \($0)", "解释 · \($0)") } ?? L("Explain", "解释"), "sparkles", answer, written: min(max((t - 6.95) / 1.3, 0), 1))
                     .demoShown(DemoTime.shown(t, 6.65, 10.3))
                 DemoPointer(tip: tip, pressed: max(DemoTime.shown(t, 1.25, 2.3), DemoTime.shown(t, 3.2, 3.65), DemoTime.shown(t, 6.3, 6.75)))
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Demo: a sentence is selected, the action bar appears, Translate and then Ask AI show their answers in place",
-                              "演示：选中一句话，动作栏弹出，点翻译和问 AI 后就地显示结果"))
+        .accessibilityLabel(L("Demo: a sentence is selected, the action bar appears, Translate and then Explain show their answers in place",
+                              "演示：选中一句话，动作栏弹出，点翻译和解释后就地显示结果"))
     }
 
     /// A message with one real sentence; the rest of it is only lines.

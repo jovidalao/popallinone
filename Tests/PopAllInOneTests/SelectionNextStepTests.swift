@@ -48,6 +48,16 @@ final class SelectionNextStepTests: XCTestCase {
         settings.preferredAIRoute = .desktopApp
         XCTAssertEqual(settings.inPlaceRoute(in: all)?.id, api.id, "an app cannot write back; the first that answers here does")
         XCTAssertNil(settings.inPlaceRoute(in: [web, app]))
+        let plugin = route("route.plugin.x", here: true)
+        XCTAssertNil(settings.inPlaceRoute(in: [web, app, plugin]), "a plugin's program runs only where the user picks it")
+        XCTAssertNil(settings.askRoute(in: [plugin], lastUsed: nil))
+        // Only the user makes a plugin the default. When it is missing, nothing else takes its place.
+        settings.setDefaultAIRoute(plugin.id)
+        XCTAssertEqual([settings.defaultAIRoute(in: all + [plugin]), settings.inPlaceRoute(in: all + [plugin]), settings.askRoute(in: all + [plugin], lastUsed: nil)].map { $0?.id }, Array(repeating: plugin.id, count: 3))
+        XCTAssertNil(settings.defaultAIRoute(in: all) ?? settings.inPlaceRoute(in: all) ?? settings.askRoute(in: all, lastUsed: nil))
+        settings.setDefaultAIRoute(app.id)
+        XCTAssertEqual(settings.defaultPluginAI, "")
+        settings.preferredDesktopAIAppID = ""
 
         // "Command line first": without one the next best AI is simply used, the app on this Mac before a website.
         settings.preferredAIRoute = .autoCLI

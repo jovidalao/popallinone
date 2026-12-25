@@ -47,11 +47,7 @@ final class LocalizationTests: XCTestCase {
 
         for lang in [ResolvedLanguage.english, .simplifiedChinese] {
             PopLocalization.withLanguage(lang) {
-                let guide = PluginDeveloperGuide.markdown
-                XCTAssertEqual(
-                    guide,
-                    lang == .simplifiedChinese ? PluginDeveloperGuide.chineseMarkdown : PluginDeveloperGuide.englishMarkdown
-                )
+                let guide = lang == .simplifiedChinese ? PluginDeveloperGuide.chineseMarkdown : PluginDeveloperGuide.englishMarkdown
 
                 let examples = guide.components(separatedBy: "```paio\n")
                     .dropFirst()
@@ -61,7 +57,7 @@ final class LocalizationTests: XCTestCase {
                     XCTAssertEqual(PluginLinter.issues(in: example), [], "Lint issue in \(lang.rawValue) guide example:\n\(example)")
                 }
 
-                for field in PluginLinter.fields {
+                for field in PluginParser.fieldNames {
                     XCTAssertTrue(guide.lowercased().contains(field), "Undocumented field `\(field)` in \(lang.rawValue) guide")
                 }
                 for type in PluginContentType.allCases {
@@ -71,8 +67,10 @@ final class LocalizationTests: XCTestCase {
                     XCTAssertTrue(guide.contains("`\(permission.rawValue)`"), "Undocumented permission `\(permission.rawValue)` in \(lang.rawValue) guide")
                 }
 
-                let prompt = PluginDeveloperGuide.buildExternalAIPrompt(userRequirement: "Dictionary lookup")
-                XCTAssertTrue(prompt.contains(guide))
+                let prompt = PluginDeveloperGuide.instructionsForAI(changing: "paio 1", result: "failed")
+                XCTAssertTrue(prompt.contains(PluginDeveloperGuide.englishMarkdown), "an AI gets the English guide in every language")
+                XCTAssertFalse(containsHanCharacters(prompt))
+                XCTAssertTrue(prompt.contains(lang == .english ? "messages) in English" : "messages) in Simplified Chinese"))
                 if lang == .english {
                     XCTAssertFalse(containsHanCharacters(guide), "English PluginGuide.md must not contain CJK characters")
                 }
@@ -120,12 +118,6 @@ final class LocalizationTests: XCTestCase {
             for out in PluginOutputHandling.allCases {
                 samples.append(("output.\(out.rawValue).title", out.title))
                 samples.append(("output.\(out.rawValue).short", out.shortLabel))
-            }
-            for tpl in PluginPackageIO.starterTemplates {
-                samples.append(("template.\(tpl.id).title", tpl.title))
-                samples.append(("template.\(tpl.id).subtitle", tpl.subtitle))
-                samples.append(("template.\(tpl.id).badge", tpl.badge))
-                samples.append(("template.\(tpl.id).source", tpl.source))
             }
             for note in NoteTargetConfig.defaultTargets {
                 samples.append(("note.\(note.id).displayName", note.displayName))

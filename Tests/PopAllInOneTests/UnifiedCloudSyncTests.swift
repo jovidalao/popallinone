@@ -447,7 +447,7 @@ final class UnifiedCloudSyncTests: XCTestCase {
         let macB = makeMac(name: "MacB", root: root, cloudDir: cloudDir)
 
         let urlSource = """
-        # popallinone-plugin
+        # popclip
         id: github-code-search
         name: GitHub 搜索
         icon: kubai:search
@@ -455,7 +455,7 @@ final class UnifiedCloudSyncTests: XCTestCase {
         url: https://github.com/search?q=***
         """
         let scriptSource = """
-        # popallinone-plugin
+        # popclip
         id: word-upper
         name: 脚本转大写
         icon: kubai:code
@@ -507,7 +507,7 @@ final class UnifiedCloudSyncTests: XCTestCase {
         let cloudDir = root.appendingPathComponent("iCloudDrive", isDirectory: true)
         let macA = makeMac(name: "MacA", root: root, cloudDir: cloudDir), macB = makeMac(name: "MacB", root: root, cloudDir: cloudDir)
         let plugin = try PluginParser.parse("""
-        # popallinone-plugin
+        # popclip
         id: github-code-search
         name: GitHub
         icon: kubai:search
