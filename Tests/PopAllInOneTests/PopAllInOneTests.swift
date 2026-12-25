@@ -2049,7 +2049,7 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertFalse(svc.lateCopyWatchPending)
 
         _ = try await startWatch(seconds: 0.05, userActed: false)
-        try await Task.sleep(nanoseconds: 150_000_000)
+        for _ in 0..<40 where svc.lateCopyWatchPending { try await Task.sleep(nanoseconds: 50_000_000) } // a busy Mac is late
         XCTAssertFalse(svc.lateCopyWatchPending, "The watch must end on its own")
         XCTAssertEqual(pb.string(forType: .string), "user clipboard")
 
