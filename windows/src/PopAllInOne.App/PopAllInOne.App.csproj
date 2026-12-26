@@ -8,11 +8,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\App.ico</ApplicationIcon>
     <!-- WPF0001: the built-in Windows 11 theme is still marked as subject to change.
          WFO0003: Windows Forms is here for the tray icon only, and WPF takes its DPI setting from the manifest. -->
     <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\App.ico" />
     <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <ProjectReference Include="../PopAllInOne.Core/PopAllInOne.Core.csproj" />

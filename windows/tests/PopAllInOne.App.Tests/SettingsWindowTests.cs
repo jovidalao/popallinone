@@ -1,0 +1,137 @@
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using PopAllInOne.Tests;
+
+namespace PopAllInOne.App.Tests;
+
+[Collection("app")]
+public sealed class SettingsWindowTests(WholeApp app) : IDisposable
+{
+    public void Dispose()
+    {
+        app.On(() => app.It.Store.Change(s => (s.AppLanguage, s.AppearancePreset, s.AppRules) = (AppLanguage.English, AppearancePreset.Light, [])));
+        app.On(() => Theme.Use(AppearancePreset.Light));
+        app.Reset();
+    }
+
+    private SettingsWindow Open(SettingsPage page = SettingsPage.General)
+    {
+        app.On(() => app.It.OpenSettings(page));
+        return app.Framed<SettingsWindow>();
+    }
+
+    [Theory]
+    [InlineData(AppLanguage.English, AppearancePreset.Light)]
+    [InlineData(AppLanguage.SimplifiedChinese, AppearancePreset.Dark)]
+    public void EveryPageOpens(AppLanguage language, AppearancePreset theme)
+    {
+        app.On(() => { app.It.Store.Change(s => (s.AppLanguage, s.AppearancePreset) = (language, theme)); Theme.Use(theme); });
+        app.On(() => app.It.Store.Change(s => s.AppRules = [new() { BundleIdentifier = "notepad.exe", AppName = "Notepad", DisableSelectionPopup = true }, AppRule.Website("mail.example.com")]));
+        var window = Open();
+        foreach (var page in Enum.GetValues<SettingsPage>())
+        {
+            app.On(() => app.It.OpenSettings(page));
+            Thread.Sleep(250);
+            var view = app.On(() => window.View!);
+            var name = $"settings-{page.ToString().ToLowerInvariant()}-{(language == AppLanguage.English ? "en" : "zh")}";
+            if (page == SettingsPage.General) WholeApp.Shoot(name + "-window", app.On(() => WholeApp.FrameOf(window)));
+            app.Draw(name, view, Theme.Window);
+            // Somebody who cannot see it gets a name for everything that can be pressed or filled in.
+            foreach (var control in app.Controls(window))
+                Assert.True(app.On(() => WholeApp.NameOf(control)).Trim().Length > 0, $"{page}: a {control.GetType().Name} without a name at {app.PlaceOf(control)}");
+            // Nothing is wider than the page.
+            Assert.True(app.On(() => view.DesiredSize.Width <= ((ScrollViewer)view.Parent).ViewportWidth + 1), $"{page} is too wide");
+        }
+        Assert.Empty(Icons.Missing);
+    }
+
+    [Fact]
+    public void ASwitchChangesTheSettingAndFollowsIt()
+    {
+        var window = Open(SettingsPage.Selection);
+        var name = "Press Ctrl+C Twice to Show the Action Bar";
+        var control = (ToggleButton)app.Find(window, name);
+        Assert.True(app.On(() => control.IsChecked));
+        app.Click(window, name);
+        app.Until(() => !app.It.Settings.DoubleCopySummonEnabled, "the setting to change");
+        app.On(() => app.It.Store.Change(s => s.DoubleCopySummonEnabled = true)); // from elsewhere
+        app.Until(() => control.IsChecked == true, "the switch to follow");
+        // Only once something differs from the defaults there is a way back to them.
+        app.Click(window, "Keep Replaced Text on Clipboard");
+        app.Click(window, "Restore Defaults");
+        app.Until(() => !app.It.Settings.KeepPastedTextOnClipboard, "the default to come back");
+    }
+
+    [Fact]
+    public void TheSearchLeadsToThePage()
+    {
+        var window = Open();
+        Hand.Press(KeyModifiers.Control, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_F);
+        Hand.Type("position");
+        app.Until(() => app.TextIn(window).Contains("Screenshot Card Position"), "the result");
+        WholeApp.Shoot("settings-search", app.On(() => WholeApp.FrameOf(window)));
+        Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_RETURN);
+        app.Until(() => window.Page == SettingsPage.Brush, "the page to open");
+        Assert.Contains("Circle Screenshot", app.TextIn(window));
+    }
+
+    [Fact]
+    public void TheLanguageChangesEverythingAtOnce()
+    {
+        var window = Open();
+        Assert.Contains("Startup", app.TextIn(window));
+        app.On(() => app.It.Store.Change(s => s.AppLanguage = AppLanguage.SimplifiedChinese));
+        app.Until(() => app.TextIn(window).Contains("启动"), "the page in Chinese");
+        var text = app.TextIn(window);
+        Assert.Contains("屏幕画笔", text);
+        Assert.DoesNotContain("Startup", text);
+    }
+
+    [Fact]
+    public void ARuleForAnAppIsAddedChangedAndRemoved()
+    {
+        var window = Open(SettingsPage.Selection);
+        var page = (SelectionPage)app.On(() => window.View!);
+        app.On(() => page.AddRule("keepass.exe", "KeePass")); // needs no rule
+        Assert.Empty(app.It.Settings.AppRules);
+        app.On(() => page.AddRule("notepad.exe", "Notepad"));
+        var mode = (ComboBox)app.Find(window, "Notepad");
+        Assert.True(app.It.Settings.IsSelectionDisabled("notepad.exe"));
+        app.On(() => mode.SelectedIndex = 1);
+        app.Until(() => app.It.Settings.IsShortcutOnly("notepad.exe") && !app.It.Settings.IsSelectionDisabled("notepad.exe"), "the rule to change");
+        app.Click(window, "Remove the rule for Notepad");
+        app.Until(() => app.It.Settings.AppRules.Count == 0, "the rule to go");
+    }
+
+    [Fact]
+    public async Task ABackupComesBackAndItsPluginsAreReviewed()
+    {
+        Repository.UsePaio();
+        var file = Path.Combine(app.Home.Home, "backup.json");
+        var plugin = File.ReadAllText(Path.Combine(Repository.Root(), "Plugins", "slugify.paio"));
+        var settings = new Settings { MaxPrimaryActions = 7, CliConfigs = [new() { Id = "cli.own", Name = "Own", Kind = CliKind.Custom, ExecutableNameOrPath = "own.exe", IsEnabled = true, CustomCommandTemplate = "own {{input}}" }] };
+        await File.WriteAllTextAsync(file, Backup.Export(settings, [plugin]), TestContext.Current.CancellationToken);
+        var window = Open();
+        await app.On(() => ((GeneralPage)window.View!).Import(file));
+        Assert.Equal(7, app.It.Settings.MaxPrimaryActions);
+        Assert.False(app.It.Settings.CliConfigs.First(c => c.Id == "cli.own").IsEnabled); // a program from a file does not run by itself
+        var review = app.Framed<PluginReviewWindow>();
+        app.On(review.Close);
+        app.Until(() => app.It.Reviews.Current is null, "the review to end");
+        app.On(() => app.It.Store.Change(s => (s.MaxPrimaryActions, s.CliConfigs) = (5, CliTool.Defaults)));
+    }
+
+    [Fact]
+    public void WindowsStartsItWhenTheUserWants()
+    {
+        Assert.False(Startup.IsOn);
+        try
+        {
+            Startup.IsOn = true;
+            Assert.True(Startup.IsOn);
+            Assert.False(Startup.IsVetoed);
+        }
+        finally { Startup.IsOn = false; }
+        Assert.False(Startup.IsOn);
+    }
+}

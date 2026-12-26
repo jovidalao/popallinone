@@ -88,7 +88,15 @@ public static class Icons
 
     /// The drawing for a Kubai name, an action id or an SF Symbol. Null when there is none.
     public static string? Find(string key) => key.Trim() is var name && Exists(name) ? name : Names.GetValueOrDefault(name);
-    public static string Resolve(string key) => Find(key) ?? "sparkles";
+    public static string Resolve(string key)
+    {
+        if (Find(key) is { } name) return name;
+        lock (Missing) Missing.Add(key);
+        return "sparkles";
+    }
+
+    /// For tests: names that somebody asked for and that have no drawing.
+    internal static HashSet<string> Missing { get; } = [];
 
     /// For a test: every name in the table has a drawing.
     internal static IEnumerable<string> Targets => Names.Values;

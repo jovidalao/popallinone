@@ -145,7 +145,7 @@ internal sealed class TranslationPanel : Panel
             button = Chip(title, null, () => Menu.Open([.. Enum.GetValues<TranslationLanguage>().Select(l => new MenuEntry(l == TranslationLanguage.Auto ? auto : l.Title(), null, () => { pick(l); Run(); }) { IsChecked = l == chosen })], BarView.OnScreen(button), this, button));
             return button.Tip(tip);
         }
-        var left = Ui.Row(4,
+        var left = new TightRow(4,
             Language(session.ChosenSource == TranslationLanguage.Auto ? Languages.NameOfCode(session.Detected) : session.ChosenSource.Title(), L("Auto-Detect", "自动检测"), L("Language of the original · Choose it here if it was detected wrong", "原文语言 · 识别错了可在这里更正"),
                 session.ChosenSource, l => session.ChosenSource = l),
             Ui.Icon("arrow-right", 11, Theme.Muted),
@@ -161,9 +161,9 @@ internal sealed class TranslationPanel : Panel
     }
 
     private static Button Chip(string title, string? color, Action run) =>
-        Ui.Button(Ui.Row(3, Ui.Label(title, 12, color, true, false).With(l => l.MaxWidth = 118), Ui.Icon("chevron-down", 10, color ?? Theme.Secondary)), run, "Quiet", title).With(b =>
+        Ui.Button(Ui.Spread(3, Ui.Label(title, 12, color, true, false), Ui.Icon("chevron-down", 10, color ?? Theme.Secondary)), run, "Quiet", title).With(b =>
         {
-            b.Padding = new(8, 2, 6, 3);
+            (b.Padding, b.MaxWidth, b.HorizontalContentAlignment) = (new(8, 2, 6, 3), 150, HorizontalAlignment.Stretch);
             b.SetResourceReference(BackgroundProperty, Theme.Elevated);
             Ui.SetCorner(b, new(11));
         });

@@ -78,7 +78,7 @@ public sealed class WindowTests : IDisposable
 
     // MARK: Plugins
 
-    private const string Script = "paio 1\nid: count-it\nname: Count It\nversion: 1.0.0\nauthor: Somebody\nsummary: Counts the words.\noption.key: secret \"Key\"\noption.kind: choice \"Kind\" words | letters\noutput: toast\n--- javascript\n`${pop.text.split(' ').length} ${pop.options.kind}`\n";
+    private const string Script = "paio 1\nid: count-it\nname: Count It\nversion: 1.0.0\nauthor: Somebody\ndescription: Counts the words.\noption.key: secret \"Key\"\noption.kind: choice \"Kind\" words | letters\noutput: toast\n--- javascript\n`${pop.text.split(' ').length} ${pop.options.kind}`\n";
 
     [Fact]
     public async Task AScriptIsReadBeforeItIsInstalledAndAskedForWhatItNeeds()

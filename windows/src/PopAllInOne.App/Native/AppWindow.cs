@@ -21,6 +21,15 @@ internal readonly record struct AppWindow(HWND Handle)
     public static AppWindow Front => new(PInvoke.GetForegroundWindow());
     public static AppWindow At(Point p) => new(PInvoke.GetAncestor(PInvoke.WindowFromPoint(p), GET_ANCESTOR_FLAGS.GA_ROOT));
 
+    /// The windows of other apps, from front to back, without the desktop. Minimized ones too.
+    public static List<AppWindow> Shown()
+    {
+        var all = new List<AppWindow>();
+        for (var w = new AppWindow(PInvoke.GetTopWindow(default)); w.Handle != default; w = new(PInvoke.GetWindow(w.Handle, GET_WINDOW_CMD.GW_HWNDNEXT)))
+            if (PInvoke.IsWindowVisible(w.Handle) && !w.IsOurs && !w.IsCloaked && w.Class is not ("Progman" or "WorkerW")) all.Add(w);
+        return all;
+    }
+
     public bool Exists => PInvoke.IsWindow(Handle);
     public bool IsFront => Exists && PInvoke.GetForegroundWindow() == Handle;
     public int ProcessId { get { PInvoke.GetWindowThreadProcessId(Handle, out var id); return (int)id; } }

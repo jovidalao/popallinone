@@ -227,7 +227,7 @@ internal sealed class HistoryPanel : Floating
     private DockPanel Foot()
     {
         var (settings, count) = (store.Current, history.Items.Count);
-        static StackPanel Hint(string key, string label) => Ui.Row(4, Ui.Box(Ui.Label(key, 10, Theme.Secondary, true, false), Theme.Hover, 4, new(5, 1, 5, 1)), Ui.Label(label, 11, Theme.Secondary, false, false));
+        static StackPanel Hint(string key, string label) => Ui.Row(4, Ui.Box(Ui.Label(key, 10, Theme.Secondary, true, false), Theme.Hover, 4, new(5, 1, 5, 1)).With(b => b.VerticalAlignment = VerticalAlignment.Center), Ui.Label(label, 11, Theme.Secondary, false, false));
         var hints = Ui.Row(10, Hint("↑↓", L("Select", "选择")), Hint("Enter", L("Open", "打开")), Hint("Ctrl+P", L("Pin", "置顶")), Hint("Esc", L("Close", "关闭")));
         FrameworkElement? safety = history.IsBlocked ? Ui.Label(L("The key of the history is unavailable, so new items stay in memory", "历史密钥不可用，新内容仅存内存"), 11, Theme.Warning, false, false)
             : settings.HistoryRetention == HistoryRetention.Session ? null

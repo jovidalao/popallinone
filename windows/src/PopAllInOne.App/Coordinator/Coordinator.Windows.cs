@@ -1,3 +1,4 @@
+using System.Windows;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace PopAllInOne.App;
@@ -7,6 +8,31 @@ internal sealed partial class Coordinator
 {
     private HistoryPanel? historyPanel;
     public HistoryPanel? OpenHistory => historyPanel is { IsLeaving: false } panel ? panel : null;
+
+    private SettingsWindow? settingsWindow;
+
+    // MARK: Settings
+
+    /// `plugin`: the source of one, to look at and change on the page of the plugins.
+    public void OpenSettings(SettingsPage page = SettingsPage.General, ServicePage? service = null, string? plugin = null)
+    {
+        if (settingsWindow is null)
+        {
+            settingsWindow = new(this);
+            settingsWindow.Closed += (_, _) => settingsWindow = null;
+        }
+        settingsWindow.Show(page, service, plugin);
+        settingsWindow.Present();
+    }
+
+    /// The user's own bar for something, to look at.
+    public FrameworkElement PreviewBar(PayloadKind kind, string? text)
+    {
+        var capture = new Capture { Source = kind == PayloadKind.Image ? CaptureSource.BrushLasso : CaptureSource.MouseSelection, Text = text, ImagePath = kind == PayloadKind.Image ? "" : null };
+        var analysis = ContentDetector.Analyze(text ?? "", Settings.SmartDetection);
+        var bar = new BarView(new() { Capture = capture, Settings = Settings, Actions = Bar.Build(capture, analysis, Settings, [.. Plugins.Usable]) }).Pad(2, 2, 2, 2);
+        return Ui.Surface(bar, 13).With(s => (s.IsHitTestVisible, s.HorizontalAlignment) = (false, HorizontalAlignment.Center));
+    }
 
     // MARK: The history
 

@@ -53,6 +53,45 @@ internal sealed class Waited : TextBlock
     }
 }
 
+/// A row whose widest children give way when there is too little room for all.
+internal sealed class TightRow : System.Windows.Controls.Panel
+{
+    private readonly double gap;
+
+    public TightRow(double gap, params UIElement[] children)
+    {
+        this.gap = gap;
+        foreach (var child in children) Children.Add(child);
+    }
+
+    protected override Size MeasureOverride(Size room)
+    {
+        var all = InternalChildren.Cast<UIElement>().ToList();
+        foreach (var child in all) child.Measure(new(double.PositiveInfinity, room.Height));
+        var (left, most, count) = (room.Width - gap * Math.Max(0, all.Count - 1), double.PositiveInfinity, all.Count);
+        if (all.Sum(c => c.DesiredSize.Width) > left)
+            foreach (var width in all.Select(c => c.DesiredSize.Width).Order())
+            {
+                most = Math.Max(0, left / count--);
+                if (width > most) break;
+                left -= width;
+            }
+        foreach (var child in all.Where(c => c.DesiredSize.Width > most)) child.Measure(new(most, room.Height));
+        return new(all.Sum(c => c.DesiredSize.Width) + gap * Math.Max(0, all.Count - 1), all.Count == 0 ? 0 : all.Max(c => c.DesiredSize.Height));
+    }
+
+    protected override Size ArrangeOverride(Size size)
+    {
+        var x = 0.0;
+        foreach (UIElement child in InternalChildren)
+        {
+            child.Arrange(new(x, 0, child.DesiredSize.Width, size.Height));
+            x += child.DesiredSize.Width + gap;
+        }
+        return size;
+    }
+}
+
 /// A field with a hint and a frame that shows where the keyboard is.
 internal sealed class Field : Border
 {
@@ -147,11 +186,38 @@ internal static class Parts
 
     public static string Color(this TrustBadge badge) => badge switch { TrustBadge.IsolatedAnswer => Theme.Good, TrustBadge.RestrictedAgent => Theme.Warning, _ => Theme.Accent };
 
+    /// Text that can be marked and copied.
+    public static TextBox Selectable(string text, double size, string color)
+    {
+        var words = new TextBox { Style = (Style)Application.Current.FindResource("Bare"), Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = size };
+        words.SetResourceReference(Control.ForegroundProperty, color);
+        return words;
+    }
+
+    /// The menu of a button in a window with a frame. Windows' own, which arrows, letters and screen readers know.
+    public static void Drop(Button from, IEnumerable<MenuEntry> entries)
+    {
+        var menu = new ContextMenu { PlacementTarget = from, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, FontSize = 13 };
+        foreach (var item in Items(entries)) menu.Items.Add(item);
+        menu.IsOpen = true;
+    }
+
+    private static IEnumerable<object> Items(IEnumerable<MenuEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry.IsSeparator) { yield return new Separator(); continue; }
+            var item = new MenuItem { Header = entry.Title.Replace("_", "__"), InputGestureText = entry.Subtitle ?? "", IsEnabled = !entry.IsHeader && entry.CanRun, IsChecked = entry.IsChecked, Icon = entry.Icon is { } icon ? new Icon(icon, 14) : null };
+            foreach (var child in Items(entry.Children)) item.Items.Add(child);
+            item.Click += (_, e) => { if (!ReferenceEquals(e.OriginalSource, item)) return; entry.Run?.Invoke(); };
+            yield return item;
+        }
+    }
+
     /// Something went wrong, with a way on.
     public static Border Problem(string text, params UIElement?[] ways)
     {
-        var words = new TextBox { Style = (Style)Application.Current.FindResource("Bare"), Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 12 }.Ink(Theme.Warning);
-        words.SetResourceReference(Control.ForegroundProperty, Theme.Warning);
+        var words = Selectable(text, 12, Theme.Warning);
         AutomationProperties.SetName(words, L("Error", "错误"));
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Assertive);
         return Ui.Box(Ui.Spread(8, Ui.Spread(0, words).With(d => d.Children.Insert(0, Ui.Icon("triangle-alert", 14, Theme.Warning).With(i => (i.VerticalAlignment, i.Margin) = (VerticalAlignment.Top, new(0, 1, 7, 0))))), ways), Theme.Elevated, 8, new(10, 8, 10, 8), Theme.Hairline);

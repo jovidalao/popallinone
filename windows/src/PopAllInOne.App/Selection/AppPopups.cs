@@ -22,12 +22,6 @@ internal static class AppPopups
     /// Windows for the brush to pick, from front to back.
     public static List<Rectangle> Pickable()
     {
-        var found = new List<Rectangle>();
-        for (var w = new AppWindow(PInvoke.GetTopWindow(default)); w.Handle != default; w = new(PInvoke.GetWindow(w.Handle, GET_WINDOW_CMD.GW_HWNDNEXT)))
-        {
-            if (!PInvoke.IsWindowVisible(w.Handle) || PInvoke.IsIconic(w.Handle) || w.IsOurs || w.IsCloaked || w.Class is "Progman" or "WorkerW" || w.Frame is not { } f) continue;
-            if (f.Width >= 40 && f.Height >= 40) found.Add(f);
-        }
-        return found;
+        return [.. AppWindow.Shown().Where(w => !PInvoke.IsIconic(w.Handle)).Select(w => w.Frame).OfType<Rectangle>().Where(f => f.Width >= 40 && f.Height >= 40)];
     }
 }

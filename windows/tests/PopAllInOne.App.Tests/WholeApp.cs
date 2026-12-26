@@ -126,7 +126,40 @@ public sealed class WholeApp : IDisposable
     }
 
     internal Rectangle PlaceOf(FrameworkElement element) => On(() => BarView.OnScreen(element));
-    internal void Click(Window window, string idOrName) => Mouse.Click(PlaceOf(Find(window, idOrName)).Middle());
+    internal void Click(Window window, string idOrName)
+    {
+        var element = Find(window, idOrName);
+        On(element.BringIntoView);
+        Thread.Sleep(60);
+        Mouse.Click(PlaceOf(element).Middle());
+    }
+
+    /// What a screen reader would say for a control. Empty: it would only say its kind.
+    internal static string NameOf(FrameworkElement control) => System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(control)?.GetName() ?? "";
+    internal IEnumerable<FrameworkElement> Controls(Window window) => On(() => All(window).OfType<System.Windows.Controls.Control>().Where(c => c.IsVisible && c.TemplatedParent is null
+        && c is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.TextBox or System.Windows.Controls.ComboBox or System.Windows.Controls.PasswordBox or System.Windows.Controls.Primitives.RangeBase { Focusable: true }).ToList<FrameworkElement>());
+
+    /// All of an element, also what is scrolled out of sight.
+    internal void Draw(string name, FrameworkElement element, string background)
+    {
+        if (Pictures is null) return;
+        On(() =>
+        {
+            var (w, h) = (element.ActualWidth + element.Margin.Left + element.Margin.Right, element.ActualHeight + element.Margin.Top + element.Margin.Bottom);
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Theme.Brush(background), null, new(0, 0, w, h));
+                dc.DrawRectangle(new VisualBrush(element) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new(element.Margin.Left, element.Margin.Top, element.ActualWidth, element.ActualHeight));
+            }
+            var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w), (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+            picture.Render(visual);
+            var file = new System.Windows.Media.Imaging.PngBitmapEncoder { Frames = { System.Windows.Media.Imaging.BitmapFrame.Create(picture) } };
+            Directory.CreateDirectory(Pictures);
+            using var stream = File.Create(Path.Combine(Pictures, name + ".png"));
+            file.Save(stream);
+        });
+    }
 
     // MARK: Pictures for a person to look at
 

@@ -213,7 +213,7 @@ internal sealed class Menu : Floating
             case VK_LEFT when menu.parent is { } above: above.CloseChild(); break;
             case VK_RETURN or VK_SPACE when menu.marked >= 0: if (menu.entries[menu.marked].Children.Count > 0) menu.OpenChild(menu.marked, true); else menu.Run(menu.marked); break;
             case VK_LEFT or VK_RIGHT: break;
-            default: CloseAll(); break;
+            default: CloseAll(); closed = default; break;
         }
     }
 
