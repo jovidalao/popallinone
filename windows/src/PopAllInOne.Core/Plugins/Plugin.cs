@@ -19,6 +19,33 @@ public enum PluginAction { Open, Ai, Shell, Python, [JsonStringEnumMemberName("a
 [JsonConverter(typeof(StrictEnumConverter<PluginOutput>))]
 public enum PluginOutput { None, Copy, Replace, Toast, Panel, Ai, Image, Terminal }
 
+public static class PluginTexts
+{
+    public static string Title(this PluginOutput output) => output switch
+    {
+        PluginOutput.None => L("Silent (Ignore Output)", "静默运行（不处理输出）"),
+        PluginOutput.Copy => L("Copy Output to Clipboard", "复制输出到剪贴板"),
+        PluginOutput.Replace => L("Replace Selection (Copy if Read-Only)", "替换所选文字（只读时改为复制）"),
+        PluginOutput.Toast => L("Show Toast Notification", "弹出简短提示"),
+        PluginOutput.Panel => L("Show in Floating Panel", "在悬浮卡片中显示"),
+        PluginOutput.Ai => L("Send Output to Default AI", "把输出交给默认 AI"),
+        PluginOutput.Image => L("Show the Image It Creates", "显示生成的图片"),
+        _ => L("Open in Terminal", "在终端中打开")
+    };
+
+    public static string ShortTitle(this PluginOutput output) => output switch
+    {
+        PluginOutput.None => L("Silent", "静默运行"),
+        PluginOutput.Copy => L("Copy", "复制结果"),
+        PluginOutput.Replace => L("Replace", "替换原文"),
+        PluginOutput.Toast => L("Toast", "弹出提示"),
+        PluginOutput.Panel => L("Panel", "悬浮卡片"),
+        PluginOutput.Ai => L("Default AI", "交给 AI"),
+        PluginOutput.Image => L("Image", "生成图片"),
+        _ => L("Terminal", "终端")
+    };
+}
+
 [JsonConverter(typeof(StrictEnumConverter<PluginInputKind>))]
 public enum PluginInputKind { Text, Secret, Choice }
 
@@ -106,6 +133,10 @@ public sealed record Plugin
     /// Which source this is, for the approval and for what is installed already.
     public string Hash => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(RawSource.Trim())));
     public ActionIcon Icon => IconSVG is { } svg ? new(null, null, svg) : ActionIcon.Parse(IconRaw, Name);
+
+    /// An icon by name that does not exist: the button would show a letter. SF Symbols are left to the Mac, which knows them all.
+    public string? IconProblem => IconSVG is null && IconRaw.Trim() is var raw && raw.StartsWith("kubai:") && !Icons.Exists(raw[6..])
+        ? L($"There is no icon named `{raw[6..]}`; use one from the guide or draw one in `--- icon`", $"没有名为 {raw[6..]} 的图标，请使用指南中列出的图标，或在 --- icon 中自己画一个") : null;
 
     public ActionItem ToAction() => new(ActionId, Name, Icon, IsScript ? ActionCategory.ScriptPlugin : ActionCategory.Plugin,
         SupportedKinds.Aggregate(default(PayloadKinds), (all, k) => all | (k == PayloadKind.Image ? PayloadKinds.Image : PayloadKinds.Text))) { RequiresEditable = RequiresEditable };

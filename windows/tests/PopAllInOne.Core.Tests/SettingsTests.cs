@@ -74,7 +74,7 @@ public class SettingsTests
     {
         using var box = new Sandbox();
         File.WriteAllText(AppPaths.Settings, "{ not json");
-        File.WriteAllText(Path.Combine(box.Home, "capture_history.json"), "history");
+        File.WriteAllText(Path.Combine(box.Home, "history.dat"), "history");
         Directory.CreateDirectory(AppPaths.Captures);
         File.WriteAllText(Path.Combine(AppPaths.Captures, "a.png"), "picture");
         using var store = new SettingsStore();
@@ -82,7 +82,7 @@ public class SettingsTests
         var folder = Assert.Single(Directory.GetDirectories(box.Home, "Recovered-*"));
         Assert.Contains(folder, store.RecoveryNote);
         Assert.Equal("{ not json", File.ReadAllText(Path.Combine(folder, "settings.json")));
-        Assert.Equal("history", File.ReadAllText(Path.Combine(folder, "capture_history.json")));
+        Assert.Equal("history", File.ReadAllText(Path.Combine(folder, "history.dat")));
         Assert.True(File.Exists(Path.Combine(folder, "Captures", "a.png")));
         Assert.False(Directory.Exists(AppPaths.Captures));
         Assert.Equal(5, store.Current.MaxPrimaryActions);

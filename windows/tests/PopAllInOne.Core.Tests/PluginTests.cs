@@ -12,7 +12,9 @@ public class PluginTests
     {
         var path = Environment.GetEnvironmentVariable("PAIO") ?? Path.Combine(Root(), OperatingSystem.IsWindows() ? @"windows\artifacts\paio\paio.exe" : "macos/.build/debug/paio");
         Assert.SkipWhen(!File.Exists(path) && Environment.GetEnvironmentVariable("CI") is null, "paio is not built");
-        PluginReader.Program = path;
+        // Beside the test, as beside the app, so that `popagent` finds it too.
+        PluginReader.Program = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(path));
+        if (new FileInfo(PluginReader.Program) is not { Exists: true } copy || copy.Length != new FileInfo(path).Length) File.Copy(path, PluginReader.Program, true);
     }
 
     internal static async Task<Plugin> Read(string source)
@@ -60,7 +62,7 @@ public class PluginTests
         Assert.Null((await PluginReader.Source("")).Plugin);
         Assert.NotEmpty((await PluginReader.Source("hello")).Reason);
         // A question, a choice, a secret and an optional setting.
-        var plugin = await Read("paio 1\nname: O\noption.model: choice \"Model\" Fast = a | b\noption.key: secret \"Key\"\noption.note: text \"Note\" optional\nask: text \"What for?\"\n--- javascript\n1\n");
+        var plugin = await Read("paio 1\nname: O\noption.model: choice \"Model\" Fast = a | b\noption.key: secret \"Key\"\noption.note: text optional \"Note\"\nask: text \"What for?\"\n--- javascript\n1\n");
         Assert.Equal([PluginInputKind.Choice, PluginInputKind.Secret, PluginInputKind.Text], plugin.Options.Select(o => o.Kind));
         Assert.Equal(("Fast", "a", "a"), (plugin.Options[0].Choices[0].Label, plugin.Options[0].Choices[0].Value, plugin.Options[0].DefaultValue));
         Assert.Equal([false, true, false], plugin.Options.Select(o => o.IsRequired));

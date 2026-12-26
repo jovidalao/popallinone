@@ -311,7 +311,7 @@ public sealed class SettingsStore : IDisposable
         Directory.CreateDirectory(folder);
         File.Copy(path, Path.Combine(folder, "settings.json"), true);
         var hasHistory = false;
-        foreach (var name in new[] { "capture_history.json", "capture_history.bak", "capture_history.wal", "Captures" })
+        foreach (var name in new[] { "history.dat", "Captures" })
         {
             var source = Path.Combine(home, name);
             try
