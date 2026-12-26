@@ -61,8 +61,18 @@ public sealed class AppTests : IDisposable
     public void TheBarGoesWhenTheUserGoesOn()
     {
         var first = SelectQuickBrown();
-        var source = AppWindow.Front;
+        var origin = app.On(() => first.Capture.Origin)!;
+        var source = new AppWindow((global::Windows.Win32.Foundation.HWND)origin.Window);
         Assert.Equal(Other.ProcessId, source.ProcessId);
+        Assert.False(AppWindow.Front.IsOurs);
+        if (!source.IsFront)
+        {
+            TestContext.Current.SendDiagnosticMessage($"Desktop switched to {AppWindow.Front.App?.Id} before the key");
+            source.Activate();
+            Target.Until(() => source.IsFront, "the selected editor to take the next key");
+        }
+        Assert.Same(first, app.On(() => app.It.OpenBar));
+        Assert.Equal(Other.ProcessId, AppWindow.Front.ProcessId);
         Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenBar is null, "the bar to go after a key");
         app.Until(() => !first.IsVisible, "the first bar to finish fading");
@@ -232,6 +242,27 @@ public sealed class AppTests : IDisposable
         Mouse.Drag(At(0.3, 0.8), At(0.7, 0.6));
         Thread.Sleep(300);
         WholeApp.Shoot("annotator", app.On(() => editor.Frame));
+
+        // Temporarily block the test's own output directory. Even a copy request must leave
+        // the original locked if the new file could not be saved.
+        var folder = Path.GetDirectoryName(capture.ImagePath!)!;
+        Assert.StartsWith(app.Home.Home + Path.DirectorySeparatorChar, folder);
+        Directory.Move(folder, folder + ".held");
+        try
+        {
+            File.WriteAllText(folder, "not a directory");
+            var version = app.It.Clipboard.Version;
+            app.On(() => editor.Finish(copies: true));
+            Assert.Equal(version, app.It.Clipboard.Version);
+            Assert.Same(editor, app.On(() => app.It.OpenAnnotator));
+            Assert.Null(app.On(() => app.It.OpenCard));
+            Assert.True(app.It.History.IsBeingRedacted(app.It.History.Find(capture.Id)!));
+        }
+        finally
+        {
+            File.Delete(folder);
+            Directory.Move(folder + ".held", folder);
+        }
         Hand.Press(0, VK_RETURN);
         app.Until(() => app.It.OpenAnnotator is null && app.It.OpenCard is not null, "the card to come back");
         Thread.Sleep(300);

@@ -28,8 +28,15 @@ public sealed class SelectionInAppsTests
         var marker = "PAIO-" + Guid.NewGuid().ToString("N")[..10];
         var file = dir.File(marker + (isText ? ".txt" : ".html"));
         const string text = "PopAllInOne desktop selection";
-        await File.WriteAllTextAsync(file, isText ? text : $"<!doctype html><title>{marker}</title><body style='font:24px sans-serif'>{text}</body>",
-            TestContext.Current.CancellationToken);
+        // Chromium can show its window and title before it will take input. Let the page report
+        // readiness and real selections in its title, without supplying text to the selection reader.
+        await File.WriteAllTextAsync(file, isText ? text : $$"""
+            <!doctype html><body style="font:24px sans-serif">{{text}}<script>
+            const ready = "{{marker}}";
+            window.onload = () => requestAnimationFrame(() => document.title = ready);
+            document.onselectionchange = () => document.title = ready + (getSelection().isCollapsed ? "" : "-selected");
+            </script></body>
+            """, TestContext.Current.CancellationToken);
         ProcessStartInfo start = new(path) { UseShellExecute = false };
         if (isText) start.ArgumentList.Add(file);
         else
@@ -49,11 +56,18 @@ public sealed class SelectionInAppsTests
             Assert.True(window.IsFront);
             var middle = window.Frame!.Value.Middle();
             Assert.Equal(window, AppWindow.At(middle));
-            Mouse.Click(middle);
-            Assert.True(window.IsFront);
-            Hand.Press(KeyModifiers.Control, VIRTUAL_KEY.VK_A);
-            await Task.Delay(250, TestContext.Current.CancellationToken);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                Assert.True(window.IsFront && AppWindow.At(middle) == window);
+                Mouse.Click(middle);
+                Assert.True(window.IsFront);
+                Hand.Press(KeyModifiers.Control, VIRTUAL_KEY.VK_A);
+                await Task.Delay(350, TestContext.Current.CancellationToken);
+                if (isText || window.Title.Contains(marker + "-selected")) break;
+            }
+            if (!isText) Assert.Contains(marker + "-selected", window.Title);
             var result = await stage.Reader.Read(null, stage.Settings);
+            Assert.True(result.Capture is not null, result.Problem ?? $"No text in {window.Title}");
             Assert.Equal(program, result.Capture?.AppId);
             Assert.Equal(text, result.Capture?.Text?.Trim());
             WholeApp.Shoot("selection-" + Path.GetFileNameWithoutExtension(program), window.Frame.Value);
