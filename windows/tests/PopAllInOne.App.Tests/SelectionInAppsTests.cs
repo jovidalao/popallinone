@@ -8,7 +8,7 @@ public sealed class SelectionInAppsTests
 {
     public static bool Enabled => Environment.GetEnvironmentVariable("PAIO_DESKTOP_TESTS") == "1";
 
-    [Theory(SkipUnless = nameof(Enabled))]
+    [Theory(Skip = "Requires an isolated desktop with Notepad, Edge and Chrome", SkipUnless = nameof(Enabled))]
     [InlineData("notepad.exe")]
     [InlineData("msedge.exe")]
     [InlineData("chrome.exe")]
@@ -59,6 +59,8 @@ public sealed class SelectionInAppsTests
         }
         finally
         {
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
+                WholeApp.Shoot("desktop-" + Path.GetFileNameWithoutExtension(program));
             if (window.Exists && window.IsFront && window.Title.Contains(marker)) Hand.Press(KeyModifiers.Alt, VIRTUAL_KEY.VK_F4);
             if (!process.WaitForExit(2500)) process.Kill(entireProcessTree: true);
         }

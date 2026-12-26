@@ -18,7 +18,8 @@ $env:POPALLINONE_HOME = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()
 New-Item -ItemType Directory $env:POPALLINONE_HOME | Out-Null
 '{"hasCompletedOnboarding":true,"agentAccessEnabled":true,"agentCapabilities":["plugins"],"appLanguage":"en"}' |
     Set-Content (Join-Path $env:POPALLINONE_HOME "settings.json") -Encoding utf8NoBOM
-$setup = Get-Item "$PSScriptRoot\..\artifacts\packages\win-$Arch\*\*Setup.exe"
+$packages = "$PSScriptRoot\..\artifacts\packages\win-$Arch"
+$setup = Get-Item "$packages\*-preview.1\*Setup.exe"
 Invoke-Checked $setup.FullName '--silent'
 $folder = Join-Path $root "current"
 $app = Join-Path $folder "PopAllInOne.exe"
@@ -38,6 +39,24 @@ try {
     for ($i = 0; $i -lt 40 -and !$main.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 250; $main.Refresh() }
     if (!$main.MainWindowHandle -or $main.HasExited) { throw "Second launch did not open settings in the original process" }
     Write-Host "Running $Arch packaged app, helpers and single instance OK"
+    $main.Kill()
+    $main.WaitForExit()
+    $settings = Join-Path $env:POPALLINONE_HOME "settings.json"
+    $before = (Get-FileHash $settings).Hash
+    $update = Get-Item "$packages\*-preview.2\*-full.nupkg"
+    $staged = Join-Path "$root\packages" $update.Name
+    Copy-Item $update.FullName $staged
+    Invoke-Checked "$root\Update.exe" ('--silent apply --norestart --package "' + $staged + '"')
+    $deps = Get-Content "$folder\PopAllInOne.deps.json" -Raw | ConvertFrom-Json -AsHashtable
+    if (!(@($deps.libraries.Keys) -match '^PopAllInOne/.+-preview\.2$')) { throw "New version was not activated" }
+    if ((Get-FileHash $settings).Hash -ne $before) { throw "Upgrade changed the user's settings" }
+    $main = Start-Process -FilePath $app -ArgumentList '--quiet' -PassThru
+    Start-Sleep 3
+    if ($main.HasExited) { throw "Updated app did not stay open" }
+    $query = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plugin_list","arguments":{}}}'
+    $reply = $query | & "$folder\popagent.exe" mcp | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$reply.result.content -or $reply.result.isError) { throw "MCP could not reconnect after update" }
+    Write-Host "Offline upgrade, settings preservation and MCP OK"
 } finally {
     if (!$main.HasExited) { $main.Kill(); $main.WaitForExit() }
     Invoke-Checked "$root\Update.exe" '--silent uninstall'

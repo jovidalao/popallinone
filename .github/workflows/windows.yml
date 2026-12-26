@@ -93,6 +93,8 @@ jobs:
       - name: Build and exercise the self-contained installer
         if: "!cancelled() && steps.compile.outcome == 'success'"
         run: |
-          python tools/package.py "${{ matrix.arch }}"
+          python tools/package.py "${{ matrix.arch }}" --preview-build 1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/package.py "${{ matrix.arch }}" --preview-build 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tools/test_package.ps1 -Arch "${{ matrix.arch }}"

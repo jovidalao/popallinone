@@ -19,6 +19,11 @@ internal sealed class SearchPanel : Panel
     private string? errorShows;
     private bool isSearching;
 
+    /// Size in interface units, including both shadows. PanelPlace reserves 10 horizontally and 12 vertically per edge.
+    internal static Size WindowSize(Rectangle area, double scale) => new(
+        Math.Clamp(area.Width / scale - 20, 2 * BarPlacement.Margin, 680),
+        Math.Clamp(area.Height / scale - 24, 2 * BarPlacement.Margin, 600));
+
     public SearchPanel(SearchSession session, SettingsStore store, Rectangle about, Action<Uri> open) : base(about, true)
     {
         (this.session, this.store, this.open) = (session, store, open);
@@ -32,9 +37,13 @@ internal sealed class SearchPanel : Panel
         DockPanel.SetDock(head, Dock.Top);
         var line = Ui.Line().Pad(0, 10, 0, 10);
         DockPanel.SetDock(line, Dock.Top);
-        // Room for the shadow and the distance to the edges of a small screen.
-        var all = new DockPanel { Children = { head, line, body }, Width = Math.Min(660, area.Width / scale - 40) - 30, Height = Math.Min(580, area.Height / scale - 44) - 30, Margin = new(15) };
-        Content = Ui.Surface(all, 14);
+        var size = WindowSize(area, scale);
+        var all = new DockPanel { Children = { head, line, body }, Margin = new(15) };
+        Content = Ui.Surface(all, 14).With(surface =>
+        {
+            surface.Width = size.Width - 2 * BarPlacement.Margin;
+            surface.Height = size.Height - 2 * BarPlacement.Margin;
+        });
         session.Changed += Show_;
         store.Changed += OnSettings;
         Gone += () => { session.Changed -= Show_; store.Changed -= OnSettings; session.Cancel(); };

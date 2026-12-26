@@ -5,6 +5,22 @@ namespace PopAllInOne.App.Tests;
 public class DesktopTests
 {
     [Fact]
+    public void SearchFitsSmallAndScaledScreensIncludingTheShadow()
+    {
+        Assert.Equal(new System.Windows.Size(620, 456), SearchPanel.WindowSize(new(0, 0, 640, 480), 1));
+        Assert.Equal(new System.Windows.Size(680, 600), SearchPanel.WindowSize(new(0, 0, 1456, 949), 1));
+        Assert.Equal(new System.Windows.Size(620, 456), SearchPanel.WindowSize(new(-960, 0, 960, 720), 1.5));
+    }
+
+    [Fact]
+    public void AMenuCanLetOnlyItsShadowCrossTheDisplayEdge()
+    {
+        Rectangle area = new(-1920, 0, 1920, 1080);
+        Assert.Equal(new Rectangle(-1935, -15, 240, 400), Menu.Inside(new(-2200, -30, 240, 400), area, 1.5));
+        Assert.Equal(new Rectangle(-225, 695, 240, 400), Menu.Inside(new(-50, 1000, 240, 400), area, 1.5));
+    }
+
+    [Fact]
     public void ThereIsADesktopToTestOn()
     {
         var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;

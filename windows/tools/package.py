@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -18,12 +19,17 @@ artifacts = root / "artifacts"
 os.chdir(root)
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("arch", choices=["x64", "arm64"])
-parser.add_argument("--release", action="store_true", help="Use the stable changelog version and enable the installed app's update feed.")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--preview-build", type=int, help="Override the local Git commit count when testing upgrades.")
+mode.add_argument("--release", action="store_true", help="Use the stable changelog version and enable the installed app's update feed.")
 args = parser.parse_args()
 rid = "win-" + args.arch
 version = re.search(r"^## (\d+\.\d+\.\d+)", (root.parent / "CHANGELOG.md").read_text(encoding="utf8"), re.M)[1]
 if not args.release:
-    version += "-preview." + subprocess.check_output(["git", "rev-list", "--count", "HEAD"], text=True).strip()
+    build = args.preview_build if args.preview_build is not None else int(subprocess.check_output(["git", "rev-list", "--count", "HEAD"], text=True))
+    if build < 1:
+        parser.error("Preview build numbers start at 1")
+    version += f"-preview.{build}"
 paio = artifacts / ("paio-" + args.arch) / "paio.exe"
 if not paio.is_file():
     paio = artifacts / "paio/paio.exe"
@@ -52,10 +58,12 @@ if not vpk.exists():
     run("dotnet", "tool", "install", "vpk", "--version", tool_version, "--tool-path", tools)
 
 folder = artifacts / "publish" / rid
-out = artifacts / "packages" / rid / version
+destination = artifacts / "packages" / rid / version
+if args.release and destination.exists():
+    raise SystemExit("Refusing to overwrite a stable package: " + str(destination))
 if folder.exists():
     shutil.rmtree(folder)
-run("dotnet", "publish", project, "-c", "Release", "-r", rid, "--self-contained", "true", "-o", folder,
+run("dotnet", "publish", project, "-m:1", "-c", "Release", "-r", rid, "--self-contained", "true", "-o", folder,
     "-p:NuGetLockFilePath=obj/pack.lock.json", "-p:DebugType=None", "-p:DebugSymbols=false", "-p:Version=" + version)
 shutil.copy2(paio, folder / "paio.exe")
 for file in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "onnxruntime.dll", "WebView2Loader.dll", "coreclr.dll"]:
@@ -88,26 +96,38 @@ for library in libraries:
 for required in ["Microsoft.Web.WebView2-LICENSE.txt", "Microsoft.ML.OnnxRuntime-LICENSE", "Apache-2.0.txt"]:
     if not (licenses / required).is_file():
         raise SystemExit("Missing license: " + required)
-out.mkdir(parents=True, exist_ok=True)
-run(vpk, *([] if platform.system() == "Windows" else ["[win]"]), "pack", "--packId", "PopAllInOne.Windows",
-    "--packTitle", "PopAllInOne", "--packAuthors", "PopAllInOne", "--packVersion", version, "--packDir", folder,
-    "--mainExe", "PopAllInOne.exe", "--runtime", rid, "--channel", rid, "--icon", project / "Assets/App.ico",
-    "--outputDir", out, "--shortcuts", "StartMenuRoot", "--delta", "None")
-for glob in ("*Setup.exe", "*Portable.zip", "*-full.nupkg", "releases." + rid + ".json"):
-    if not list(out.glob(glob)):
-        raise SystemExit("Missing output: " + glob)
-with zipfile.ZipFile(next(out.glob("*Portable.zip"))) as portable:
-    if portable.testzip() is not None:
-        raise SystemExit("Damaged portable archive")
-    for item in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "models/det.onnx", "models/rec.onnx"]:
-        if not any(f.endswith("/" + item) or f == item for f in portable.namelist()):
-            raise SystemExit("Portable archive lacks " + item)
-with (out / "SHA256SUMS").open("w", encoding="ascii") as sums:
-    for file in sorted(out.iterdir()):
-        if file.is_file() and file.name != "SHA256SUMS":
-            with file.open("rb") as stream:
-                digest = hashlib.sha256()
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
-                print(digest.hexdigest(), " ", file.name, sep="", file=sums)
-print(out)
+# Build in an empty release directory. A failed repack leaves a previous preview intact.
+destination.parent.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
+    out = Path(stage)
+    run(vpk, *([] if platform.system() == "Windows" else ["[win]"]), "pack", "--packId", "PopAllInOne.Windows",
+        "--packTitle", "PopAllInOne", "--packAuthors", "PopAllInOne", "--packVersion", version, "--packDir", folder,
+        "--mainExe", "PopAllInOne.exe", "--runtime", rid, "--channel", rid, "--icon", project / "Assets/App.ico",
+        "--outputDir", out, "--shortcuts", "StartMenuRoot", "--delta", "None")
+    for glob in ("*Setup.exe", "*Portable.zip", "*-full.nupkg", "releases." + rid + ".json"):
+        if not list(out.glob(glob)):
+            raise SystemExit("Missing output: " + glob)
+    with zipfile.ZipFile(next(out.glob("*Portable.zip"))) as portable:
+        if portable.testzip() is not None:
+            raise SystemExit("Damaged portable archive")
+        for item in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "models/det.onnx", "models/rec.onnx"]:
+            if not any(f.endswith("/" + item) or f == item for f in portable.namelist()):
+                raise SystemExit("Portable archive lacks " + item)
+    feed = json.loads((out / ("releases." + rid + ".json")).read_text(encoding="utf-8-sig"))
+    full = next(item for item in feed["Assets"] if item["Version"] == version and item["Type"] == "Full")
+    if full["PackageId"] != "PopAllInOne.Windows" or full["FileName"] != next(out.glob("*-full.nupkg")).name:
+        raise SystemExit("Wrong release feed for " + rid)
+    with (out / "SHA256SUMS").open("w", encoding="ascii", newline="\n") as sums:
+        for file in sorted(out.iterdir()):
+            if file.is_file() and file.name != "SHA256SUMS":
+                with file.open("rb") as stream:
+                    digest = hashlib.sha256()
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+                    if file.name == full["FileName"] and digest.hexdigest() != full["SHA256"].lower():
+                        raise SystemExit("Release feed checksum mismatch")
+                    print(digest.hexdigest(), "  ", file.name, sep="", file=sums)
+    destination.mkdir(exist_ok=True)
+    for path in sorted(out.iterdir(), key=lambda f: f.name == "SHA256SUMS"):
+        path.replace(destination / path.name)
+print(destination)
