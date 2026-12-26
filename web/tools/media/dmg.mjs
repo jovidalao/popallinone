@@ -1,5 +1,5 @@
-// The picture behind the icons in the DMG window: writes Resources/dmg/background.tiff (1x and 2x in one file).
-// The icon positions live in Resources/dmg/DS_Store. See README.md for how that file was made.
+// The picture behind the icons in the DMG window: writes macos/Resources/dmg/background.tiff (1x and 2x in one file).
+// The icon positions live in macos/Resources/dmg/DS_Store. See README.md for how that file was made.
 import { writeFileSync, copyFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -11,4 +11,4 @@ for (const scale of [1, 2]) {
   writeFileSync(files[scale - 1], await page.shot())
   page.close()
 }
-execFileSync('tiffutil', ['-cathidpicheck', ...files, '-out', fileURLToPath(new URL('../../../Resources/dmg/background.tiff', here))])
+execFileSync('tiffutil', ['-cathidpicheck', ...files, '-out', fileURLToPath(new URL('../../../macos/Resources/dmg/background.tiff', here))])

@@ -355,7 +355,7 @@ export function download(ctx) {
     <div><dt>${t('Uninstall', '卸载方式')}</dt><dd>${t('Quit PopAllInOne from Settings and move the app to the Trash. Settings and history are stored in', '在设置中退出应用后，将其移至废纸篓即可。配置与历史数据位于')} <code>~/Library/Application Support/PopAllInOne</code></dd></div>
     ${release?.sha256 && html`<div><dt>SHA-256</dt><dd><code>${release.sha256}</code></dd></div>`}
     <div><dt>${t('Build from source', '从源码构建')}</dt><dd>${t('Requires Xcode.', '需要安装 Xcode。')}<pre><code>git clone https://github.com/${repo}
-cd popallinone
+cd popallinone/macos
 ./Scripts/bundle_app.sh</code></pre></dd></div>
   </dl>
 </section>

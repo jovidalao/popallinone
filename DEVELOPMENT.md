@@ -7,6 +7,8 @@ This document is the primary architectural reference for engineers and AI coding
 ## 1. Build, Test, Sign, and Hot-Restart
 
 ```bash
+cd macos   # the Mac app; the website is in web/, the Windows app in windows/ (section 6)
+
 # 1. Run the full automated unit, localization, and security regression suite (0 warnings required)
 swift test
 
@@ -32,18 +34,20 @@ open dist/PopAllInOne.app
 
 ## 2. Repository Layout & Module Map
 
-The project uses Swift Package Manager (`Package.swift`) targeting `macOS 14.0+` (with native SwiftUI `.glassEffect` **Liquid Glass** enabled on `macOS 26+` via `@available(macOS 26.0, *)`):
+The Mac app, the Windows app, the website and the official plugins share this repository. Paths in sections 1 to 5 that start with `Package.swift`, `Scripts/`, `Vendor/`, `Resources/`, `Sources/` or `Tests/` are inside `macos/`; section 6 describes `windows/`.
+
+The Mac app uses Swift Package Manager (`Package.swift`) targeting `macOS 14.0+` (with native SwiftUI `.glassEffect` **Liquid Glass** enabled on `macOS 26+` via `@available(macOS 26.0, *)`):
 
 ```text
 PopAllInOne/
-├── Package.swift                  # SwiftPM manifest: PopAllInOneCore, PopAllInOne app, paio CLI, popagent MCP/CLI, VisionHelper, tests
+├── macos/Package.swift                  # SwiftPM manifest: PopAllInOneCore, PopAllInOne app, paio CLI, popagent MCP/CLI, VisionHelper, tests
 ├── PLAN.md                        # Product specification and interaction baseline
 ├── DEVELOPMENT.md                 # This architecture and engineering handoff guide
 ├── AGENTS.md                      # Hard engineering constraints for coding agents
 ├── PLUGIN_REVIEW.md               # Maintainer guide for reviewing, signing, and publishing plugins
 ├── README.md                      # Primary English README
 ├── README.zh-CN.md                # Simplified Chinese README
-├── Scripts/
+├── macos/Scripts/
 │   ├── bundle_app.sh              # Release build, KubaiIcons bundle copy, AppIcon/PluginIcon.icns, en/zh-Hans lproj, Apple Development codesign
 │   ├── generate_app_icon.swift    # Native CoreGraphics + iconutil multi-resolution macOS squircle icon generator
 │   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download (window layout in Resources/dmg)
@@ -52,11 +56,12 @@ PopAllInOne/
 ├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox
 ├── web/                           # popallin.one: home page, plugin directory, submissions and review (see 3.10, web/README.md)
 ├── .github/workflows/             # ci.yml (app, website, plugins) and release.yml (tag v* -> signed, notarized DMG)
-├── Vendor/kubai-icons-swift/      # Vendored KubaiIcons 0.24.2 with lazy on-demand JSON decoding (see 3.6)
-├── Resources/
+├── macos/Vendor/kubai-icons-swift/ # Vendored KubaiIcons 0.24.2 with lazy on-demand JSON decoding (see 3.6)
+├── macos/Resources/
 │   ├── AppIcon.png                # Source artwork (>= 1024px transparent square; padding and shadow added at build time)
 │   └── AppIcon.icns               # 16px-1024px @2x native macOS app icon
-├── Sources/
+├── windows/                       # The Windows app: C#, .NET 10 and WPF (see section 6)
+├── macos/Sources/
 │   ├── PopAllInOneAgentWire/
 │   │   ├── Localization.swift     # Shared i18n runtime: AppLanguage, ResolvedLanguage, PopLocalization (@TaskLocal override), L(_:_:)
 │   │   └── AgentWire.swift        # Shared wire types for App & popagent: capabilities, tool schemas, agent rules, Unix domain socket framing
@@ -157,7 +162,7 @@ PopAllInOne/
 │               ├── AboutSettingsTab.swift           # About tab: version, app updates, welcome guide, diagnostics, project links
 │               ├── ActionInlineEditors.swift        # Expandable inline editors for AI Actions and Save to Notes inside the Action Bar tab
 │               └── ServiceProvidersSettingsView.swift # 6-category provider hub (OCR, Translation, Search, AI Connections, Speech, Notes)
-└── Tests/
+└── macos/Tests/
     └── PopAllInOneTests/              # XCTest suite covering security boundaries, sync, Vision helper, UI type scale, plugins, and i18n
 ```
 

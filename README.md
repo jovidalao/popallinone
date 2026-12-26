@@ -2,8 +2,8 @@
 
 <a href="https://popallin.one">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.webp">
-    <img src="Resources/readme/hero.webp" alt="PopAllInOne. Select text anywhere. The next step pops up.">
+    <source media="(prefers-color-scheme: dark)" srcset="macos/Resources/readme/hero-dark.webp">
+    <img src="macos/Resources/readme/hero.webp" alt="PopAllInOne. Select text anywhere. The next step pops up.">
   </picture>
 </a>
 
@@ -20,16 +20,16 @@ Select text in any Mac app, and the action bar pops up beside the pointer. Free 
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/translate.webp" alt="Translate it"><br><b>Translate it</b><br>Translations from several engines, one below another.</td>
-    <td width="50%" valign="top"><img src="Resources/readme/ask.webp" alt="Ask about it"><br><b>Ask about it</b><br>Send your own question and the text to Claude, ChatGPT or a model on your Mac.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/translate.webp" alt="Translate it"><br><b>Translate it</b><br>Translations from several engines, one below another.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/ask.webp" alt="Ask about it"><br><b>Ask about it</b><br>Send your own question and the text to Claude, ChatGPT or a model on your Mac.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/fix.webp" alt="Fix it"><br><b>Fix it</b><br>Proofread, polish or shorten what you are writing. ⌘Z undoes it.</td>
-    <td width="50%" valign="top"><img src="Resources/readme/detect.webp" alt="It knows what you selected"><br><b>It knows what you selected</b><br>Links, colors, math, JSON and more, recognized offline. Dates and units need macOS 26 or later.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/fix.webp" alt="Fix it"><br><b>Fix it</b><br>Proofread, polish or shorten what you are writing. ⌘Z undoes it.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/detect.webp" alt="It knows what you selected"><br><b>It knows what you selected</b><br>Links, colors, math, JSON and more, recognized offline. Dates and units need macOS 26 or later.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/brush.webp" alt="Can’t select it? Draw on it"><br><b>Can’t select it? Draw on it</b><br>Press ⌥S and highlight words in a video, an image or a locked PDF. Circle an area to take a screenshot.</td>
-    <td width="50%" valign="top"><img src="Resources/readme/redact.webp" alt="Cover it before you share it"><br><b>Cover it before you share it</b><br>Phone numbers, email addresses and card numbers are found offline and covered in one click.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/brush.webp" alt="Can’t select it? Draw on it"><br><b>Can’t select it? Draw on it</b><br>Press ⌥S and highlight words in a video, an image or a locked PDF. Circle an area to take a screenshot.</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/redact.webp" alt="Cover it before you share it"><br><b>Cover it before you share it</b><br>Phone numbers, email addresses and card numbers are found offline and covered in one click.</td>
   </tr>
 </table>
 
@@ -102,7 +102,7 @@ URLs for Raycast, Alfred or a script, each opened with `open "<URL>"`:
 You need Xcode 26 or later and an Apple Development certificate, which you can create with a free Apple ID.
 
 ```bash
-./Scripts/bundle_app.sh && open dist/PopAllInOne.app
+cd macos && ./Scripts/bundle_app.sh && open dist/PopAllInOne.app
 ```
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md). See also the [architecture](DEVELOPMENT.md), the [rules for coding agents](AGENTS.md), [what the product promises](PLAN.md), [how plugins are reviewed](PLUGIN_REVIEW.md), [the website](web/README.md) and [how to report a security problem](SECURITY.md).

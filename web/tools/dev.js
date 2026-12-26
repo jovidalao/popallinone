@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 export const people = { maintainer: { id: 1, login: 'maintainer', name: 'Maintainer' }, alice: { id: 2, login: 'alice', name: 'Alice' }, bob: { id: 3, login: 'bob', name: 'Bob' } }
 const dir = mkdtempSync(join(tmpdir(), 'paio-web-'))
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
-const paio = process.env.REAL_PAIO ?? fileURLToPath(new URL('../../.build/debug/paio', import.meta.url))
+const paio = process.env.REAL_PAIO ?? fileURLToPath(new URL('../../macos/.build/debug/paio', import.meta.url))
 export let signedInAs = people[process.env.AS] ?? people.maintainer
 export const actAs = name => { signedInAs = people[name] }
 

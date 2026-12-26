@@ -37,7 +37,7 @@
 4. **Progressive Permission Onboarding**:
    - Requests **Accessibility** first for text selection; defers **Screen Recording** until the user first invokes Screen Brush; defers **Automation** until the user triggers Apple Notes or AppleScript actions.
 5. **Sandboxed `.paio` Plugins & Mandatory Code Review**:
-   - One UTF-8 `.paio` text file per plugin, normally written by an AI from the guide; specification at <https://popallin.one/plugins/guide>, for people and as Markdown for AI, made from `Sources/PopAllInOneCore/Plugins/PluginGuide.md` (and `PluginGuide.zh-Hans.md`).
+   - One UTF-8 `.paio` text file per plugin, normally written by an AI from the guide; specification at <https://popallin.one/plugins/guide>, for people and as Markdown for AI, made from `macos/Sources/PopAllInOneCore/Plugins/PluginGuide.md` (and `PluginGuide.zh-Hans.md`).
    - Script plugins run inside `sandbox-exec` (`PluginSandbox.wrap`) with a time limit, blocking all undeclared access; so do the AI programs a plugin starts. Direct installation from selected text is restricted to declarative plugins (`open`, and `ai` without `command`); every plugin from every source requires explicit user approval in the full-source review dialog.
 6. **Local AI Agent Bridge (`popagent`)**:
    - Disabled by default; communicates solely over a `0600` local Unix socket (`agent.sock`).

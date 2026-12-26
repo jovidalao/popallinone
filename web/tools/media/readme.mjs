@@ -35,7 +35,7 @@ await Promise.all([['/', ''], ['/zh', '.zh-CN']].map(async ([path, suffix]) => {
       document.activeElement.blur(); document.documentElement.style.background = document.body.style.background = 'none'; await rest(400)
     })()`)
     await page.transparent()
-    writeFileSync(new URL(`../../../Resources/readme/${name}${suffix}.webp`, import.meta.url), await page.shot({ format: 'webp', quality: 86, clip: { x: 0, y: 0, width, height, scale: 900 / width } }))
+    writeFileSync(new URL(`../../../macos/Resources/readme/${name}${suffix}.webp`, import.meta.url), await page.shot({ format: 'webp', quality: 86, clip: { x: 0, y: 0, width, height, scale: 900 / width } }))
     if (page.errors.length) throw new Error(page.errors.join('\n'))
     page.close()
   }

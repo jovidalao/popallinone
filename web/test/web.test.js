@@ -42,7 +42,7 @@ test('pages render in both languages and unknown ones are 404', async () => {
 
 test('the plugin docs are a page for people and Markdown for an AI', async () => {
   for (const [prefix, source] of [['', 'PluginGuide.md'], ['/zh', 'PluginGuide.zh-Hans.md']]) {
-    const original = readFileSync(new URL(`../../Sources/PopAllInOneCore/Plugins/${source}`, import.meta.url), 'utf8')
+    const original = readFileSync(new URL(`../../macos/Sources/PopAllInOneCore/Plugins/${source}`, import.meta.url), 'utf8')
     const page = await guest.go(`${prefix}/plugins/guide`, { headers: { accept: 'text/html,*/*' } })
     assert.match(page.headers.get('content-type'), /text\/html/)
     assert.equal(page.headers.get('vary'), 'Accept')

@@ -13,7 +13,7 @@ import XCTest
 final class SiteMediaTests: XCTestCase {
     private var open: [NSWindow] = []
     private let shots = DispatchGroup()
-    private let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../web/public/media")
+    private let media = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../web/public/media")
 
     @MainActor
     func testExportPanels() throws {

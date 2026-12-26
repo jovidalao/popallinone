@@ -18,7 +18,7 @@ else
 fi
 
 # The newest changelog entry is the version. The build number only ever grows.
-VERSION="${VERSION:-$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -1)}"
+VERSION="${VERSION:-$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' ../CHANGELOG.md | head -1)}"
 BUILD_NUMBER="$(git rev-list --count HEAD)"
 # Only a published build updates itself, and only once Scripts/setup_update_key.sh has made the key.
 UPDATE_KEYS=""

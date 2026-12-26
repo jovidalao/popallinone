@@ -2,8 +2,8 @@
 
 <a href="https://popallin.one/zh/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/readme/hero-dark.zh-CN.webp">
-    <img src="Resources/readme/hero.zh-CN.webp" alt="PopAllInOne。选中任意文字，下一步就弹出来。">
+    <source media="(prefers-color-scheme: dark)" srcset="macos/Resources/readme/hero-dark.zh-CN.webp">
+    <img src="macos/Resources/readme/hero.zh-CN.webp" alt="PopAllInOne。选中任意文字，下一步就弹出来。">
   </picture>
 </a>
 
@@ -20,16 +20,16 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/translate.zh-CN.webp" alt="看明白"><br><b>看明白</b><br>几个引擎的译文上下排开，方便对照。</td>
-    <td width="50%" valign="top"><img src="Resources/readme/ask.zh-CN.webp" alt="问清楚"><br><b>问清楚</b><br>输入你自己的问题，连同选中的文字一起发给 Claude、ChatGPT 或本机模型。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/translate.zh-CN.webp" alt="看明白"><br><b>看明白</b><br>几个引擎的译文上下排开，方便对照。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/ask.zh-CN.webp" alt="问清楚"><br><b>问清楚</b><br>输入你自己的问题，连同选中的文字一起发给 Claude、ChatGPT 或本机模型。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/fix.zh-CN.webp" alt="改通顺"><br><b>改通顺</b><br>在输入框里纠错、润色或精简，按 ⌘Z 就能撤销。</td>
-    <td width="50%" valign="top"><img src="Resources/readme/detect.zh-CN.webp" alt="看得懂你选的是什么"><br><b>看得懂你选的是什么</b><br>链接、颜色、算式、JSON 等，全部离线识别。日期和单位需要 macOS 26 及以上。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/fix.zh-CN.webp" alt="改通顺"><br><b>改通顺</b><br>在输入框里纠错、润色或精简，按 ⌘Z 就能撤销。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/detect.zh-CN.webp" alt="看得懂你选的是什么"><br><b>看得懂你选的是什么</b><br>链接、颜色、算式、JSON 等，全部离线识别。日期和单位需要 macOS 26 及以上。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="Resources/readme/brush.zh-CN.webp" alt="选不中？那就画一笔"><br><b>选不中？那就画一笔</b><br>按 ⌥S，涂抹视频、图片或禁止复制的 PDF 里的文字；圈一块区域就是截图。</td>
-    <td width="50%" valign="top"><img src="Resources/readme/redact.zh-CN.webp" alt="分享之前，先给隐私打码"><br><b>分享之前，先给隐私打码</b><br>离线找出电话、邮箱和卡号，一键遮住。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/brush.zh-CN.webp" alt="选不中？那就画一笔"><br><b>选不中？那就画一笔</b><br>按 ⌥S，涂抹视频、图片或禁止复制的 PDF 里的文字；圈一块区域就是截图。</td>
+    <td width="50%" valign="top"><img src="macos/Resources/readme/redact.zh-CN.webp" alt="分享之前，先给隐私打码"><br><b>分享之前，先给隐私打码</b><br>离线找出电话、邮箱和卡号，一键遮住。</td>
   </tr>
 </table>
 
@@ -102,7 +102,7 @@ AI 助手使用的命令行工具：
 需要 Xcode 26 及以上，以及一张 Apple Development 证书（免费的 Apple ID 就能创建）。
 
 ```bash
-./Scripts/bundle_app.sh && open dist/PopAllInOne.app
+cd macos && ./Scripts/bundle_app.sh && open dist/PopAllInOne.app
 ```
 
 先看 [CONTRIBUTING.md](CONTRIBUTING.md)。其他文档（均为英文）：[架构](DEVELOPMENT.md)、[编程助手须遵守的规则](AGENTS.md)、[产品承诺](PLAN.md)、[插件审核流程](PLUGIN_REVIEW.md)、[官网](web/README.md)、[报告安全问题](SECURITY.md)。

@@ -14,10 +14,10 @@ node web/tools/media/og.mjs             # 4. the share picture and the top of th
 node web/tools/media/readme.mjs         # 5. the six pictures in the README, from the same server
 ```
 
-These pictures come from others, all free to use. The welcome guide has smaller copies in `Sources/PopAllInOneCore/UI/Onboarding/Pictures`.
+These pictures come from others, all free to use. The welcome guide has smaller copies in `macos/Sources/PopAllInOneCore/UI/Onboarding/Pictures`.
 
 - `poster.webp`: [Lassen Volcanic National Park, Ranger Naturalist Service](http://lccn.loc.gov/2007676132), WPA, 1938, Library of Congress. Public domain. The top part of the poster.
 - `desk.webp` and the guide's `guide-desk.webp`: [Blue ridge, section vista](https://backgrounds.venust.ai/assets/blue-ridge-03-section-vista), VenustAI Backgrounds, made with AI. CC0.
 - `sky.webp` and `sky-dark.webp`, behind the headline and the last section: [quiet divider](https://backgrounds.venust.ai/assets/blue-ridge-09-quiet-divider) and [evening mood](https://backgrounds.venust.ai/assets/blue-ridge-08-evening-mood) of the same series, scaled to 2560 px wide.
 
-The icon positions in the DMG window are in `Resources/dmg/DS_Store`. It was written once with [dmgbuild](https://dmgbuild.readthedocs.io): volume `PopAllInOne`, window 660 × 448, icons 112 pt, `PopAllInOne.app` at (168, 214), `Applications` at (492, 214). It needs making again only when one of those changes.
+The icon positions in the DMG window are in `macos/Resources/dmg/DS_Store`. It was written once with [dmgbuild](https://dmgbuild.readthedocs.io): volume `PopAllInOne`, window 660 × 448, icons 112 pt, `PopAllInOne.app` at (168, 214), `Applications` at (492, 214). It needs making again only when one of those changes.

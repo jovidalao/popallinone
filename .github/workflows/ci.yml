@@ -20,6 +20,7 @@ jobs:
     defaults:
       run:
         shell: bash  # -eo pipefail, so a failing build is not hidden by tee
+        working-directory: macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -43,10 +44,11 @@ jobs:
           done
           log show --last 15m --style compact --predicate 'process BEGINSWITH "PopAllInOneVision" AND messageType >= 16' | tail -80
 
-  # The build a release makes (see Scripts/bundle_app.sh), so that a tag is never the first time it is tried.
+  # The build a release makes (see macos/Scripts/bundle_app.sh), so that a tag is never the first time it is tried.
   release-build:
     runs-on: macos-26
     timeout-minutes: 45
+    defaults: { run: { working-directory: macos } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

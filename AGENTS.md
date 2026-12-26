@@ -2,6 +2,8 @@
 
 Before modifying this repository, read [DEVELOPMENT.md](DEVELOPMENT.md) and [PLAN.md](PLAN.md).
 
+The Mac app is in `macos/` (run its commands there), the Windows app in `windows/`, the website in `web/` and the official plugins in `Plugins/`.
+
 ## Hard Engineering Constraints (Do Not Regress)
 
 1. **Stable Certificate Code Signing**: Always build the `.app` bundle via `./Scripts/bundle_app.sh`. Local builds are signed with the `Apple Development` certificate in the local Keychain, releases (`DISTRIBUTION=1`, only in `release.yml`) with `Developer ID Application`. Never revert to ad-hoc signing (`codesign -s -`), which changes the binary CDHash on every build and breaks persisted macOS Accessibility and Screen Recording TCC grants. Signing secrets live only in the `release` environment on GitHub.

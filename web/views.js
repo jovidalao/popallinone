@@ -9,8 +9,8 @@ const doc = (name, path) => {
 }
 /** The plugin guide as written. The app has the same files inside, for the AI instructions it copies. */
 export const guideSource = {
-  en: doc('PluginGuide.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.md'),
-  zh: doc('PluginGuide.zh-Hans.md', 'Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md')
+  en: doc('PluginGuide.md', 'macos/Sources/PopAllInOneCore/Plugins/PluginGuide.md'),
+  zh: doc('PluginGuide.zh-Hans.md', 'macos/Sources/PopAllInOneCore/Plugins/PluginGuide.zh-Hans.md')
 }
 const guides = { en: markdown(guideSource.en), zh: markdown(guideSource.zh) }
 const changes = { en: markdown(doc('CHANGELOG.md', 'CHANGELOG.md')), zh: markdown(doc('CHANGELOG.zh-CN.md', 'CHANGELOG.zh-CN.md')) }

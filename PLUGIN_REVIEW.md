@@ -55,7 +55,7 @@ Keep one offline copy of the key. Never put it in the repository, in CI or in a 
 **If the key may have leaked:**
 
 1. Stop the signer: `docker compose stop signer`.
-2. Create a new key with `swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
+2. Create a new key with `cd macos && swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](macos/Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
 3. Release the app. Older versions reject files signed with the new key, so release first.
 4. Put the new key on the server, start the signer and publish the listed plugins again.
 
@@ -66,6 +66,7 @@ They live in [`Plugins/`](Plugins) and are published by `web/deploy.sh`, which r
 ## By hand
 
 ```bash
+cd macos
 swift run paio check submission.paio
 swift run paio sign submission.paio <private-key-file>
 ```

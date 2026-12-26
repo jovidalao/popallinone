@@ -4,7 +4,7 @@ import XCTest
 /// Every plugin in `Plugins/` passes the publishing checks, and every script runs in the real sandbox.
 final class OfficialPluginTests: XCTestCase {
     private static let folder = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Plugins")
 
     private func plugin(_ id: String) throws -> PluginDefinition {
