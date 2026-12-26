@@ -333,6 +333,28 @@ public class SettingsTests
 /// Where the action bar comes up: out of the way of an app's own popup, or where the user dragged it. The Mac's cases with y turned over.
 public class BarPlacementTests
 {
+    /// On a screen at 150 % the rules count in units, the places are pixels.
+    [Fact]
+    public void ABarKeepsToTheTextOnAScaledScreen()
+    {
+        BarPlace place = new(new(600, 600, 300, 30), new(0, 0, 1920, 1040), 1.5);
+        var bar = place.Frame(new(300, 78));
+        Assert.Equal((new Size(300, 78), 750, false), (bar.Size, bar.X + bar.Width / 2, place.IsBelow));
+        Assert.Equal(600 - 27, bar.Bottom - 15); // 18 units above the text, without the room for the shadow
+        // It grows upwards, away from the text, and downwards on the other side.
+        Assert.Equal(new Rectangle(550, bar.Bottom - 120, 400, 120), place.Resized(bar, new(400, 120)));
+        var popup = new Rectangle(620, 500, 200, 60);
+        var moved = place.Frame(bar.Size, [popup]);
+        Assert.True(place.IsBelow && !place.Collides(moved, [popup]) && moved.Y + 15 >= 630);
+        Assert.Equal(moved.Y, place.Resized(moved, new(400, 120)).Y);
+        place.Dragged(bar, bar with { Y = bar.Y - 60 });
+        Assert.Equal(new BarPlacement { Gap = 58 }, place.Placement);
+        // The desk of a second screen on the left has places below zero.
+        BarPlace left = new(new(-1900, 10, 40, 20), new(-1920, 0, 1920, 1080), 1);
+        Assert.Equal(new Point(-1912, 40 - 2), left.Frame(new(200, 52)).Location);
+        Assert.True(left.IsBelow);
+    }
+
     private static readonly RectangleF Screen = new(0, 0, 1440, 870);
     private static readonly SizeF Size = new(300, 58);
     private static readonly RectangleF Anchor = new(600, 450, 200, 20);

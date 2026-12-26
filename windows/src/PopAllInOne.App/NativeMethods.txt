@@ -60,6 +60,7 @@ GlobalLock
 GlobalSize
 GlobalUnlock
 HWND_MESSAGE
+HWND_TOPMOST
 IDC_*
 IUIAutomation2
 IUIAutomationTextPattern
@@ -75,6 +76,7 @@ IsWindowEnabled
 IsWindowVisible
 KBDLLHOOKSTRUCT
 LoadCursor
+MA_NOACTIVATE
 MONITORINFOEXW
 MSLLHOOKSTRUCT
 MapVirtualKey
@@ -114,7 +116,9 @@ UIA_PROPERTY_ID
 UIA_TEXTATTRIBUTE_ID
 UnhookWindowsHookEx
 UnregisterHotKey
+WINDOW_EX_STYLE
 WM_*
+WM_MOUSEACTIVATE
 WM_RENDERFORMAT
 WindowFromPoint
 keybd_event

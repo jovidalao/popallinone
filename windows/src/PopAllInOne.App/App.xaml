@@ -1,4 +1,8 @@
 <Application x:Class="PopAllInOne.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             ShutdownMode="OnExplicitShutdown" ThemeMode="System" />
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary Source="UI/Styles.xaml" />
+    </Application.Resources>
+</Application>

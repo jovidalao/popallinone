@@ -347,6 +347,7 @@ public sealed record SearchEngine
     public string ResponseJSONPath { get; init; } = "results";
 
     [JsonIgnore] public bool IsApi => Kind != SearchKind.WebURL;
+    [JsonIgnore] public ActionIcon Icon => SymbolName;
     [JsonIgnore] public bool NeedsKey => RequiresAPIKey ?? IsApi;
     [JsonIgnore] public string DisplayName => ShippedNames.Of(Id, Name);
     /// Where a key of this engine is sent to.
@@ -512,6 +513,7 @@ public sealed record NoteTarget
     public required string Id { get; init; }
     public required string Name { get; init; }
     public required NoteKind Kind { get; init; }
+    [JsonIgnore] public ActionIcon Icon => Kind switch { NoteKind.Obsidian => "diamond", NoteKind.Logseq => "list-tree", NoteKind.LocalMarkdown => "file-plus", _ => "file-text" };
     public bool IsEnabled { get; init; } = true;
     public ObsidianMode ObsidianWriteMode { get; init; }
     public string ObsidianVaultName { get; init; } = "";

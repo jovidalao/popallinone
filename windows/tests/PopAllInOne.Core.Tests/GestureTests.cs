@@ -14,11 +14,11 @@ public class GestureTests
         watch.Dismissed += _ => dismissed++;
     }
 
-    private void Drag(Point from, Point to, double at, double ms = 200, KeyModifiers held = 0, bool isDrop = false)
+    private void Drag(Point from, Point to, double at, double ms = 200, KeyModifiers held = 0, bool isCarrying = false)
     {
         watch.Press(from, held, at);
         watch.Move(new((from.X + to.X) / 2, (from.Y + to.Y) / 2), held);
-        watch.Release(to, held, at + ms, isDrop);
+        watch.Release(to, held, at + ms, isCarrying);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class GestureTests
     [Fact]
     public void MovingAFileOrAWindowSelectsNothing()
     {
-        Drag(default, new(200, 0), 0, isDrop: true);
+        Drag(default, new(200, 0), 0, isCarrying: true);
         Assert.Empty(selected);
         var frame = new Rectangle(10, 10, 800, 600);
         (watch.WindowAt, watch.FrameOf) = (_ => 7, w => w == 7 ? frame : null);

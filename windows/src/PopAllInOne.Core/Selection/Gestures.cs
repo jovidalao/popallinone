@@ -74,15 +74,15 @@ public sealed class GestureWatch
         last = p;
     }
 
-    /// `isDrop`: the mouse carried a file, a picture or a piece of text, and selected nothing.
-    public void Release(Point p, KeyModifiers held, double time, bool isDrop = false)
+    /// `isCarrying`: the mouse carried a file or a piece of text, or moved the window, and selected nothing.
+    public void Release(Point p, KeyModifiers held, double time, bool isCarrying = false)
     {
         if (down is not { } start) return;
         Move(p, held);
         down = null;
         lastUp = time;
         scrolled = 0;
-        if (IsOnPopup(p) || isSuppressed || isDrop) return;
+        if (IsOnPopup(p) || isSuppressed || isCarrying) return;
         // The mouse moved or resized the window, not what is in it.
         if (start.Frame is { } before && FrameOf(start.Window) is { } after && (Math.Abs(before.X - after.X) > 3 || Math.Abs(before.Y - after.Y) > 3 || Math.Abs(before.Width - after.Width) > 3 || Math.Abs(before.Height - after.Height) > 3)) return;
         var isShift = start.HadShift || held.HasFlag(KeyModifiers.Shift);

@@ -5,6 +5,25 @@ namespace PopAllInOne;
 /// What may happen with the text once it is sent there.
 public enum TrustBadge { IsolatedAnswer, RestrictedAgent, ExternalApp, Plugin }
 
+public static class TrustBadges
+{
+    public static string Label(this TrustBadge badge) => badge switch
+    {
+        TrustBadge.IsolatedAnswer => L("Isolated Q&A", "纯问答隔离"),
+        TrustBadge.RestrictedAgent => L("Read-Only CLI", "只读命令行"),
+        TrustBadge.ExternalApp => L("External App", "外部应用"),
+        _ => L("Plugin", "插件")
+    };
+
+    public static string Explanation(this TrustBadge badge) => badge switch
+    {
+        TrustBadge.IsolatedAnswer => L("Cannot run local shell commands or read arbitrary folders", "不执行本地命令，也不读取其他目录"),
+        TrustBadge.RestrictedAgent => L("Runs in an empty temp folder with read-only CLI tools", "在独立空临时目录中运行，仅保留受限只读能力"),
+        TrustBadge.ExternalApp => L("Hands content to the target desktop app or terminal, which manages its own permissions", "将内容转交至对应桌面应用或终端，由目标软件自行管理权限"),
+        _ => L("Runs the plugin's program with the permissions you approved", "运行插件指定的程序，权限以安装时批准的为准")
+    };
+}
+
 [JsonConverter(typeof(LenientEnumConverter<CliDisplay>))]
 public enum CliDisplay
 {

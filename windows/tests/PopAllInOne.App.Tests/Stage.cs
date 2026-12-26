@@ -4,6 +4,7 @@ using Windows.Win32;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)] // there is one mouse and one clipboard
+[assembly: AssemblyFixture(typeof(PopAllInOne.App.Tests.CleanDesktop))]
 
 namespace PopAllInOne.App.Tests;
 
@@ -43,6 +44,16 @@ internal static class Mouse
     {
         PInvoke.SendInput([new() { type = INPUT_TYPE.INPUT_MOUSE, Anonymous = new() { mi = mouse } }], sizeof(INPUT));
         Thread.Sleep(Pause);
+    }
+}
+
+/// A new Windows opens its Start menu by itself, and that is above every window.
+public sealed class CleanDesktop
+{
+    public CleanDesktop()
+    {
+        Keys.Press(0, VIRTUAL_KEY.VK_ESCAPE);
+        Thread.Sleep(700);
     }
 }
 
@@ -105,10 +116,11 @@ internal sealed class Target : IDisposable
     /// A place in the first line of a text box with letters of a fixed width.
     public Point At(string part, int column, int line = 0) => new(this[part].X + 5 + (int)(column * 8.8 * Screens.ScaleAt(this[part].Location)), this[part].Y + 12 + line * 19);
 
+    public void Close() { process.Kill(); process.WaitForExit(); }
+
     public void Dispose()
     {
-        process.Kill();
-        process.WaitForExit();
+        if (!process.HasExited) Close();
         process.Dispose();
     }
 

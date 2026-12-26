@@ -114,7 +114,7 @@ internal sealed class InputThread : IDisposable
             {
                 case PInvoke.WM_MOUSEMOVE when Gestures.IsPressed: Gestures.Move(m->pt, Keys.Held); break;
                 case PInvoke.WM_LBUTTONDOWN: Gestures.Press(m->pt, Keys.Held, now); break;
-                case PInvoke.WM_LBUTTONUP: Gestures.Release(m->pt, Keys.Held, now, IsDragAndDrop()); break;
+                case PInvoke.WM_LBUTTONUP: Gestures.Release(m->pt, Keys.Held, now, IsCarrying()); break;
                 case PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN or PInvoke.WM_XBUTTONDOWN: Gestures.Other(m->pt); break;
                 case PInvoke.WM_MOUSEWHEEL or PInvoke.WM_MOUSEHWHEEL: Gestures.Scroll(m->pt, (short)(m->mouseData >> 16), now); break;
             }
@@ -140,12 +140,13 @@ internal sealed class InputThread : IDisposable
         return PInvoke.CallNextHookEx(null, code, message, data);
     }
 
-    /// While something is dragged from app to app, the mouse belongs to this hidden window of Windows.
-    private unsafe bool IsDragAndDrop()
+    /// The mouse carried something, or moved or resized the window. While something is dragged from app to app, the mouse belongs to a hidden window of Windows.
+    private unsafe bool IsCarrying()
     {
         if (Gestures.PressedWindow is not { } window) return false;
         var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
-        return PInvoke.GetGUIThreadInfo(new AppWindow((HWND)window).ThreadId, ref info) && info.hwndCapture != default && new AppWindow(info.hwndCapture).Class == "CLIPBRDWNDCLASS";
+        return PInvoke.GetGUIThreadInfo(new AppWindow((HWND)window).ThreadId, ref info)
+            && (info.flags.HasFlag(GUITHREADINFO_FLAGS.GUI_INMOVESIZE) || info.hwndCapture != default && new AppWindow(info.hwndCapture).Class == "CLIPBRDWNDCLASS");
     }
 
     private static readonly HashSet<nint> Tools = [.. new[] { PInvoke.IDC_SIZEALL, PInvoke.IDC_SIZENESW, PInvoke.IDC_SIZENS, PInvoke.IDC_SIZENWSE, PInvoke.IDC_SIZEWE, PInvoke.IDC_CROSS, PInvoke.IDC_NO }.Select(id => (nint)PInvoke.LoadCursor(default, id))];

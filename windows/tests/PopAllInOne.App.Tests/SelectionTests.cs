@@ -60,7 +60,7 @@ public sealed class SelectionTests : IDisposable
         Keys.Press(KeyModifiers.Control, VK_A);
         Thread.Sleep(100);
         Assert.StartsWith("The quick brown fox", (await stage.Reader.Read(null, stage.Settings)).Capture?.Text);
-        target.Dispose();
+        target.Close();
         Assert.Contains("closed", await Check.English(() => stage.Writer.Replace(capture, "slow red", false)));
     }
 

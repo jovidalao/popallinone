@@ -103,3 +103,47 @@ public sealed class PopupWatch(PopupControls? before = null)
     /// A page can settle by a pixel or two without anything new on it.
     private static bool IsSame(RectangleF a, RectangleF b) => Math.Abs(a.Left - b.Left) < 3 && Math.Abs(a.Right - b.Right) < 3 && Math.Abs(a.Top - b.Top) < 3 && Math.Abs(a.Bottom - b.Bottom) < 3;
 }
+
+/// The bar next to one selection, in pixels: the place it was given, and the side it is really on. `screen` is without the taskbar.
+public sealed class BarPlace(Rectangle anchor, Rectangle screen, double scale)
+{
+    public BarPlacement Placement { get; set; } = new();
+    /// The user put it there in this very app, so nothing moves it away.
+    public bool IsFixed { get; set; }
+    public bool IsBelow { get; private set; }
+
+    public Rectangle Frame(Size size, IReadOnlyList<Rectangle>? obstacles = null)
+    {
+        var frame = Pixels(Placement.Frame(Units(size), Units(anchor), Units(screen), obstacles?.Select(Units).ToList(), IsFixed));
+        IsBelow = frame.Y + frame.Height / 2 > anchor.Y + anchor.Height / 2;
+        return new(frame.Location, size);
+    }
+
+    /// The same area on the other side of the selection.
+    public Rectangle Across(Rectangle bar)
+    {
+        var isBelow = bar.Y + bar.Height / 2 > anchor.Y + anchor.Height / 2;
+        return Pixels(BarPlacement.Reach(new BarPlacement { IsBelow = !isBelow, Shift = Placement.Shift }.Frame(Units(bar.Size), Units(anchor), Units(screen))));
+    }
+
+    /// The bar with the free space it wants around it.
+    public Rectangle Reach(Rectangle bar) => Pixels(BarPlacement.Reach(Units(bar)));
+    public bool Collides(Rectangle bar, IReadOnlyList<Rectangle> obstacles) => BarPlacement.Collides(Units(bar), obstacles.Select(Units));
+
+    public List<Rectangle> Obstacles(PopupWatch watch, IReadOnlyList<Rectangle> windows, IReadOnlyList<Rectangle>? controls, IReadOnlyList<Rectangle> areas, Rectangle bar) =>
+        [.. watch.Obstacles([.. windows.Select(Units)], controls is null ? null : new([.. controls.Select(Units)], [.. areas.Select(Units)]), Units(Reach(bar)), Units(Across(bar))).Select(Pixels)];
+
+    public void Dragged(Rectangle start, Rectangle end) => Placement = Placement.Dragged(Units(start), Units(end), Units(anchor));
+
+    /// The window has a new size. The edge next to the text stays where it is.
+    public Rectangle Resized(Rectangle old, Size size)
+    {
+        var margin = (int)(8 * scale);
+        var frame = new Rectangle(old.X + (old.Width - size.Width) / 2, IsBelow ? old.Y : old.Bottom - size.Height, size.Width, size.Height);
+        return Rectangle.Round(BarPlacement.Into(frame, Rectangle.Inflate(screen, -margin, -margin)));
+    }
+
+    private RectangleF Units(Rectangle r) => new((float)(r.X / scale), (float)(r.Y / scale), (float)(r.Width / scale), (float)(r.Height / scale));
+    private SizeF Units(Size s) => new((float)(s.Width / scale), (float)(s.Height / scale));
+    private Rectangle Pixels(RectangleF r) => Rectangle.Round(new((float)(r.X * scale), (float)(r.Y * scale), (float)(r.Width * scale), (float)(r.Height * scale)));
+}
