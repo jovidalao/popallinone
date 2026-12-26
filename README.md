@@ -37,7 +37,15 @@ It also reads text aloud, translates images, saves web pages as Markdown, and ke
 
 **Bring the services you already use** for translation, AI, search, OCR, speech and notes: Google Translate, DeepL, ChatGPT, Claude, Gemini, Ollama, Obsidian, Notion and more. API keys stay in the macOS Keychain.
 
-## Install
+## Windows preview
+
+The [Windows app](windows/) is in testing for x64 and ARM64. It includes the action bar, offline OCR, screenshot annotation, translation, AI, notes, history and reviewed plugins. Select text or press **Alt+Shift+P** for the action bar, **Alt+Shift+S** for Screen Brush and **Alt+Shift+H** for History. Open Settings from the tray.
+
+[Build and test Windows](DEVELOPMENT.md#6-windows). Public downloads currently cover macOS. Preview builds have no automatic updates. On Windows, keys live in Credential Manager. If simulated copy is enabled, Windows clipboard history (Win+V) can retain a copy. Elevated apps can refuse selection access.
+
+Apple Translation, Vision, Notes, Bear, Shortcuts, iCloud sync, shell and AppleScript plugins are Mac features. Windows uses local PP-OCRv6 and supports isolated JavaScript. External Python or AI commands require an explicit full-access review.
+
+## Install on Mac
 
 1. Download `PopAllInOne.dmg` from the [latest release](https://github.com/jovidalao/popallinone/releases/latest) and drag the app into Applications. It needs macOS 14 or later, on Apple silicon or Intel.
 2. Open it and allow **Accessibility** so it can read the text you select. On macOS 27.3 and later, this is called **System & App Protection Override**, and [the install page](https://popallin.one/download) shows each step.
@@ -97,7 +105,7 @@ URLs for Raycast, Alfred or a script, each opened with `open "<URL>"`:
 
 </details>
 
-## Build from source
+## Build the Mac app from source
 
 You need Xcode 26 or later and an Apple Development certificate, which you can create with a free Apple ID.
 

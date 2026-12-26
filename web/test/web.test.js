@@ -59,6 +59,14 @@ test('the plugin docs are a page for people and Markdown for an AI', async () =>
   assert.ok((await guest.go('/llms.txt')).text.includes('/plugins/guide.md'))
 })
 
+test('the Windows preview is described in both languages without an installer link', async () => {
+  for (const url of ['/', '/zh', '/download', '/zh/download']) {
+    const page = await guest.go(url)
+    assert.match(page.text, url.startsWith('/zh') ? /Windows x64 和 ARM64 版正在测试/ : /Windows x64 and ARM64 builds are in testing/)
+    assert.doesNotMatch(page.text, /href="[^"]+\.(exe|msix|nupkg)"/i)
+  }
+})
+
 test('every file the pages name is served', async () => {
   const pages = await Promise.all(['/', '/zh', '/download', '/zh/download'].map(p => guest.go(p)))
   const urls = new Set(pages.flatMap(p => [...p.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(m => m[1].replaceAll('&#38;', '&'))))

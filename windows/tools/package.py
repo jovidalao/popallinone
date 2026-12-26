@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -69,6 +70,24 @@ for path in ["macos/Vendor/kubai-icons-swift/LICENSE", "macos/Sources/PopAllInOn
              "macos/Sources/PopAllInOneCore/WordmarkFonts/Caveat-OFL.txt", "macos/Sources/PopAllInOneCore/WordmarkFonts/PlusJakartaSans-OFL.txt"]:
     origin = root.parent / path
     shutil.copy2(origin, folder / (origin.parent.name + "-" + origin.name))
+# Preserve upstream terms and copyright notices in both the installed and portable copies.
+licenses = folder / "licenses"
+shutil.copytree(root / "licenses", licenses)
+packages = json.loads((project / "obj/project.assets.json").read_text(encoding="utf-8-sig"))["packageFolders"]
+libraries = json.loads((folder / "PopAllInOne.deps.json").read_text(encoding="utf-8-sig"))["libraries"]
+for library in libraries:
+    package = library.removeprefix("runtimepack.")
+    for cache in packages:
+        directory = Path(cache) / package.lower()
+        if not directory.is_dir():
+            continue
+        for source in directory.iterdir():
+            if source.name.lower() in {"license", "license.txt", "notice.txt", "third-party-notices.txt", "thirdpartynotices.txt"}:
+                shutil.copy2(source, licenses / (package.split("/")[0] + "-" + source.name))
+        break
+for required in ["Microsoft.Web.WebView2-LICENSE.txt", "Microsoft.ML.OnnxRuntime-LICENSE", "Apache-2.0.txt"]:
+    if not (licenses / required).is_file():
+        raise SystemExit("Missing license: " + required)
 out.mkdir(parents=True, exist_ok=True)
 run(vpk, *([] if platform.system() == "Windows" else ["[win]"]), "pack", "--packId", "PopAllInOne.Windows",
     "--packTitle", "PopAllInOne", "--packAuthors", "PopAllInOne", "--packVersion", version, "--packDir", folder,

@@ -360,3 +360,50 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 3. **Adding a built-in action**: Register an `ActionDescriptor` with `L("...", "...")` titles in `ActionModels.swift` (`standardBuiltinActions`) and implement its handler in `AppCoordinator.executeAction(_:on:isFromPersistentImageCard:)`.
 4. **Adding a new Smart Content type**: Extend `SmartContentDetector.swift`, add a corresponding case to `PluginContentType` in `PluginFormat.swift`, and document the `` `<type>` `` token in both `PluginGuide.md` and `PluginGuide.zh-Hans.md`.
 5. **Adding a plugin field**: parse it in `PluginFormat.swift`, write it in `PluginSerializer`, add it to `PluginParser.fieldNames` and, if it changes what a plugin can reach, to `capabilities`. Document it in both guides; tests fail until you do.
+
+## 6. Windows
+
+The preview targets x64 and ARM64 with .NET 10, WPF and per-monitor DPI awareness. The target SDK surface starts at Windows 10 build 19041. Validate Windows 11 separately on each architecture. The Mac-specific features and shortcut differences are listed in the [README](README.md#windows-preview).
+
+### Build and run
+
+Use the SDK in `windows/global.json`, Python 3.9+ for packaging, and Swift for Windows with the Visual Studio C++ tools for the architecture being built. The exact CI toolchain and runner setup are in [windows.yml](.github/workflows/windows.yml). From the repository root in PowerShell, build the shared Swift parser and signature verifier first.
+
+```powershell
+Push-Location macos
+swift build -c release --product paio --static-swift-stdlib -Xswiftc -Osize -Xlinker /OPT:REF -Xlinker /OPT:ICF -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+if ($LASTEXITCODE) { throw "paio build failed" }
+New-Item -ItemType Directory -Force ../windows/artifacts/paio | Out-Null
+Copy-Item .build/release/paio.exe ../windows/artifacts/paio/paio.exe
+Pop-Location
+Set-Location windows
+dotnet build PopAllInOne.slnx
+dotnet run --no-build --project tests/PopAllInOne.Core.Tests
+dotnet run --no-build --project src/PopAllInOne.App
+```
+
+The first build restores NuGet packages and the two pinned PP-OCRv6 ONNX models, verifies both SHA-256 digests and copies the models next to the app. The core tests can also run on macOS with the native Swift `paio` from `cd macos && swift build --product paio`. Set `PAIO` to use another trusted, host-native validator for tests. Cross-compiling the WPF projects does not exercise their windows.
+
+### Boundaries and files
+
+- `src/PopAllInOne.Core` holds selection rules, actions, providers, brush geometry, OCR, notes, plugins, history, backups and agent permissions. `src/PopAllInOne.App` owns WPF windows, the tray, UI Automation, hooks and the coordinator. `src/popagent` runs OCR and JavaScript out of process and provides the stdio MCP server and CLI.
+- `%LOCALAPPDATA%\PopAllInOne` holds settings, remembered UI choices, history, captures, reviewed plugins and plugin data. `POPALLINONE_HOME` overrides this location for isolated tests. Credentials use Windows Credential Manager. Isolating the data directory alone does not isolate the clipboard, desktop, user registry or credential store.
+- Selection uses UI Automation first. Simulated copy restores the clipboard only while the app still owns it. Win+V can keep a copy. Never paste over a changed selection or into a password field. Elevated apps may deny access. Redaction blocks sharing until edits finish.
+- `paio.exe` is built from `macos/Sources/PopAllInOnePluginKit`. Directory downloads require a valid signature. All installs go through source review. Jint runs isolated in a helper. Windows has no program sandbox here, so external Python or AI commands require user-reviewed `permissions: full`. Shell and AppleScript are unavailable. Agent tests never inherit saved secrets or unrestricted execution.
+- Local agents are disabled by default. Use Settings › AI Agents to grant individual capabilities. `popagent.exe mcp` speaks stdio and the app listens only on a per-user named pipe. The app authorizes every request. History requires a separate expiring approval. A capture goes out only after manual selection, Send and privacy filtering. External backups never grant agent access or activate executable providers.
+- Default shortcuts are Alt+Shift+S for Screen Brush, Alt+Shift+P for selected text and Alt+Shift+H for History. The installed app registers `.paio` and `popallinone://`. For example, `popallinone://settings?tab=services&sub=notes` opens an existing window or starts the app.
+
+### Desktop tests and packaging
+
+Use a disposable, unlocked Windows desktop. The tests synthesize real input and exercise startup registration. Quit the app first. From `windows/` run the commands below. Set `SCREENSHOTS` to a folder outside source control to retain test captures. The separate real-app suite needs Notepad, Edge and Chrome and creates temporary documents and browser profiles.
+
+```powershell
+dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -class- PopAllInOne.App.Tests.SelectionInAppsTests
+$env:PAIO_DESKTOP_TESTS = '1'
+dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -class PopAllInOne.App.Tests.SelectionInAppsTests
+python tools/package.py x64
+```
+
+For ARM64 substitute `arm64` and provide ARM64 `paio.exe`. Architecture-specific files under `artifacts/paio-x64/` and `artifacts/paio-arm64/` take priority over `artifacts/paio/`. The script checks the executable architectures, helper files, models, licenses and portable archive. It writes the unsigned installer, portable ZIP, full update package, feed metadata and checksums to `artifacts/packages/win-<arch>/<version>/`. The hosted-only `tools/test_package.ps1` checks clean install, file and URL handlers, app startup, communication with both helpers, second launch and uninstall. The Windows workflow has read-only repository permissions.
+
+Previews do not check for updates. `--release` selects the first numeric changelog version and enables the installed build's update code. It does not sign or publish anything. Before distribution, arrange Windows signing, verify signatures, upgrade and rollback with retained user data, and validate the release feed for both architectures. Keep each full package and its matching `releases.win-<arch>.json` together on the stable GitHub release. Installed stable builds check at launch at most once a day, can apply downloaded updates on next launch and allow a manual check from About. The macOS release workflow remains separate.

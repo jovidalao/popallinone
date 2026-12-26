@@ -37,7 +37,15 @@
 
 **接上你已经在用的服务**：翻译、AI、搜索、文字识别、朗读和笔记都能换，比如 Google 翻译、DeepL、ChatGPT、Claude、Gemini、Ollama、Obsidian、Notion。密钥保存在 macOS 钥匙串。
 
-## 安装
+## Windows 预览版
+
+[Windows 版](windows/)正在测试，支持 x64 和 ARM64。可用划词动作栏、离线取字、截图标注、翻译、AI、笔记、历史和经审核的插件。选中文字或按 **Alt+Shift+P** 打开动作栏，按 **Alt+Shift+S** 使用屏幕画笔，按 **Alt+Shift+H** 打开历史记录。从任务栏托盘进入设置。
+
+[构建和测试 Windows 版](DEVELOPMENT.md#6-windows)。目前公开下载仅提供 Mac 版，Windows 预览版不自动更新。密钥保存在 Windows 凭据管理器中。启用模拟复制后，剪贴板历史记录（Win+V）可能留有副本。以管理员身份运行的窗口可能无法取词。
+
+Apple 翻译、Vision、Apple 备忘录、Bear、快捷指令、iCloud 同步、Shell 和 AppleScript 插件仅适用于 Mac。Windows 使用本地 PP-OCRv6，支持隔离运行的 JavaScript。外部 Python 或 AI 命令须经审核并明确授予完全访问权限。
+
+## 安装 Mac 版
 
 1. 从[最新版本](https://github.com/jovidalao/popallinone/releases/latest)下载 `PopAllInOne.dmg`，把 App 拖进「应用程序」。需要 macOS 14 及以上，Apple 芯片和 Intel 芯片都支持。
 2. 打开 App，开启「辅助功能」权限，它才能读取你选中的文字。macOS 27.3 及以上叫「系统与App保护覆盖」，[安装页](https://popallin.one/zh/download)有每一步的说明。
@@ -97,7 +105,7 @@ AI 助手使用的命令行工具：
 
 </details>
 
-## 从源码构建
+## 从源码构建 Mac 版
 
 需要 Xcode 26 及以上，以及一张 Apple Development 证书（免费的 Apple ID 就能创建）。
 

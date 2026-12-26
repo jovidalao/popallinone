@@ -2,6 +2,11 @@
 
 All notable changes to PopAllInOne. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Windows x64 and ARM64 preview with selection actions, Screen Brush, local OCR, redaction, translation, AI, notes, history, plugin review and opt-in local agents. Includes bilingual settings, a tray menu, first-run guide, installer and portable package.
+- The Mac app now lives in `macos/`, alongside `windows/`, `web/` and `Plugins/`. Both apps and the website use the same Swift plugin validator.
+
 ## 1.3.0
 
 - **AI actions that say what they do**: the AI button now reads Explain, or Explain Image on a screenshot, instead of Ask AI. Summarize, Draft Reply, Polish and the others are in its menu.

@@ -1,5 +1,7 @@
 # PopAllInOne: Engineering Specification Baseline
 
+> The macOS baseline below also guides the Windows preview. Windows-specific equivalents, limitations, builds and tests are in [DEVELOPMENT.md §6](DEVELOPMENT.md#6-windows).
+>
 > **Target Platform**: Native `macOS 14.0+` (with native SwiftUI `Liquid Glass` on `macOS 26+`).
 > **Product Positioning**: A native macOS selection and screen-capture utility. Select text in any app or sketch a single stroke with Screen Brush, and context-aware actions appear right at hand. Combines reliable three-tier text extraction, single-stroke Screen Brush (character-level offline OCR + redacted screenshot cards), tiered AI routes (Desktop App / CLI / Direct API), sandboxed `.paio` plugins, and an opt-in local bridge for AI coding agents.
 > **Priority Order**: **Non-intrusiveness > Operational safety > Latency > Feature breadth**.

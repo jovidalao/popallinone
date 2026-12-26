@@ -174,6 +174,7 @@ const get = ctx => {
 export function home(ctx, plugins) {
   const { t, path } = ctx, films = scenes(ctx), slides = recognitionSlides(ctx)
   const faq = [
+    [t('Is there a Windows version?', '有 Windows 版吗？'), t('Windows x64 and ARM64 builds are in testing. They include the action bar, offline text recognition, screenshot annotation, translation and AI tools. Public downloads are currently for Mac.', 'Windows x64 和 ARM64 版正在测试，已支持划词动作栏、离线取字、截图标注、翻译和 AI 工具。目前官网只提供 Mac 版下载。')],
     [t('Is PopAllInOne free and open source?', '是否免费开源？'), t('Yes. PopAllInOne is free and open source under GPL-3.0 with no paid tier. Third-party online services you connect, such as DeepL or commercial AI APIs, are billed directly by those providers.', '是。PopAllInOne 采用 GPL-3.0 协议完全免费开源，无付费版本。用户自行接入的第三方在线服务（如 DeepL 或商业 AI 接口）由对应服务商计费。')],
     [t('Why are Accessibility and Screen Recording permissions required?', '为什么需要「辅助功能」和「屏幕录制」权限？'), t('Accessibility enables reading selected text and performing safe in-place replacement. Screen Recording is used solely for Screen Brush OCR and screenshots. Text selection works with Accessibility alone.', '「辅助功能」用于读取所选文本及执行安全的原位替换；「屏幕录制」仅用于屏幕画笔识别与截图。仅授予前者即可使用划词功能。')],
     [t('Why does macOS 27.3 display a detailed permission warning?', '为什么 macOS 27.3 会显示权限安全提示？'), t('macOS 27.3 renamed this permission to System & App Protection Override and lists all theoretical capabilities granted by the entitlement. PopAllInOne uses it strictly to read selected text and perform in-place replacement; it does not log keystrokes, and its source code is publicly auditable. Permissions granted prior to 27.3 remain valid.', 'macOS 27.3 将该权限更名为「系统与App保护覆盖」，并按系统规范列出该权限的全部理论能力。PopAllInOne 仅将其用于读取所选文本与原位替换，不记录键盘输入，且全部源代码公开可查。在 27.3 之前授予的权限保持有效。')],
@@ -319,6 +320,7 @@ export function download(ctx) {
   <img src="${ctx.asset('icon-512.png')}" width="128" height="128" alt="">
   <h1>${t('Install & set up.', '下载与配置指南')}</h1>
   ${get(ctx)}
+  <p class="note">${t('This download is for Mac. Windows x64 and ARM64 builds are in testing.', '此处下载的是 Mac 版。Windows x64 和 ARM64 版正在测试。')}</p>
 </div>
 <ol class="steps">
   <li>
