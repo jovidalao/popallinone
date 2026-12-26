@@ -1,8 +1,11 @@
 import XCTest
 @testable import PopAllInOneCore
 
-/// Every plugin in `Plugins/` passes the publishing checks, and every script runs in the real sandbox.
+/// Every plugin in `Plugins/` passes the publishing checks, and every script runs in the real sandbox. The exception is
+/// Send to Muse: it types into another app, so it has full access and is tried by hand.
 final class OfficialPluginTests: XCTestCase {
+    /// The scripts answer in the language of the Mac.
+    private static let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
     private static let folder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Plugins")
@@ -26,7 +29,7 @@ final class OfficialPluginTests: XCTestCase {
             let plugin = try PluginPackageIO.parse(Data(contentsOf: file))
             XCTAssertEqual(PluginLinter.issues(in: plugin.rawSource), [], file.lastPathComponent)
             XCTAssertEqual("\(plugin.id).paio", file.lastPathComponent)
-            XCTAssertEqual(plugin.declaredPermissions, [], "official plugins run without extra permissions")
+            XCTAssertEqual(plugin.declaredPermissions, plugin.id == "send-to-muse" ? ["full"] : [], "official plugins run without extra permissions")
             XCTAssertNotEqual(plugin.execution.actionName, "python", "macOS does not include Python")
         }
     }
@@ -59,12 +62,12 @@ final class OfficialPluginTests: XCTestCase {
         let cases = [
             ("clean-link", "https://example.com/a?utm_source=x&id=7&fbclid=abc#top", "https://example.com/a?id=7#top"),
             ("csv-to-markdown", "Name\tQty\nTea | green\t2", "| Name | Qty |\n| --- | --- |\n| Tea \\| green | 2 |"),
-            ("sum-numbers", "Rent 1,200.50\nFood -300\nBus 99.5", "Sum 1,000 · Average 333.3333 · -300 to 1,200.5 · 3 numbers"),
+            ("sum-numbers", "Rent 1,200.50\nFood -300\nBus 99.5", Self.zh ? "合计 1,000 · 平均 333.3333 · -300 至 1,200.5 · 共 3 个数" : "Sum 1,000 · Average 333.3333 · -300 to 1,200.5 · 3 numbers"),
             ("clean-link", "https://example.com/a?sig=a%20b&utm_medium=x", "https://example.com/a?sig=a%20b"),
             ("json-minify", "{ \"a\": 0.12345678901234567890,\n \"名\": [true, null, \" \\\" x\"] }", "{\"a\":0.12345678901234567890,\"名\":[true,null,\" \\\" x\"]}"),
-            ("sum-numbers", "午餐30元，晚餐 0.1，水 0.2", "Sum 30.3 · Average 10.1 · 0.1 to 30 · 3 numbers"),
+            ("sum-numbers", "午餐30元，晚餐 0.1，水 0.2", Self.zh ? "合计 30.3 · 平均 10.1 · 0.1 至 30 · 共 3 个数" : "Sum 30.3 · Average 10.1 · 0.1 to 30 · 3 numbers"),
             ("slugify", "Crème Brûlée: it's 10 Tips!", "creme-brulee-its-10-tips"),
-            ("inspect-characters", "a\u{200D}é", "| | Code point | Name |\n| --- | --- | --- |\n| a | U+0061 | LATIN SMALL LETTER A |\n|   | U+200D | ZERO WIDTH JOINER |\n| é | U+00E9 | LATIN SMALL LETTER E WITH ACUTE |"),
+            ("inspect-characters", "a\u{200D}é", "| | \(Self.zh ? "码位 | 名称" : "Code point | Name") |\n| --- | --- | --- |\n| a | U+0061 | LATIN SMALL LETTER A |\n|   | U+200D | ZERO WIDTH JOINER |\n| é | U+00E9 | LATIN SMALL LETTER E WITH ACUTE |"),
             ("json-to-typescript", #"{"id":1,"tags":["a"],"items":[{"sku":"x","n":1},{"sku":"y","sale-price":2.5}]}"#, """
             ```ts
             export interface Root {
@@ -92,7 +95,7 @@ final class OfficialPluginTests: XCTestCase {
             _ = try await run("csv-to-markdown", "one\ntwo")
             XCTFail("one column is not a table")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Select at least two columns separated by tabs, commas or semicolons")
+            XCTAssertEqual(error.localizedDescription, Self.zh ? "请选择至少两列，以制表符、逗号或分号分隔" : "Select at least two columns separated by tabs, commas or semicolons")
         }
     }
 }

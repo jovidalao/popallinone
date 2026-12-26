@@ -1,7 +1,7 @@
 // The whole path of a plugin over HTTP: sign in, check, submit, review, publish, update, take down.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 process.env.PORT = '18080'
 process.env.NO_RELEASE_CHECK = '1'
 const { server, store, actAs } = await import('../tools/dev.js')
@@ -201,6 +201,30 @@ test('official plugins publish from the repository, and only again with a higher
   assert.match((await guest.go('/plugins/clean-link')).text, /class="official"/)
 })
 
+test('every official plugin is described in the language of the page', async () => {
+  const { publish } = await import('../publish.js')
+  const folder = new URL('../../Plugins/', import.meta.url), files = readdirSync(folder).filter(f => f.endsWith('.paio'))
+  assert.equal(await publish(store, { id: 1, login: 'maintainer' }, files.map(f => new URL(f, folder).pathname)), 0)
+  for (const [prefix, chinese] of [['', false], ['/zh', true]]) {
+    const rows = (await guest.go(`${prefix}/plugins`)).text.split('<li class="plugin"').slice(1).filter(row => row.includes('class="official"'))
+    assert.equal(rows.length, files.length)
+    for (const row of rows) for (const [, words] of [/<h3><a[^>]*>(.*?)<\/a>/.exec(row), /<p>(.*?)<\/p>/.exec(row)]) assert.equal(/\p{Script=Han}/u.test(words), chinese, words)
+  }
+  assert.match((await guest.go('/zh/plugins/send-to-muse')).text, /<dd>文字、截图<\/dd>/)
+})
+
+test('every tab on the home page has a text, a film and the rule that shows them', async () => {
+  const css = readFileSync(new URL('../public/site.css', import.meta.url), 'utf8')
+  for (const path of ['/', '/zh']) {
+    const page = (await guest.go(path)).text, tabs = [...page.matchAll(/name="scene" value="(\w+)"/g)].map(m => m[1])
+    assert.equal(tabs.length, 6)
+    for (const tab of tabs) {
+      assert.equal(page.split(`data-scene="${tab}"`).length - 1, 2, `${tab}: one text and one film`)
+      assert.ok(css.includes(`.scenes:has([value=${tab}]:checked) [data-scene=${tab}]`), `${tab} is never shown`)
+    }
+  }
+})
+
 test('rendering helpers', () => {
   assert.equal(String(html`<p>${'<&"'}${[html`<b>${1}</b>`, null, false]}</p>`), '<p>&#60;&#38;&#34;<b>1</b></p>')
   assert.deepEqual(diffLines('a\nb\nc', 'a\nx\nc'), [[' ', 'a'], ['-', 'b'], ['+', 'x'], [' ', 'c']])
@@ -216,7 +240,7 @@ test('no em dash in site copy', () => {
 
 test('the brush on the site tells a circle from a highlight and picks up whole words', async () => {
   Object.assign(globalThis, { matchMedia: () => ({ matches: false }), document: { documentElement: { lang: 'en' }, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} } })
-  const { isLoop, wordsUnder, marksUnder, detect } = await import('../public/site.js')
+  const { isLoop, wordsUnder, marksUnder, detect, beside } = await import('../public/site.js')
   assert.equal(detect('23 kg').label, '= 50.71 lb')
   assert.equal(detect('50 lb').label, '= 22.68 kg')
   const circle = Array.from({ length: 60 }, (_, i) => [200 + 90 * Math.cos(i / 9.5), 200 + 60 * Math.sin(i / 9.5)])
@@ -230,6 +254,16 @@ test('the brush on the site tells a circle from a highlight and picks up whole w
   assert.deepEqual(marksUnder([[680, 436], [900, 437]], lines), [[673, 420, 251, 33]])
   assert.equal(wordsUnder([[680, 386], [760, 388], [900, 436], [680, 437]], lines), 'MOTOR CARAVANS\nHIKES')
   assert.equal(wordsUnder([[100, 100], [200, 100]], lines), '')
+
+  // The bar goes above a selection, to the other side of a popup that is there already, or past it.
+  const room = { left: 0, top: 0, right: 600, bottom: 400 }, text = { left: 200, top: 200, right: 400, bottom: 220 }, bar = { text, width: 280, height: 38, room }
+  const popup = (top, left = 250) => ({ left, top, right: left + 100, bottom: top + 34 })
+  assert.deepEqual(beside(bar), { left: 160, top: 152 })
+  assert.equal(beside({ ...bar, others: [popup(158)] }).top, 230)
+  assert.equal(beside({ ...bar, others: [popup(228)] }).top, 152)
+  assert.equal(beside({ ...bar, others: [popup(158), popup(228)] }).top, 114)
+  assert.equal(beside({ ...bar, others: [popup(158, 470)] }).top, 152, 'a popup beside the bar is not in its way')
+  assert.equal(beside({ ...bar, text: { ...text, top: 30, bottom: 50 } }).top, 60, 'no room above')
 })
 
 test('icons clear a gap where one part covers another, like in the app', async () => {

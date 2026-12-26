@@ -164,17 +164,30 @@ function suggest(bar, found) {
   $('.slot', bar).replaceChildren(b)
 }
 
+/**
+ * Where a popup opens beside the selected `text`: on its own side, on the other one, or past the `others` that are
+ * there already. The rule of BarPlacement.swift. Everything is a rectangle on the screen.
+ */
+export function beside({ text, width, height, gap = 10, above = true, room, others = [] }) {
+  const left = Math.max(room.left + 10, Math.min(room.right - width - 10, (text.left + text.right - width) / 2))
+  const near = up => up ? text.top - height - gap : text.bottom + gap
+  const past = up => up ? Math.min(...others.map(o => o.top)) - height - 6 : Math.max(...others.map(o => o.bottom)) + 6
+  const fits = top => top > room.top + 6 && top + height < room.bottom - 6
+  const free = top => others.every(o => top + height + 6 <= o.top || top >= o.bottom + 6 || left + width + 6 <= o.left || left >= o.right + 6)
+  const places = [near(above), near(!above), past(above), past(!above)]
+  return { left, top: places.find(top => fits(top) && free(top)) ?? places.find(fits) ?? near(false) }
+}
+
 /** The bar that follows a selection, inside a demo or over the whole page. */
 function popup(host) {
   const box = el('div', { className: 'pop', hidden: true })
   host.append(box)
   let anchor = null
   const hide = () => { box.hidden = true; box.replaceChildren(); anchor?.removeAttribute('aria-expanded'); anchor = null }
-  const put = (content, rect) => {
+  const put = (content, rect, { gap = host.matches('.carousel-stage') ? 26 : 10, room = host } = {}) => {
     box.replaceChildren(content)
     box.hidden = false
-    const o = host === document.body ? { left: -scrollX, top: -scrollY, width: innerWidth, y: 0 } : { ...host.getBoundingClientRect().toJSON(), y: host.getBoundingClientRect().top }
-    const { width, height } = box.getBoundingClientRect(), x = host === document.body ? rect.left : rect.left - o.left
+    const page = host === document.body, o = page ? { left: -scrollX, top: -scrollY } : host.getBoundingClientRect(), { width, height } = box.getBoundingClientRect()
     if (host.matches('.hero') && !content.matches('.bar')) {
       const title = $('h1', host).getBoundingClientRect(), left = title.right - o.left + 40, beside = left + width + 20 < o.width
       box.style.left = `${beside ? left : Math.max(20, (o.width - width) / 2)}px`
@@ -183,10 +196,10 @@ function popup(host) {
     }
     const title = host.matches('.hero') ? $('h1', host).getBoundingClientRect() : null
     const secondLine = title && rect.top > title.top + 12
-    const gap = host.matches('.carousel-stage') ? 26 : 10
-    const above = content.matches('.bar') && !secondLine && rect.top - height - gap > o.y + 6
-    box.style.left = `${Math.max(10, Math.min(o.width - width - 10, x + rect.width / 2 - width / 2)) + (host === document.body ? scrollX : 0)}px`
-    box.style.top = `${(above ? rect.top - height - gap : rect.bottom + 10) - o.top}px`
+    const others = [...document.querySelectorAll('.foreign:not([hidden])')].filter(e => e !== box).map(e => e.getBoundingClientRect())
+    const { left, top } = beside({ text: rect, width, height, gap, above: content.matches('.bar, .ask') && !secondLine, others, room: page ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : room.getBoundingClientRect() })
+    box.style.left = `${left - o.left}px`
+    box.style.top = `${top - o.top}px`
   }
   const show = (text, rect, { from = null, line = null } = {}) => {
     hide()
@@ -200,7 +213,36 @@ function popup(host) {
     put(bar, rect)
     return bar
   }
-  return { box, show, hide, anchor: () => anchor }
+  return { box, show, hide, put, anchor: () => anchor }
+}
+
+/** The pointer that shows a demo until the visitor takes over. */
+function pointer(host) {
+  const cursor = $('.cursor', host)
+  const at = (x, y) => { const r = host.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
+  const move = async (x, y, ms) => {
+    const to = at(x, y)
+    await cursor.animate([{ transform: cursor.style.transform || to }, { transform: to }], { duration: calm ? 0 : ms, easing: 'cubic-bezier(.45, 0, .2, 1)' }).finished
+    cursor.style.transform = to
+  }
+  return { cursor, at, move }
+}
+const mark = range => { if (globalThis.Highlight) range ? CSS.highlights.set('demo', new Highlight(range)) : CSS.highlights.delete('demo') }
+/** Drags over a piece of text the way a hand does, until `over()`. */
+async function sweep(node, { cursor, at, move }, over) {
+  const range = document.createRange(), n = node.length
+  range.setStart(node, 0); range.setEnd(node, 1)
+  const start = range.getBoundingClientRect()
+  await move(start.left, start.top + start.height * .6, 900); if (over()) return
+  await wait(calm ? 0 : 200)
+  for (let i = calm ? n : 1; !over(); i += Math.ceil(n / 50)) {
+    range.setEnd(node, Math.min(n, i))
+    const last = [...range.getClientRects()].at(-1)
+    cursor.style.transform = at(last.right, last.top + last.height * .6)
+    mark(range)
+    if (i >= n) return range
+    await wait(26)
+  }
 }
 
 if ($('#bar')) {
@@ -221,14 +263,8 @@ if ($('#bar')) {
 
 const carousel = $('[data-note-carousel]')
 if (carousel && $('#bar')) {
-  const slides = [...carousel.querySelectorAll('[data-slide]')], tabs = [...carousel.querySelectorAll('[data-slide-to]')], cursor = $('.cursor', carousel), pop = popup(carousel)
+  const slides = [...carousel.querySelectorAll('[data-slide]')], tabs = [...carousel.querySelectorAll('[data-slide-to]')], { cursor, at, move } = pointer(carousel), pop = popup(carousel)
   let index = 0, run = 0, visible = false, pausedUntil = 0
-  const at = (x, y) => { const r = carousel.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
-  const move = async (x, y, ms) => {
-    const to = at(x, y)
-    await cursor.animate([{ transform: cursor.style.transform || to }, { transform: to }], { duration: calm ? 0 : ms, easing: 'cubic-bezier(.45, 0, .2, 1)' }).finished
-    cursor.style.transform = to
-  }
   const selectSlide = i => {
     index = (i + slides.length) % slides.length
     pop.hide()
@@ -308,46 +344,25 @@ if (carousel && $('#bar')) {
 // MARK: - Selecting, shown by a pointer until the visitor does it
 
 for (const desk of document.querySelectorAll('[data-select]')) {
-  const line = $('[data-line]', desk), node = line.firstChild, cursor = $('.cursor', desk), pop = popup(desk)
+  const line = $('[data-line]', desk), node = line.firstChild, hand = pointer(desk), { cursor, at, move } = hand, pop = popup(desk)
   let run = 0
-  const mark = range => { if (globalThis.Highlight) range ? CSS.highlights.set('demo', new Highlight(range)) : CSS.highlights.delete('demo') }
   const clearMark = () => { mark(null); if (line.matches('.picked')) line.classList.add('cleared') }
   const stop = () => { run++; clearMark(); pop.hide(); cursor.classList.remove('on') }
-  const at = (x, y) => { const r = desk.getBoundingClientRect(); return `translate(${x - r.left}px, ${y - r.top}px)` }
-  const move = async (x, y, ms) => {
-    const to = at(x, y)
-    await cursor.animate([{ transform: cursor.style.transform || to }, { transform: to }], { duration: calm ? 0 : ms, easing: 'cubic-bezier(.45, 0, .2, 1)' }).finished
-    cursor.style.transform = to
-  }
   async function play() {
     stop()
     const mine = run, over = () => mine !== run
-    const range = document.createRange()
-    range.setStart(node, 0); range.setEnd(node, 1)
-    const start = range.getBoundingClientRect(), r = desk.getBoundingClientRect()
+    const range = document.createRange(), r = desk.getBoundingClientRect()
+    range.selectNodeContents(node)
     cursor.style.transform = at(r.left + r.width * .62, r.top + r.height * .8)
     cursor.classList.add('on')
-    const n = node.length, title = line.matches('.picked')
-    if (title) { // selected by its own animation, which the pointer follows
+    if (line.matches('.picked')) { // selected by its own animation, which the pointer follows
       const { left, right, bottom } = line.getBoundingClientRect()
       line.classList.remove('cleared')
       line.classList.add('still'); line.getBoundingClientRect(); line.classList.remove('still') // from the start again
       cursor.style.transform = at(left, bottom - 24)
       await wait(calm ? 0 : 500); if (over()) return
       await move(right, bottom - 24, 700); if (over()) return
-    } else {
-      await move(start.left, start.top + start.height * .6, 900); if (over()) return
-      await wait(calm ? 0 : 200)
-    }
-    if (!title) for (let i = calm ? n : 1; i <= n; i += zh ? 2 : 1) {
-      if (over()) return
-      range.setEnd(node, Math.min(n, i))
-      const last = [...range.getClientRects()].at(-1)
-      cursor.style.transform = at(last.right, last.top + last.height * .6)
-      mark(range)
-      await wait(calm ? 0 : 26)
-    }
-    range.setEnd(node, n); if (!title) mark(range)
+    } else if (!await sweep(node, hand, over)) return
     await wait(calm ? 0 : 250); if (over()) return
     const bar = pop.show(node.data, range.getBoundingClientRect(), { line })
     const b = $('[data-act=translate]', bar), to = b.getBoundingClientRect()
@@ -365,9 +380,124 @@ for (const desk of document.querySelectorAll('[data-select]')) {
   new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); if (!calm) play() } }, { threshold: .5 }).observe(desk)
 }
 
-// The scenes start when they come into view; CSS does the rest.
-const films = $('.scenes .desk')
-if (films) new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); films.classList.add('on') } }, { threshold: .4 }).observe(films)
+// The films start when they come into view; CSS does the rest. Side by side, the second waits for the first.
+for (const film of document.querySelectorAll('[data-film]')) new IntersectionObserver(([entry], observer) => {
+  if (!entry.isIntersecting) return
+  observer.disconnect()
+  setTimeout(() => film.classList.add('on'), innerWidth > 860 ? Number(film.dataset.film) : 0)
+}, { threshold: .4 }).observe(film)
+
+// MARK: - Reading aloud, with the voice of the browser
+
+const strip = $('[data-speech]')
+if (strip && globalThis.speechSynthesis) {
+  const [back, play, next, place, speed, voice, stop] = strip.children, rate = $('select', speed), who = $('select', voice), poem = $('[data-poem]'), mute = $('[data-mute]')
+  const text = () => poem.innerText // asked for each time: while its tab is closed it has no line breaks
+  // As in the app: robots, bells and voices that send the text to a server are not on offer.
+  const ROBOTS = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Jester|Junior|Kathy|Organ|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/
+  let voices = [], from = 0, saying = null, over = false, held = false, later
+  const show = () => {
+    const at = over ? 1 : from / text().length || 0
+    strip.dataset.now = saying ? 'on' : over ? 'over' : 'off'
+    play.ariaLabel = saying ? t('Pause', '暂停') : over ? t('Read again', '重新朗读') : t('Play', '播放')
+    if (!held) { place.value = at * 100; place.style.setProperty('--at', at) }
+  }
+  const hush = () => { saying = null; clearTimeout(later); speechSynthesis.cancel() }
+  const end = () => { hush(); over = true; from = text().length; show() }
+  // Every change ends the voice and starts it again at the last word: pause() and resume() get stuck in some browsers.
+  const say = () => {
+    const wait = saying ? 80 : 0
+    hush()
+    const start = over ? 0 : from, now = Object.assign(new SpeechSynthesisUtterance(text().slice(start)), { lang: 'en-US', rate: Number(rate.value), voice: voices[who.selectedIndex] ?? null })
+    now.onboundary = e => { if (now === saying) { from = start + e.charIndex; show() } }
+    let heard = false
+    now.onstart = () => { heard = true; mute.hidden = true }
+    now.onend = now.onerror = e => { if (now !== saying) return; if (heard && e.type === 'end') return end(); saying = null; mute.hidden = heard; show() }
+    from = start; over = false; saying = now
+    // Chrome loses about one in ten that follow a cancel() at once. The first may not wait: Safari wants it within the click.
+    if (wait) later = setTimeout(() => speechSynthesis.speak(now), wait); else speechSynthesis.speak(now)
+    show()
+  }
+  /** Back leads to the start of this sentence first, and to the one before while it is still in its first words. */
+  const skip = step => {
+    const starts = [...new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text())].filter(s => s.segment.trim()).map(s => s.index)
+    const now = starts.findLastIndex(i => i <= from), said = text().slice(starts[now], from).split(/\s+/).length - 1
+    const to = step > 0 ? now + 1 : said > 2 ? now : Math.max(0, now - 1)
+    if (to === starts.length) return end()
+    from = starts[to]; over = false; say()
+  }
+  const list = () => {
+    const kept = voices[who.selectedIndex]?.voiceURI
+    voices = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en') && v.localService && !ROBOTS.test(v.name))
+    who.replaceChildren(...voices.map(v => new Option(`${v.name.replace(/ \(English.*/, '')} (${v.lang.replace('_', '-')})`)))
+    const best = [v => v.voiceURI === kept, v => v.default, v => /US$/.test(v.lang), () => true].map(is => voices.findIndex(is)).find(i => i >= 0)
+    if (best >= 0) who.selectedIndex = best
+    voice.hidden = voices.length < 2
+  }
+  back.addEventListener('click', () => skip(-1))
+  next.addEventListener('click', () => skip(1))
+  play.addEventListener('click', () => { if (saying) { hush(); show() } else say() })
+  place.addEventListener('input', () => { held = true; place.style.setProperty('--at', place.value / 100) })
+  place.addEventListener('change', () => {
+    held = false; over = false
+    if (place.value >= 100) return end()
+    from = text().slice(0, place.value / 100 * text().length).search(/\S*$/)
+    say()
+  })
+  place.addEventListener('keydown', e => { const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (step) { e.preventDefault(); skip(step) } })
+  rate.addEventListener('change', () => { speed.firstChild.textContent = `${rate.value}×`; if (saying) say() })
+  who.addEventListener('change', () => { if (saying) say() })
+  const reset = () => { hush(); over = false; from = 0; show() }
+  stop.addEventListener('click', reset)
+  $('.scenes').addEventListener('change', e => { if (e.target.type === 'radio') reset() })
+  addEventListener('pagehide', () => { hush(); show() })
+  list(); speechSynthesis.addEventListener?.('voiceschanged', list)
+}
+
+// MARK: - Keeping clear of the popup another app opens
+
+const thread = $('[data-avoid]')
+if (thread && $('#bar')) {
+  const log = $('.log', thread), quote = $('[data-quote]', thread), lines = [...log.querySelectorAll('[data-line]')], hand = pointer(thread), { cursor, at, move } = hand
+  const ours = popup(thread), theirs = popup(thread), ask = el('button', { type: 'button', className: 'ask', textContent: t('Ask ChatGPT', '询问 ChatGPT') })
+  let run = 0, asked = ''
+  theirs.box.classList.add('foreign')
+  const stop = () => { run++; mark(null); ours.hide(); theirs.hide(); cursor.classList.remove('on') }
+  /** ChatGPT opens its button 8 px above the text, or below when the conversation has no room above. */
+  const open = range => { asked = range.toString(); theirs.put(ask, range.getBoundingClientRect(), { gap: 8, room: log }) }
+  async function play() {
+    stop()
+    quote.hidden = true
+    const mine = run, over = () => mine !== run, r = thread.getBoundingClientRect()
+    cursor.style.transform = at(r.left + r.width * .7, r.top + r.height * .8)
+    for (const line of calm ? lines.slice(-1) : lines) { // the question has no room above, the answer has
+      ours.hide(); theirs.hide()
+      cursor.classList.toggle('on', !calm)
+      const range = await sweep(line.firstChild, hand, over); if (!range) return
+      open(range)
+      await wait(calm ? 0 : 260); if (over()) return
+      ours.show(range.toString(), range.getBoundingClientRect(), { line })
+      await wait(calm ? 0 : 1800); if (over()) return
+    }
+    for (const b of calm ? [] : [ask, $('[data-act=translate]', ours.box)]) { // both can be reached
+      const to = b.getBoundingClientRect()
+      await move(to.left + to.width / 2, to.top + to.height * .6, 700); if (over()) return
+      b.classList.add('hover')
+      await wait(600); if (over()) return
+      b.classList.remove('hover')
+    }
+    cursor.classList.remove('on')
+  }
+  ask.addEventListener('click', () => { quote.textContent = asked; quote.hidden = false; getSelection().removeAllRanges(); stop() })
+  $('[data-replay]', thread).addEventListener('click', play)
+  // The visitor may select anything here. This runs before the bar of the page looks for a free place.
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.pop, [data-replay]') && (thread.contains(e.target) || ours.box.hidden)) stop() })
+  thread.addEventListener('pointerup', e => setTimeout(() => {
+    const s = getSelection()
+    if (!e.target.closest('.pop') && s.toString().trim() && log.contains(s.anchorNode)) open(s.getRangeAt(0))
+  }))
+  new IntersectionObserver(([entry], observer) => { if (entry.isIntersecting) { observer.disconnect(); play() } }, { threshold: .6 }).observe(thread)
+}
 
 // MARK: - Screenshot card and redaction
 

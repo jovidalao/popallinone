@@ -24,11 +24,38 @@ final class SiteMediaTests: XCTestCase {
         try readPoster(to: out)
         for lang in [ResolvedLanguage.english, .simplifiedChinese] {
             try PopLocalization.withLanguage(lang) { try export(lang == .english ? "en" : "zh", to: out) }
-            let end = Date().addingTimeInterval(120)
-            while shots.wait(timeout: .now()) == .timedOut, Date() < end { spin(0.2) }
+            waitForShots()
             for window in open { window.close() } // the settings window is made anew in the next language
             open = []
         }
+    }
+
+    /// The dictionary popup of macOS, opened by the app's own code. Once over white and once over black: the difference is
+    /// what shows through, and stills.py cuts the popup out with it. It shows this Mac's dictionaries, so look at the picture.
+    @MainActor
+    func testExportLookUp() throws {
+        guard let folder = ProcessInfo.processInfo.environment["SITE_MEDIA"] else { throw XCTSkip("Only for making website pictures") }
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        defer { NSApplication.shared.appearance = nil }
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let desk = NSWindow(contentRect: CGRect(x: screen.frame.midX - 250, y: screen.frame.midY - 300, width: 500, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        desk.isReleasedWhenClosed = false
+        desk.orderFrontRegardless()
+        AppCoordinator.shared.showDictionaryOverlay("alpenglow", near: CGRect(x: desk.frame.midX - 1, y: desk.frame.maxY - 51, width: 2, height: 2))
+        spin(1)
+        // The entry comes from another process, and pictures leave it out of windows as high up as the app's.
+        for window in NSApplication.shared.windows where window.isVisible { window.level = .floating }
+        spin(3)
+        for (name, color) in [("white", NSColor.white), ("black", .black)] {
+            desk.backgroundColor = color
+            desk.display()
+            spin(0.5)
+            // onScreenAboveWindow | includingWindow
+            capture(desk.frame, on: screen, options: 2 | 8, desk, "lookup-\(name)", to: URL(fileURLWithPath: folder))
+            waitForShots()
+        }
+        desk.close()
     }
 
     /// The guide's demos play in a loop: the pointer must end where it starts, and be on what it presses.
@@ -194,13 +221,17 @@ final class SiteMediaTests: XCTestCase {
     @MainActor
     private func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
+    @MainActor
+    private func waitForShots() {
+        let end = Date().addingTimeInterval(120)
+        while shots.wait(timeout: .now()) == .timedOut, Date() < end { spin(0.2) }
+    }
+
     /// What the window server draws, at full resolution: the window over the desk picture, with its glass and shadow. Only
     /// this process's own two windows are in the shot, which needs no Screen Recording permission. The call is looked up
     /// by name because the SDK marks it as deprecated, and warnings fail the build.
     @MainActor
     private func photograph(_ window: NSWindow, _ name: String, margin: Double, wait: Double, to out: URL) throws {
-        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        let capture = unsafeBitCast(try XCTUnwrap(dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage")), to: Capture.self)
         let screen = try XCTUnwrap(NSScreen.screens.first)
         window.appearance = NSAppearance(named: .aqua)
         // Under the wallpaper: nobody sees the pair, but the window server still draws the glass.
@@ -222,16 +253,22 @@ final class SiteMediaTests: XCTestCase {
         desk.setFrame(frame.insetBy(dx: -400, dy: -400), display: true)
         window.orderFrontRegardless()
         spin(wait)
-        // onScreenBelowWindow | includingWindow, bestResolution
+        open += [window, desk]
+        capture(frame, on: screen, options: 4 | 8, window, name, to: out) // onScreenBelowWindow | includingWindow
+        spin(0.3)
+    }
+
+    /// The capture service can take half a minute to answer, so this only asks; `shots` tells when all are there.
+    @MainActor
+    private func capture(_ frame: CGRect, on screen: NSScreen, options: UInt32, _ window: NSWindow, _ name: String, to out: URL) {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        let capture = unsafeBitCast(dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage"), to: Capture.self)
         let area = CGRect(x: frame.minX, y: screen.frame.height - frame.maxY, width: frame.width, height: frame.height)
         let number = UInt32(window.windowNumber), file = out.appendingPathComponent("\(name).png")
-        open += [window, desk]
-        // The capture service can take half a minute to answer, so ask for every picture at once.
         DispatchQueue.global().async(group: shots) {
-            guard let shot = capture(area, 4 | 8, number, 8)?.takeRetainedValue() else { return print("no picture: \(name)") }
+            guard let shot = capture(area, options, number, 8)?.takeRetainedValue() else { return print("no picture: \(name)") } // bestResolution
             try? NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])?.write(to: file)
         }
-        spin(0.3)
     }
 
     private func image(_ url: URL) throws -> CGImage {
