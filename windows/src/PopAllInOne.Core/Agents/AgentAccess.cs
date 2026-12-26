@@ -313,7 +313,7 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
     private static async Task<AgentReply> Check(string source)
     {
         var plugin = await Parse(source);
-        return new(L("The format is right.", "格式正确。") + Listed(L("The user will be told:", "用户会看到的说明："), plugin.Capabilities.Select(c => L(c.En, c.Zh))) + Remarks(plugin));
+        return new(L("The format is right.", "格式正确。") + Listed(L("The user will be told:", "用户会看到的说明："), plugin.Capabilities.Select(c => c.Description(plugin.Action))) + Remarks(plugin));
     }
 
     /// Whether `popagent` may run this plugin. Only what reaches neither files nor the network runs there, so nobody has to be asked.

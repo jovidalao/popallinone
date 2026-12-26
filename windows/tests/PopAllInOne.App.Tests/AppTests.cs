@@ -29,7 +29,10 @@ public sealed class AppTests : IDisposable
 
     private BarWindow SelectQuickBrown()
     {
-        Mouse.Drag(Other.At("editor", 4), Other.At("editor", 15));
+        var start = Other.At("editor", 4);
+        Mouse.MoveTo(start);
+        Target.Until(() => AppWindow.Front.ProcessId == Other.ProcessId && AppWindow.At(start).ProcessId == Other.ProcessId, "the editor to own the selection");
+        Mouse.Drag(start, Other.At("editor", 15), rest: 90);
         return app.Opened<BarWindow>();
     }
 

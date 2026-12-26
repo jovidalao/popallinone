@@ -32,7 +32,9 @@ internal sealed class PluginReviewWindow : FramedWindow
         head.Children.Insert(0, PluginParts.Face(plugin.Icon, 42).With(f => DockPanel.SetDock(f, Dock.Left)));
 
         var does = Ui.Column(8, Ui.Label(L("What It Does", "它会做什么"), 12, Theme.Secondary, true));
-        foreach (var line in plugin.Capabilities) does.Put(PluginParts.Does(line, review.IsNews(line)), 8);
+        if (plugin.Obstacle is { } reason) does.Put(PluginParts.Banner("triangle-alert",
+            L("This plugin will be inactive on Windows. ", "该插件在 Windows 上无法启用。") + reason), 8);
+        foreach (var line in plugin.Capabilities) does.Put(PluginParts.Does(line, plugin.Action, review.IsNews(line)), 8);
         var all = Ui.Column(14, Ui.Box(does, Theme.Card, 10, new(12), Theme.Hairline));
         if (!plugin.IsReviewed && plugin.Cautions.Count > 0) all.Put(PluginParts.Banner("triangle-alert", L("Points to review in this plugin:", "代码里有需要留意的地方：") + string.Concat(plugin.Cautions.Select(c => "\n• " + c))), 14);
         if (review.ReplacingNote is { } note) all.Put(PluginParts.Banner("replace", note), 14);
@@ -80,11 +82,11 @@ internal static class PluginParts
     public static Border Face(ActionIcon icon, double side) =>
         Ui.Box(Menu.Badge(icon, side * 0.48).With(i => i.HorizontalAlignment = HorizontalAlignment.Center), Theme.Elevated, side < 36 ? 6 : 10, default, Theme.Hairline).With(b => (b.Width, b.Height, b.VerticalAlignment) = (side, side, VerticalAlignment.Center));
 
-    public static FrameworkElement Does(Plugin.Line line, bool isNew = false)
+    public static FrameworkElement Does(Plugin.Line line, PluginAction action, bool isNew = false)
     {
         var icon = Ui.Icon(line.Icon, 14, line.Risky ? Theme.Warning : Theme.Secondary).With(i => (i.VerticalAlignment, i.Margin) = (VerticalAlignment.Top, new(0, 2, 8, 0)));
         DockPanel.SetDock(icon, Dock.Left);
-        return Ui.Spread(8, Ui.Label(L(line.En, line.Zh), 13), isNew ? Parts.Pill(L("New", "新增"), Theme.Warning) : null).With(d => d.Children.Insert(0, icon));
+        return Ui.Spread(8, Ui.Label(line.Description(action), 13), isNew ? Parts.Pill(L("New", "新增"), Theme.Warning) : null).With(d => d.Children.Insert(0, icon));
     }
 
     public static Border Banner(string icon, string text)

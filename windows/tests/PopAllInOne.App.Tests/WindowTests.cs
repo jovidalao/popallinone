@@ -94,12 +94,14 @@ public sealed class WindowTests : IDisposable
         var text = app.TextIn(review);
         Assert.Contains("POP_TEXT", text); // all of the source
         Assert.Contains("Unverified", text);
+        Assert.Contains("JavaScript", text);
+        Assert.DoesNotContain("JXA", text);
         Hand.Press(0, VK_RETURN); // a stray Enter installs no code
         Thread.Sleep(300);
         Assert.True(app.IsFramedOpen<PluginReviewWindow>());
         app.Click(review, "Install");
-        app.Until(() => app.It.Plugins.Find("count-it") is not null, "the plugin to be installed");
-        Assert.False(app.IsFramedOpen<PluginReviewWindow>());
+        app.Until(() => app.It.Reviews.Current is null && !app.IsFramedOpen<PluginReviewWindow>(), "the review to finish");
+        Assert.True(app.It.Plugins.Find("count-it") is not null, Toast.Last);
 
         // It cannot run without its key, so it asks for that first.
         app.On(() => { _ = app.It.Replay(new() { Source = CaptureSource.MouseSelection, Text = "one two three" }); });
@@ -108,8 +110,8 @@ public sealed class WindowTests : IDisposable
         var options = app.Framed<PluginOptionsWindow>();
         WholeApp.Shoot("plugin-options", app.On(() => WholeApp.FrameOf(options)));
         Assert.False(app.On(() => ((System.Windows.Controls.Button)app.Find(options, "Save")).IsEnabled));
+        app.Until(() => options.IsActive && options.IsKeyboardFocusWithin, "the plugin key field to have focus");
         Hand.Type("12345");
-        Thread.Sleep(200);
         app.Click(options, "Save");
         app.Until(() => Toast.Last == "3 words", "the script to say what it counted");
         Assert.DoesNotContain("12345", File.ReadAllText(Path.Combine(AppPaths.Plugins, "approved.json")));

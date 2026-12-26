@@ -67,7 +67,16 @@ public sealed record PluginInput
 /// A plugin file as `paio read` reports it. `paio` is the parser of the Mac app and the only judge of a plugin: nothing here reads a `.paio` file.
 public sealed record Plugin
 {
-    public sealed record Line(string Icon, string En, string Zh, bool Risky);
+    public sealed record Line(string Icon, string En, string Zh, bool Risky)
+    {
+        // The shared validator describes the Mac runtime. Keep every permission and risk flag it reported.
+        public string Description(PluginAction action) => (action, Icon, Risky) switch
+        {
+            (PluginAction.JavaScript, "terminal", false) => L("Runs JavaScript locally on the selected content", "在本机运行 JavaScript 处理所选内容"),
+            (PluginAction.JavaScript, "shield-check", false) => L("The isolated script cannot access the network, your files or other apps.", "脚本隔离运行，不能联网、访问你的文件或控制其他应用。"),
+            _ => L(En, Zh)
+        };
+    }
 
     public required string Id { get; init; }
     public required string Name { get; init; }

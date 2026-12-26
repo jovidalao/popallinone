@@ -147,6 +147,9 @@ public sealed class WholeApp : IDisposable
             var hit = window.InputHitTest(window.PointFromScreen(new(point.X, point.Y))) as DependencyObject;
             return hit != null && (hit == element || element.IsAncestorOf(hit));
         }, $"the pointer to reach {idOrName}");
+        // A WPF hit test alone does not tell us whether a window above this one receives the click.
+        Mouse.MoveTo(PlaceOf(element).Middle());
+        Until(() => element.IsMouseOver && element.IsEnabled, $"the active control {idOrName} to receive the pointer");
         Mouse.Click(PlaceOf(element).Middle());
     }
 

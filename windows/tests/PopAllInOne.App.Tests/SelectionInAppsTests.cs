@@ -23,6 +23,7 @@ public sealed class SelectionInAppsTests
         Assert.True(File.Exists(path), $"{program} must be installed");
         using var dir = new TemporaryFolder();
         using var stage = new Stage();
+        Platform.Connect(stage.Clipboard); // this suite also runs in its own process, without the WPF app
         var isText = program == "notepad.exe";
         var marker = "PAIO-" + Guid.NewGuid().ToString("N")[..10];
         var file = dir.File(marker + (isText ? ".txt" : ".html"));
@@ -53,14 +54,18 @@ public sealed class SelectionInAppsTests
             Hand.Press(KeyModifiers.Control, VIRTUAL_KEY.VK_A);
             await Task.Delay(250, TestContext.Current.CancellationToken);
             var result = await stage.Reader.Read(null, stage.Settings);
-            WholeApp.Shoot("selection-" + Path.GetFileNameWithoutExtension(program), window.Frame.Value);
             Assert.Equal(program, result.Capture?.AppId);
             Assert.Equal(text, result.Capture?.Text?.Trim());
+            WholeApp.Shoot("selection-" + Path.GetFileNameWithoutExtension(program), window.Frame.Value);
         }
-        finally
+        catch
         {
             if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
                 WholeApp.Shoot("desktop-" + Path.GetFileNameWithoutExtension(program));
+            throw;
+        }
+        finally
+        {
             if (window.Exists && window.IsFront && window.Title.Contains(marker)) Hand.Press(KeyModifiers.Alt, VIRTUAL_KEY.VK_F4);
             if (!process.WaitForExit(2500)) process.Kill(entireProcessTree: true);
         }

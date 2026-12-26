@@ -120,9 +120,21 @@ internal sealed class Target : IDisposable
         process = Process.Start(Path.Combine(AppContext.BaseDirectory, "TargetApp.exe"), [places]);
         Until(() => File.Exists(places), "the target app to open");
         foreach (var line in File.ReadAllLines(places).Select(l => l.Split(' '))) parts[line[0]] = new(int.Parse(line[1]), int.Parse(line[2]), int.Parse(line[3]), int.Parse(line[4]));
-        // A click brings it to the front, which Windows does not let a program do by itself.
-        Mouse.Click(new(this["mute"].Right - 5, this["mute"].Bottom - 5));
+        // ContentRendered can precede the end of Windows 11's opening animation.
+        // A moving frame is correctly rejected as a window drag by GestureWatch.
+        var point = new Point(this["mute"].Right - 5, this["mute"].Bottom - 5);
+        Until(() => AppWindow.At(point).ProcessId == process.Id, "the target to cover its input area");
+        Mouse.Click(point);
         Until(() => AppWindow.Front.ProcessId == process.Id, "the target app to come to the front");
+        var source = AppWindow.Front;
+        var last = source.Frame;
+        var stable = Stopwatch.StartNew();
+        Until(() =>
+        {
+            var current = source.Frame;
+            if (!source.IsFront || current != last) { stable.Restart(); last = current; }
+            return stable.ElapsedMilliseconds >= 200 && AppWindow.At(At("editor", 4)).ProcessId == process.Id;
+        }, "the foreground target to stop moving");
     }
 
     public Rectangle this[string part] => parts[part];
