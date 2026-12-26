@@ -1,8 +1,8 @@
 // swift-tools-version: 5.10
 import PackageDescription
 
-#if os(Linux)
-// The plugin directory server (web/) only needs `paio`: same parser, checks and signature as the app.
+#if os(Linux) || os(Windows)
+// The plugin directory server (web/) and the Windows app only need `paio`: same parser, checks and signature as the Mac app.
 let package = Package(
     name: "PopAllInOne",
     dependencies: [.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")],

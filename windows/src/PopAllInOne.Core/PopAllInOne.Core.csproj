@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PopAllInOne</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <InternalsVisibleTo Include="PopAllInOne.Core.Tests" />
+    <InternalsVisibleTo Include="PopAllInOne.App.Tests" />
+    <InternalsVisibleTo Include="PopAllInOne" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PopAllInOne.Core/PopAllInOne.Core.csproj" />
+    <Project Path="src/PopAllInOne.App/PopAllInOne.App.csproj" />
+    <Project Path="src/popagent/popagent.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PopAllInOne.Core.Tests/PopAllInOne.Core.Tests.csproj" />
+    <Project Path="tests/PopAllInOne.App.Tests/PopAllInOne.App.Tests.csproj" />
+  </Folder>
+</Solution>

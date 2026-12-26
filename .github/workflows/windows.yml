@@ -1,0 +1,65 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, windows]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  # The checker of plugins is the Mac app's own code (macos/Sources/PopAllInOnePluginKit), built for Windows.
+  paio:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with: { swift-version: swift-6.4-release, swift-build: 6.4-RELEASE }
+      - run: swift build -c release --product paio
+        working-directory: macos
+      - run: .build/release/paio.exe check (Get-ChildItem ../Plugins/*.paio)
+        working-directory: macos
+      - name: What it needs beside it
+        run: |
+          Get-ChildItem .build/release/*.exe | Format-Table Name, Length
+          Get-ChildItem (Split-Path (Get-Command swift).Source) -ErrorAction Continue | Format-Table Name, Length
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Programs/Swift/Runtimes" -Filter *.dll -ErrorAction Continue | Format-Table FullName, Length
+        working-directory: macos
+
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { working-directory: windows } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: windows/global.json }
+      - run: dotnet build PopAllInOne.slnx
+      - run: dotnet run --no-build --project tests/PopAllInOne.Core.Tests
+      - run: dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -diagnostics
+        env: { SCREENSHOTS: "${{ runner.temp }}/screenshots" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "screenshots-${{ matrix.os }}", path: "${{ runner.temp }}/screenshots", if-no-files-found: ignore, retention-days: 7 }

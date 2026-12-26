@@ -2,13 +2,15 @@
 import CryptoKit
 #else
 import Crypto
+#endif
+#if canImport(Glibc)
 import Glibc
 #endif
 import Foundation
 import PopAllInOnePluginKit
 
 // Maintainer tool for the plugin directory (PLUGIN_REVIEW.md). The directory server runs the same binary, built for
-// Linux, through `check --json -` and `sign -`. Not bundled in the app.
+// Linux, through `check --json -` and `sign -`. Not bundled in the Mac app; the Windows app has it built for Windows.
 
 var usage: String {
     L(
@@ -192,6 +194,7 @@ case ("sign", 3):
         fail(L("Signing failed: \(error.localizedDescription)", "签名失败：\(error.localizedDescription)"))
     }
 
+#if !os(Windows)
 case ("keygen", 2):
     let path = arguments[1]
     let key = Curve25519.Signing.PrivateKey()
@@ -213,6 +216,7 @@ case ("keygen", 2):
         \(pub)
         """
     ))
+#endif
 
 default:
     fail(usage)

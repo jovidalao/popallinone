@@ -1,0 +1,6 @@
+SetWindowsHookEx
+CallNextHookEx
+UnhookWindowsHookEx
+GetForegroundWindow
+CUIAutomation8
+IUIAutomation2
