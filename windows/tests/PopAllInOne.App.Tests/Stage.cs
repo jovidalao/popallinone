@@ -32,6 +32,12 @@ internal static class Mouse
     public static void Scroll(int delta) => Send(new() { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_WHEEL, mouseData = (uint)delta });
     public static void Button(MOUSE_EVENT_FLAGS button) => Send(new() { dwFlags = button });
 
+    /// Letters, digits and spaces, on the keyboard.
+    public static void Type(string text)
+    {
+        foreach (var letter in text) { Keys.Press(0, (VIRTUAL_KEY)char.ToUpperInvariant(letter)); Thread.Sleep(15); }
+    }
+
     public static void MoveTo(Point p)
     {
         var all = Screens.Desktop;

@@ -38,13 +38,17 @@ internal static class Platform
 
     // MARK: Pictures
 
+    private const int MaxSide = 32_768;
+
     /// `file`: a picture of any kind that Windows can read. What is broken, or no picture at all, is a `PopException`.
     private static Pixels Decode(byte[] file)
     {
         try
         {
             using var stream = new MemoryStream(file);
-            var frame = new FormatConvertedBitmap(BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0], PixelFormats.Bgra32, null, 0);
+            var first = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None).Frames[0];
+            if (first.PixelWidth > MaxSide || first.PixelHeight > MaxSide) throw new NotSupportedException(); // a tiny file can claim a huge size
+            var frame = new FormatConvertedBitmap(first, PixelFormats.Bgra32, null, 0);
             var picture = new Pixels(frame.PixelWidth, frame.PixelHeight);
             frame.CopyPixels(picture.Data, picture.Width * 4, 0);
             return picture;

@@ -130,7 +130,7 @@ internal sealed partial class Coordinator
 
             default:
                 if (Operation(action.Id) is { } operation) RunOperation(operation, capture);
-                else if (action.Id.StartsWith("plugin.") && Plugins.Find(action.Id["plugin.".Length..]) is { } plugin) await RunPlugin(plugin, capture);
+                else if (action.Id.StartsWith("plugin.") && Plugins.Find(action.Id["plugin.".Length..]) is { } plugin) RunPlugin(plugin, capture);
                 break;
         }
     }

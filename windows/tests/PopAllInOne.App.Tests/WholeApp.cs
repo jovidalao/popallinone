@@ -63,6 +63,7 @@ public sealed class WholeApp : IDisposable
         {
             It.Brush?.End();
             foreach (var window in Floating.Showing) window.Leave();
+            foreach (var window in app.Windows.OfType<FramedWindow>().ToList()) window.Close();
         });
         Home.Answer = _ => new(System.Net.HttpStatusCode.NotFound);
         Mouse.MoveTo(new(5, 700));
@@ -81,6 +82,18 @@ public sealed class WholeApp : IDisposable
     }
 
     internal bool IsOpen<T>() where T : Floating => On(() => Floating.Showing.OfType<T>().Any());
+
+    /// The same for a window with a frame.
+    internal T Framed<T>() where T : FramedWindow
+    {
+        T? found = null;
+        Until(() => (found = app.Windows.OfType<T>().LastOrDefault()) is { IsVisible: true, ActualWidth: > 0 }, typeof(T).Name + " to open");
+        Thread.Sleep(350);
+        return found!;
+    }
+
+    internal bool IsFramedOpen<T>() where T : FramedWindow => On(() => app.Windows.OfType<T>().Any(w => w.IsVisible));
+    internal static Rectangle FrameOf(Window window) => new AppWindow((global::Windows.Win32.Foundation.HWND)new System.Windows.Interop.WindowInteropHelper(window).Handle).Frame ?? default;
 
     // MARK: Finding and pressing
 

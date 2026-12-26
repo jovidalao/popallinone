@@ -21,6 +21,7 @@ internal sealed partial class Coordinator
             return;
         }
         Dismiss(false);
+        OpenHistory?.Leave();
         var pointer = Screens.Pointer;
         var (screen, front) = (Screens.FrameAt(pointer), AppWindow.Front);
         var app = front.IsOurs ? null : front.App;

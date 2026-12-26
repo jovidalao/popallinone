@@ -283,4 +283,29 @@ public sealed class HistoryTests : IDisposable
             Assert.Equal("a\nb", history.CardOf(Read("  a \n\n b ")).LongTitle);
         });
     }
+
+    [Fact]
+    public void TheListOpensUnderThePointerAndStaysOnTheScreen()
+    {
+        Rectangle area = new(0, 0, 1440, 900);
+        Size size = new(820, 540);
+        var frame = HistoryList.Frame(new(700, 400), size, area, 1);
+        Assert.True(frame.Contains(700, 400));
+        Assert.InRange(400 - frame.Top, 60, 120); // near the first rows, not in the middle
+        Assert.True(area.Contains(HistoryList.Frame(new(1430, 890), size, area, 1)));
+        Assert.True(area.Contains(HistoryList.Frame(new(2, 2), size, area, 1)));
+        Assert.True(HistoryList.Frame(new(700, 400), new(1640, 1080), new(0, 0, 2880, 1800), 2).Contains(700, 400));
+    }
+
+    [Fact]
+    public void TheTimeOfAnItemIsSaidLikeAPersonWould() => Check.In(AppLanguage.English, () =>
+    {
+        DateTimeOffset now = new(2026, 7, 14, 15, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 7, 14, 15, 0, 0)));
+        Assert.Equal("Just now", History.Ago(now.AddSeconds(-20), now));
+        Assert.Equal("Just now", History.Ago(now.AddSeconds(5), now)); // the clock was set back
+        Assert.Equal("5m ago", History.Ago(now.AddMinutes(-5.5), now));
+        Assert.Contains("10", History.Ago(now.AddHours(-5), now));
+        Assert.Equal("Yesterday", History.Ago(now.AddHours(-20), now));
+        Assert.Equal("Jul 1", History.Ago(now.AddDays(-13), now));
+    });
 }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Net;
 using System.Text;
 
@@ -108,5 +109,21 @@ public static class Pump
     {
         for (var i = 0; i < seconds * 100 && !isDone(); i++) await Task.Delay(10);
         Assert.True(isDone(), what);
+    }
+}
+
+/// Files of the repository that tests use.
+internal static class Repository
+{
+    public static string Root([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
+
+    /// The real judge of plugins, or the test is skipped where it was not built yet.
+    public static void UsePaio()
+    {
+        var path = Environment.GetEnvironmentVariable("PAIO") ?? Path.Combine(Root(), OperatingSystem.IsWindows() ? @"windows\artifacts\paio\paio.exe" : "macos/.build/debug/paio");
+        Assert.SkipWhen(!File.Exists(path) && Environment.GetEnvironmentVariable("CI") is null, "paio is not built");
+        // Beside the test, as beside the app, so that `popagent` finds it too.
+        PluginReader.Program = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(path));
+        if (new FileInfo(PluginReader.Program) is not { Exists: true } copy || copy.Length != new FileInfo(path).Length) File.Copy(path, PluginReader.Program, true);
     }
 }

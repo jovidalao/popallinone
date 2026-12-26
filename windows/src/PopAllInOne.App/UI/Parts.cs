@@ -114,6 +114,29 @@ internal static class Parts
         return tip is null ? button : button.Tip(tip);
     }
 
+    /// One of several values, in a list that drops down.
+    public static ComboBox Choice<T>(string name, IEnumerable<(T Value, string Title)> choices, T now, Action<T> changed)
+    {
+        var box = new ComboBox { FontSize = 13, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
+        foreach (var (value, title) in choices)
+        {
+            box.Items.Add(new ComboBoxItem { Content = title, Tag = value });
+            if (Equals(value, now)) box.SelectedIndex = box.Items.Count - 1;
+        }
+        AutomationProperties.SetName(box, name);
+        box.SelectionChanged += (_, _) => { if (box.SelectedItem is ComboBoxItem { Tag: T value }) changed(value); };
+        return box;
+    }
+
+    /// A field that shows only dots.
+    public static PasswordBox Secret(string name, string now, Action<string> changed)
+    {
+        var box = new PasswordBox { Password = now, FontSize = 13, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(box, name);
+        box.PasswordChanged += (_, _) => changed(box.Password);
+        return box;
+    }
+
     /// A small label with a dot in a color that says how much to trust something.
     public static Border Pill(string text, string color)
     {

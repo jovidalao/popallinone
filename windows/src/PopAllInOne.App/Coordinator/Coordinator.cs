@@ -35,6 +35,8 @@ internal sealed partial class Coordinator : IDisposable
         writer = new(clipboard, automation, reader);
         delivery = new(clipboard, automation);
         Shortcuts = new(input);
+        Reviews = new(plugins, store);
+        ConnectPlugins();
     }
 
     public Settings Settings => Store.Current;

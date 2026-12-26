@@ -5,17 +5,8 @@ namespace PopAllInOne.Tests;
 
 public class PluginTests
 {
-    internal static string Root([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
-
-    /// The real judge of plugins, or the test is skipped where it was not built yet.
-    internal static void UsePaio()
-    {
-        var path = Environment.GetEnvironmentVariable("PAIO") ?? Path.Combine(Root(), OperatingSystem.IsWindows() ? @"windows\artifacts\paio\paio.exe" : "macos/.build/debug/paio");
-        Assert.SkipWhen(!File.Exists(path) && Environment.GetEnvironmentVariable("CI") is null, "paio is not built");
-        // Beside the test, as beside the app, so that `popagent` finds it too.
-        PluginReader.Program = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(path));
-        if (new FileInfo(PluginReader.Program) is not { Exists: true } copy || copy.Length != new FileInfo(path).Length) File.Copy(path, PluginReader.Program, true);
-    }
+    internal static string Root() => Repository.Root();
+    internal static void UsePaio() => Repository.UsePaio();
 
     internal static async Task<Plugin> Read(string source)
     {
@@ -374,5 +365,82 @@ public class PluginTests
         Assert.Equal((null, null), list.NoticeFor(Installed("mine", "1.0.0")));
         box.Reply("", HttpStatusCode.BadGateway);
         Assert.Null(await PluginDirectory.List());
+    }
+
+    // MARK: The review before an installation
+
+    private static (PluginReviews Reviews, PluginStore Plugins, SettingsStore Settings, List<string> Said) Desk()
+    {
+        var (plugins, settings, said) = (new PluginStore(), new SettingsStore(), new List<string>());
+        var reviews = new PluginReviews(plugins, settings);
+        reviews.Said += (text, isGood) => said.Add((isGood ? "" : "! ") + text);
+        return (reviews, plugins, settings, said);
+    }
+
+    private static string Link(string name, string url = "https://example.com/?q={text}", string more = "") => $"paio 1\nname: {name}\n{more}\n--- open\n{url}";
+
+    [Fact]
+    public async Task ReviewsComeOneAfterTheOtherAndNothingGetsAroundThem()
+    {
+        UsePaio();
+        using var box = new Sandbox();
+        var (reviews, plugins, settings, said) = Desk();
+        await plugins.Load();
+        List<(string, bool)> decided = [];
+        reviews.Add(await Read(Link("One")), new PluginOrigin.Selection(), decided: isIn => decided.Add(("one", isIn)));
+        reviews.Add(await Read(Link("Two")), new PluginOrigin.Workshop(), decided: isIn => decided.Add(("two", isIn)));
+        Assert.Equal("One", reviews.Current!.Plugin.Name); // the second waits, and does not take its place
+        Assert.Empty(plugins.All);
+        reviews.Decline();
+        Assert.Equal([("one", false)], decided);
+        Assert.Equal("Two", reviews.Current!.Plugin.Name);
+        settings.Change(s => s.DisabledActionIDs = [reviews.Current.Plugin.ActionId]);
+        await reviews.Install();
+        Assert.Equal([("one", false), ("two", true)], decided);
+        Assert.Null(reviews.Current);
+        Assert.Equal(["Two"], plugins.All.Select(p => p.Name));
+        Assert.Empty(settings.Current.DisabledActionIDs); // a new one is on
+
+        // The same again is no news, and asks nothing.
+        reviews.Add(await Read(Link("Two")), new PluginOrigin.Directory(), decided: isIn => decided.Add(("again", isIn)));
+        Assert.Null(reviews.Current);
+        Assert.Equal(("again", false), decided[^1]);
+
+        // Several from a backup: the user hears what became of all of them.
+        reviews.AddAll([await Read(Link("Three")), await Read(Link("Four"))], 2, new PluginOrigin.BackupFile());
+        await reviews.Install();
+        reviews.Decline();
+        Assert.Contains("1", said[^1]);
+        Assert.Contains("2", said[^1]);
+        Assert.Equal(4, said.Count); // two installed, one unchanged, and the summary
+    }
+
+    [Fact]
+    public async Task AnUpdateShowsWhatChangesAndWhatItGains()
+    {
+        UsePaio();
+        using var box = new Sandbox();
+        var (reviews, plugins, _, _) = Desk();
+        await plugins.Load();
+        const string first = "paio 1\nname: Count\n--- javascript\nconsole.log(1)";
+        reviews.Add(await Read(first), new PluginOrigin.Directory());
+        Assert.False(reviews.Current!.IsNews(reviews.Current.Plugin.Capabilities[0])); // everything is new, so nothing is marked
+        await reviews.Install();
+        reviews.Add(await Read("paio 1\nname: Count\npermissions: page\n--- javascript\nconsole.log(1)\nconsole.log(2)"), new PluginOrigin.Directory());
+        var review = reviews.Current!;
+        Assert.Equal([2, 5], review.NewLines.Order());
+        Assert.Contains(review.Plugin.Capabilities, review.IsNews);
+        Assert.Contains("Count", review.ReplacingNote);
+        Assert.False(review.KeepsUserData);
+    }
+
+    [Fact]
+    public void OnlyChangedLinesAreMarked()
+    {
+        var (added, lost) = PluginReviews.Difference("a\nb\nc\n--- signature AAA", "a\nB\nc\nd\n--- signature BBB");
+        Assert.Equal([1, 3], added.Order());
+        Assert.Equal(1, lost);
+        var huge = new string('\n', 60_000);
+        Assert.Equal(60_001, PluginReviews.Difference("x" + huge + "x", "y" + huge + "y").Added.Count);
     }
 }
