@@ -28,12 +28,16 @@ internal sealed partial class Coordinator
 
     // MARK: From a button to a question
 
-    private void RunOperation(PromptAction operation, Capture capture) => Ui.Go(async () =>
+    private void RunOperation(PromptAction operation, Capture capture)
     {
-        var channels = await ChannelsFor(capture);
-        if (AiMenu.Rewrites.Contains(operation.Id) && RewriterFor(capture, channels) is { } rewriter) { RewriteInPlace(operation, capture, rewriter); return; }
-        if (await PickAi(channels) is { } channel) await StartAi(operation, capture, channel, channels);
-    });
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
+        Ui.Go(async () =>
+        {
+            var channels = await ChannelsFor(capture);
+            if (AiMenu.Rewrites.Contains(operation.Id) && RewriterFor(capture, channels) is { } rewriter) { RewriteInPlace(operation, capture, rewriter); return; }
+            if (await PickAi(channels) is { } channel) await StartAi(operation, capture, channel, channels);
+        });
+    }
 
     /// The default AI. Without one the user learns why, and gets to the page where that can be changed.
     private Task<AiChannel?> PickAi(IReadOnlyList<AiChannel> channels)
@@ -54,24 +58,32 @@ internal sealed partial class Coordinator
     }
 
     /// An AI from the list, with nothing said yet about what it should do.
-    private void SendTo(AiChannel channel, Capture capture) => Ui.Go(async () =>
+    private void SendTo(AiChannel channel, Capture capture)
     {
-        var channels = await ChannelsFor(capture);
-        if (Settings.SendsToAIDirectly) await StartAi(MainOperation(capture), capture, channel, channels);
-        else ShowQuestion(capture, new("", null, await OfferedActions(capture, channels), channel, channels, capture));
-    });
-
-    private void Ask(Capture capture, string draft = "") => Ui.Go(async () =>
-    {
-        var channels = await ChannelsFor(capture);
-        if (channels.ForQuestion(Settings, Remembered.Get(AskedKey)) is not { } channel)
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
+        Ui.Go(async () =>
         {
-            Toast.Show(L("No AI yet: install an AI app such as Claude or ChatGPT, or connect one in Settings", "还没有可用的 AI：装一个 AI 应用（如豆包、ChatGPT、Claude），或在设置里连接"), Toast.Kind.Info, 3.4, "sparkles");
-            OpenSettings(SettingsPage.Services, ServicePage.Ai);
-            return;
-        }
-        ShowQuestion(capture, new(draft, null, await OfferedActions(capture, channels), channel, channels, capture));
-    });
+            var channels = await ChannelsFor(capture);
+            if (Settings.SendsToAIDirectly) await StartAi(MainOperation(capture), capture, channel, channels);
+            else ShowQuestion(capture, new("", null, await OfferedActions(capture, channels), channel, channels, capture));
+        });
+    }
+
+    private void Ask(Capture capture, string draft = "")
+    {
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
+        Ui.Go(async () =>
+        {
+            var channels = await ChannelsFor(capture);
+            if (channels.ForQuestion(Settings, Remembered.Get(AskedKey)) is not { } channel)
+            {
+                Toast.Show(L("No AI yet: install an AI app such as Claude or ChatGPT, or connect one in Settings", "还没有可用的 AI：装一个 AI 应用（如豆包、ChatGPT、Claude），或在设置里连接"), Toast.Kind.Info, 3.4, "sparkles");
+                OpenSettings(SettingsPage.Services, ServicePage.Ai);
+                return;
+            }
+            ShowQuestion(capture, new(draft, null, await OfferedActions(capture, channels), channel, channels, capture));
+        });
+    }
 
     private async Task<IReadOnlyList<PromptAction>> OfferedActions(Capture capture, IReadOnlyList<AiChannel> channels)
     {
@@ -116,6 +128,7 @@ internal sealed partial class Coordinator
     /// `question`: what the user typed, to show above the answer. `submits`: false only fills in the box of an AI app, for the user to go on there.
     private void Execute(AiChannel channel, Capture capture, string template, string? title = null, string? question = null, bool submits = true, bool isReviewed = false)
     {
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         if (!isReviewed) { ReviewSecrets(capture, channel.Title, channel.Subtitle, (safe, _) => Execute(channel, safe, template, title, question, submits, true)); return; }
         if (channel.Plugin is { } asked && Plugins.Missing(asked) is not null) { WithOptions(asked, () => Execute(channel, capture, template, title, question, submits, true)); return; }
         var prompt = PromptFor(capture, template);

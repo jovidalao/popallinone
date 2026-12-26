@@ -80,7 +80,8 @@ internal readonly record struct AppWindow(HWND Handle)
         {
             var id = ProcessId;
             if (id == 0) return null;
-            if (Of(id) is not { Id: "applicationframehost.exe" } app) return Of(id);
+            var app = Of(id);
+            if (app is not { Id: "applicationframehost.exe" }) return app;
             // A Store app draws in a window of its own inside this frame.
             RunningApp? inner = null;
             PInvoke.EnumChildWindows(Handle, (child, _) =>

@@ -38,6 +38,8 @@ internal sealed class ServiceEditor : FramedWindow
                 if (value is SearchEngine { IsApi: false, Problem: { } why }) { problem.Text = why; return; }
                 if (value is CustomAiApp a && (a.WebURL.Length > 0 ? !Http.IsAddress(a.WebURL) : a.BundleID.Length == 0))
                 { problem.Text = L("Choose an app or enter its website.", "请选择应用或填写网址。"); return; }
+                if (value is CustomAiApp { BundleID: var target } && (target.StartsWith(@"\\") || target.StartsWith("//")))
+                { problem.Text = L("Enter a local program path or Start Menu name, not a network share.", "请填写本地程序路径或开始菜单名称，不支持网络共享路径。"); return; }
                 if (secretId is not null && password is not null)
                 {
                     if (password.Password.Length > 0)

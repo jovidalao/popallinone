@@ -24,9 +24,18 @@ internal sealed class InputThread : IDisposable
     public long LastAction { get; private set; }
     /// An app wants the text that `ClipboardStore.Offer` promised. The argument is the format.
     public event Action<uint>? ClipboardWanted;
-    /// The last normal external window the user focused, remembered so clicking the taskbar tray icon still knows which app was active.
-    private volatile nint lastExternalWindow;
-    public RunningApp? LastExternalApp => lastExternalWindow != 0 && new AppWindow((HWND)lastExternalWindow) is { Exists: true, IsOurs: false } w ? w.App : null;
+    /// Recent external foreground windows, remembered with zero disk or process I/O on the hook thread so clicking the taskbar tray icon still knows which app was active.
+    private volatile nint lastExternalWindow, previousExternalWindow;
+    public RunningApp? LastExternalApp
+    {
+        get
+        {
+            foreach (var handle in new[] { lastExternalWindow, previousExternalWindow })
+                if (handle != 0 && new AppWindow((HWND)handle) is { Exists: true, IsOurs: false, App: { } app } && !IsShellApp(app.Id))
+                    return app;
+            return null;
+        }
+    }
 
     private readonly Thread thread;
     private readonly TaskCompletionSource started = new();
@@ -111,8 +120,11 @@ internal sealed class InputThread : IDisposable
     private void RememberExternal(AppWindow window)
     {
         if (window.Handle == default || window.IsOurs || !window.Exists) return;
-        if (window.Class is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "Progman" or "WorkerW") return;
-        if (window.App is { } app && !IsShellApp(app.Id)) lastExternalWindow = window.Handle;
+        if (window.Class is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland" or "Windows.UI.Core.CoreWindow" or "Progman" or "WorkerW") return;
+        var handle = (nint)window.Handle;
+        if (handle == lastExternalWindow) return;
+        previousExternalWindow = lastExternalWindow;
+        lastExternalWindow = handle;
     }
 
     private void Rehook()

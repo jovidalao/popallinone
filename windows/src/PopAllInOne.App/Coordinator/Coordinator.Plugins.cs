@@ -108,6 +108,7 @@ internal sealed partial class Coordinator
     /// Runs a script for its result. It goes on after the bar is gone, so it always has something on the screen that stops it.
     private async Task RunScript(Plugin plugin, Capture capture, PluginInputs inputs)
     {
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         if (scripts.TryGetValue(plugin.Id, out var running) && running.Session.IsStreaming) // a double click must not do everything twice
         {
             Toast.Show(L($"\"{plugin.Name}\" is still running", $"「{plugin.Name}」还在运行"), Toast.Kind.Info, icon: "hourglass");

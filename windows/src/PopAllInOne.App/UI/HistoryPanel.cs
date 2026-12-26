@@ -171,7 +171,7 @@ internal sealed class HistoryPanel : Floating
         var ways = Ui.Row(6, Small("external-link", L("Open", "打开"), () => Open(item)), Small("copy", L("Copy", "复制"), () => Copy([item])),
             OnlyIcon(isPinned ? "pin-off" : "pin", isPinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), () => history.SetPinned([item.Id], !isPinned)),
             card.Link is null ? null : Small("link-2", L("Open Link", "打开链接"), () => OpenLink(item)),
-            OnlyIcon("bookmark-plus", L("Save to Notes", "收藏到笔记"), () => actions.SaveToNote([item])),
+            OnlyIcon("bookmark-plus", L("Save to Notes", "收藏到笔记"), () => SaveToNote([item])),
             path is null ? null : OnlyIcon("picture-in-picture", L("Float on Desktop", "钉在桌面"), () => PinToDesktop(item)));
         var foot = Ui.Column(10,
             item.QrCode is { Length: > 0 } code ? Ui.Row(6, Ui.Icon("qr-code", 14, Theme.Secondary), Readable(code, 12, Theme.Text, 380).With(t => t.FontFamily = Ui.Mono)) : null,
@@ -259,7 +259,7 @@ internal sealed class HistoryPanel : Floating
         var all = Ui.Button(L("Select All", "全选"), () => Edit(() => list.Checked.UnionWith(list.Visible.Select(i => i.Id)))).With(b => (b.Height, b.Padding, b.FontSize) = (26, new(9, 0, 9, 0), 12));
         all.IsEnabled = !list.Visible.All(i => list.Checked.Contains(i.Id));
         return Ui.Spread(6, Ui.Row(8, Ui.Label(L($"{chosen.Count} selected", $"已选 {chosen.Count} 项"), 12, null, true, false), all),
-            Small("copy", L("Merge & Copy", "合并复制"), () => Copy(chosen)), Small("bookmark-plus", L("Save to Notes", "收藏到笔记"), () => actions.SaveToNote(chosen)),
+            Small("copy", L("Merge & Copy", "合并复制"), () => Copy(chosen)), Small("bookmark-plus", L("Save to Notes", "收藏到笔记"), () => SaveToNote(chosen)),
             Small(isPinned ? "pin-off" : "pin", isPinned ? L("Unpin", "取消置顶") : L("Pin", "置顶"), () => history.SetPinned(chosen.Select(i => i.Id), !isPinned)), delete,
             Ui.Button(L("Cancel", "取消"), () => Edit(list.Checked.Clear)).With(b => (b.Height, b.Padding, b.FontSize) = (26, new(9, 0, 9, 0), 12))).Pad(12, 0, 12, 0);
     }
@@ -293,6 +293,12 @@ internal sealed class HistoryPanel : Floating
         if (IsLocked([item])) return;
         Leave();
         actions.PinToDesktop(item);
+    }
+
+    private void SaveToNote(IReadOnlyList<Capture> items)
+    {
+        if (items.Count == 0 || IsLocked(items)) return;
+        actions.SaveToNote(items);
     }
 
     /// Several become one: texts are joined. Without a text among them, the pictures are copied as files.
@@ -370,7 +376,7 @@ internal sealed class HistoryPanel : Floating
             new(isPinned ? L("Unpin", "取消置顶") : L("Pin (Never Expires)", "置顶（不会过期）"), isPinned ? "pin-off" : "pin", () => history.SetPinned([item.Id], !isPinned))
         ];
         if (history.CardOf(item).Link is not null) entries.Add(new(L("Open Link in Browser", "在浏览器打开链接"), "link-2", () => OpenLink(item)));
-        entries.Add(new(L("Save to Notes", "收藏到笔记"), "bookmark-plus", () => actions.SaveToNote([item])));
+        entries.Add(new(L("Save to Notes", "收藏到笔记"), "bookmark-plus", () => SaveToNote([item])));
         if (path is not null)
             entries.AddRange([MenuEntry.Separator, new(L("Float on Desktop", "钉在桌面"), "picture-in-picture", () => PinToDesktop(item)),
                 CaptureFiles.IsEncrypted(path) ? new(L("Export Screenshot…", "导出截图…"), "download", () => Export(item)) : new(L("Show Screenshot in File Explorer", "在文件资源管理器中显示截图"), "folder-open", () => Export(item))]);
@@ -405,7 +411,7 @@ internal sealed class HistoryPanel : Floating
             case (Key.A, ModifierKeys.Control) when !reads: Edit(() => list.Checked.UnionWith(list.Visible.Select(i => i.Id))); return true;
             case (Key.P, ModifierKeys.Control): history.SetPinned(targets.Select(i => i.Id), !targets.All(i => history.IsPinned(i.Id))); return true;
             case (Key.R, ModifierKeys.Control): if (list.Focused is { } linked) OpenLink(linked); return true;
-            case (Key.S, ModifierKeys.Control): actions.SaveToNote(targets); return true;
+            case (Key.S, ModifierKeys.Control): SaveToNote(targets); return true;
             case (Key.F, ModifierKeys.Control): field.Focus(); field.SelectAll(); return true;
             case (Key.O, ModifierKeys.Control): if (list.Focused is { } item) Open(item); return true;
             case (Key.W, ModifierKeys.Control): Leave(); return true;

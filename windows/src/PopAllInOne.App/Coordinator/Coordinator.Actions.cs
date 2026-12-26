@@ -202,6 +202,7 @@ internal sealed partial class Coordinator
 
     private async Task SaveToNote(NoteTarget target, Capture capture)
     {
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         if (!target.IsEnabled)
         {
             Toast.Show(L("All note targets are disabled. Enable one in Settings › AI & Services › Notes.", "所有笔记工具都已关闭，请在「设置 › AI 与服务 › 笔记同步」里打开一个"), Toast.Kind.Warning, 3.2, "notebook");
@@ -230,6 +231,7 @@ internal sealed partial class Coordinator
     /// One by one, in the order they were taken.
     public async Task SaveToNote(IReadOnlyList<Capture> items)
     {
+        if (items.Any(History.IsBeingRedacted)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         var target = Settings.ActiveNote;
         var (saved, problem) = (0, "");
         foreach (var item in items)

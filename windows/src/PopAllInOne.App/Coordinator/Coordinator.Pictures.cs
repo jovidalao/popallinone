@@ -259,7 +259,12 @@ internal sealed partial class Coordinator
         if (capture.ImagePath is not { } path) return;
         if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction first.", "请先完成或取消打码编辑。")); return; }
         if ((card?.Picture ?? Load(path)) is not { } picture) { Toast.Warn(Pictures.Unreadable); return; }
-        var pin = new PinnedPicture(path, picture, card?.Frame.Location, file => Desktop.CopyPicture(CaptureFiles.Read(file)));
+        var pin = new PinnedPicture(path, picture, card?.Frame.Location, file =>
+        {
+            if (History.RedactingPath == file) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
+            try { Desktop.CopyPicture(CaptureFiles.Read(file)); }
+            catch (Exception e) when (Pictures.IsUnreadable(e)) { Toast.Warn(Pictures.Unreadable); }
+        });
         History.Hold(path);
         pins.Add(pin);
         pin.Gone += () => { pins.Remove(pin); History.Release(pin.Path); };

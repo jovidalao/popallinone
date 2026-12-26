@@ -26,7 +26,8 @@ public sealed class SelectionInAppsTests
         Platform.Connect(stage.Clipboard); // this suite also runs in its own process, without the WPF app
         var isText = program == "notepad.exe";
         var marker = "PAIO-" + Guid.NewGuid().ToString("N")[..10];
-        var file = dir.File(marker + (isText ? ".txt" : ".html"));
+        // Keep the marker out of the HTML filename so Chromium's pre-load path title never satisfies the readiness wait early.
+        var file = dir.File(isText ? marker + ".txt" : "page.html");
         const string text = "PopAllInOne desktop selection";
         // Chromium can show its window and title before it will take input. Let the page report
         // readiness and real selections in its title, without supplying text to the selection reader.

@@ -237,12 +237,19 @@ public sealed class AppTests : IDisposable
         var editor = app.Opened<Annotator>();
         app.Until(() => app.It.OpenCard is null, "the card to go while its picture is edited");
         Assert.True(app.It.History.IsBeingRedacted(app.It.History.Find(capture.Id)!));
-        // While redaction is in progress, no other action may copy or pin the unredacted original.
+        // While redaction is in progress, no other action may copy, pin, save, or send the unredacted original.
         var lockedVersion = app.It.Clipboard.Version;
-        app.On(() => app.It.Perform(new ActionItem("builtin.copy_image", "Copy", "copy", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
-        app.On(() => app.It.Perform(new ActionItem("builtin.pin_image", "Pin", "pin", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
-        Assert.Equal(lockedVersion, app.It.Clipboard.Version);
-        Assert.Empty(app.On(() => app.It.Pins));
+        app.On(() => app.It.Store.Change(s => s.SendsToAIDirectly = true));
+        try
+        {
+            app.On(() => app.It.Perform(new ActionItem("builtin.copy_image", "Copy", "copy", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
+            app.On(() => app.It.Perform(new ActionItem("builtin.pin_image", "Pin", "pin", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
+            app.On(() => app.It.Perform(new ActionItem("builtin.ask_ai", "Ask AI", "sparkles", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
+            Assert.Equal(lockedVersion, app.It.Clipboard.Version);
+            Assert.Empty(app.On(() => app.It.Pins));
+            Assert.False(app.IsOpen<AnswerPanel>());
+        }
+        finally { app.On(() => app.It.Store.Change(s => s.SendsToAIDirectly = false)); }
         app.Click(editor, "tool.Arrow");
         var paper = app.PlaceOf(app.Find(editor, "paper"));
         Point At(double x, double y) => new((int)(paper.X + paper.Width * x), (int)(paper.Y + paper.Height * y));
