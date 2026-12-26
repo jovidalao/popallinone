@@ -10,3 +10,7 @@ updates:
   - package-ecosystem: docker-compose
     directory: /web
     schedule: { interval: monthly }
+  - package-ecosystem: nuget
+    directories: ["/windows/src/*", "/windows/tests/*"]
+    schedule: { interval: monthly }
+    groups: { windows: { patterns: ["*"] } }

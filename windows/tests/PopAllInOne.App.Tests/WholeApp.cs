@@ -118,10 +118,13 @@ public sealed class WholeApp : IDisposable
     }).Where(t => t.Length > 0)));
 
     /// By its id for tests, or by the name that a screen reader says.
+    private static FrameworkElement? VisibleControl(Window window, string name) =>
+        All(window).OfType<FrameworkElement>().FirstOrDefault(e => e.IsVisible && (AutomationProperties.GetAutomationId(e) == name || AutomationProperties.GetName(e) == name));
+
     internal FrameworkElement Find(Window window, string idOrName)
     {
         FrameworkElement? found = null;
-        Until(() => (found = All(window).OfType<FrameworkElement>().FirstOrDefault(e => e.IsVisible && (AutomationProperties.GetAutomationId(e) == idOrName || AutomationProperties.GetName(e) == idOrName))) is { ActualWidth: > 0 }, $"\"{idOrName}\" in {window.GetType().Name}");
+        Until(() => (found = VisibleControl(window, idOrName)) is { ActualWidth: > 0 }, $"\"{idOrName}\" in {window.GetType().Name}");
         return found!;
     }
 
@@ -131,7 +134,8 @@ public sealed class WholeApp : IDisposable
         var element = Find(window, idOrName);
         Until(() =>
         {
-            element = Find(window, idOrName);
+            if (VisibleControl(window, idOrName) is not { ActualWidth: > 0 } current) return false;
+            element = current;
             element.BringIntoView();
             window.UpdateLayout();
             return window.IsAncestorOf(element) && element.IsVisible && FrameOf(window).Contains(BarView.OnScreen(element).Middle());

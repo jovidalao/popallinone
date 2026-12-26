@@ -129,6 +129,21 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void AStaleSettingCannotTurnAnEncryptedFileIntoPlainText()
+    {
+        var first = Open();
+        first.Record(Read("private-token"));
+        first.Save();
+        var next = Open(encrypts: false);
+        Assert.True(next.IsEncrypted);
+        Assert.Equal("private-token", Assert.Single(next.Items).Text);
+        next.Save();
+        Assert.DoesNotContain("private-token", File.ReadAllText(Index));
+        next.Apply(HistoryRetention.OneWeek, 20, false);
+        Assert.Contains("private-token", File.ReadAllText(Index));
+    }
+
+    [Fact]
     public void WithoutTheKeyNothingIsWrittenOrLost()
     {
         var first = Open(HistoryRetention.Forever);
@@ -149,6 +164,8 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(Index));
         Assert.True(File.Exists(stray)); // the closed file may name it
         Assert.Throws<PopException>(() => second.Apply(HistoryRetention.Forever, 20, false));
+        Assert.Throws<PopException>(() => second.Apply(HistoryRetention.Session, 20, true));
+        Assert.Equal(before, File.ReadAllBytes(Index));
         var picture = second.SavePicture(Png);
         Assert.True(CaptureFiles.IsEncrypted(picture));
         Assert.Equal(Png, CaptureFiles.Read(picture));

@@ -46,8 +46,9 @@ internal sealed partial class Coordinator : IDisposable
     public async Task Start()
     {
         SystemEvents.SessionSwitch += OnSessionSwitch;
-        historyRules = (Settings.HistoryRetention, Settings.MaxHistoryItems, Settings.HistoryEncryptionEnabled);
         History.Load(Settings.HistoryRetention, Settings.MaxHistoryItems, Settings.HistoryEncryptionEnabled);
+        if (History.IsEncrypted && !Settings.HistoryEncryptionEnabled) Store.Change(s => s.HistoryEncryptionEnabled = true);
+        historyRules = (Settings.HistoryRetention, Settings.MaxHistoryItems, Settings.HistoryEncryptionEnabled);
         if (Store.RecoveryNote is { } note) Toast.Show(note, Toast.Kind.Warning, 8);
         Store.Changed += OnSettingsChanged;
         Store.HotKeysChanged += OnHotKeysChanged;
@@ -64,10 +65,10 @@ internal sealed partial class Coordinator : IDisposable
         Input.WatchesMouse = true;
         WatchDoubleCopy();
 
+        StartAgents();
         StartTray();
         try { await Plugins.Load(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Toast.Warn(e.Message); }
-        StartAgents();
         await Shortcuts.Register(Settings);
         Ui.Go(() => Updates.Check(true));
     }
@@ -98,8 +99,16 @@ internal sealed partial class Coordinator : IDisposable
         Theme.Follow(Settings.AppearancePreset);
         CheckRequests();
         if ((Settings.HistoryRetention, Settings.MaxHistoryItems, Settings.HistoryEncryptionEnabled) is var rules && rules == historyRules) return;
-        historyRules = rules;
-        History.Apply(rules.HistoryRetention, rules.MaxHistoryItems, rules.HistoryEncryptionEnabled);
+        try
+        {
+            History.Apply(rules.HistoryRetention, rules.MaxHistoryItems, rules.HistoryEncryptionEnabled);
+            historyRules = rules;
+        }
+        catch (PopException e)
+        {
+            Store.Change(s => (s.HistoryRetention, s.MaxHistoryItems, s.HistoryEncryptionEnabled) = historyRules);
+            Toast.Warn(e.Message);
+        }
     });
 
     /// Ctrl+C can only be noticed by looking at every key.

@@ -238,6 +238,25 @@ public class ActionTests
     }
 
     [Fact]
+    public async Task ClaudeReceivesPrivateTextThroughStandardInputOnly()
+    {
+        using var box = new Sandbox();
+        const string sh = """
+            case "$*" in *marker123*) exit 3;; esac
+            [ "$(cat)" = "marker123" ] || exit 4
+            echo '{"type":"result","result":"ok"}'
+            """;
+        const string cmd = """
+            echo %* | findstr marker123 >nul && exit /b 3
+            set /p input=
+            if not "%input%"=="marker123" exit /b 4
+            echo {"type":"result","result":"ok"}
+            """;
+        var tool = Tool(CliKind.Claude, box.Program("fake-claude", sh, cmd));
+        Assert.Equal(["ok"], await Check.All(CliRunner.Stream(tool, "marker123", null)));
+    }
+
+    [Fact]
     public async Task ClaudeAndCodexAreRead()
     {
         using var box = new Sandbox();

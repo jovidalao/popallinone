@@ -163,6 +163,17 @@ public class ServiceTests
     // MARK: Reading pictures
 
     [Fact]
+    public void OnlyRetiredDefaultsAtTheOriginalServiceChange()
+    {
+        var current = ApiProvider.Defaults.First(d => d.Id == "api.openai");
+        var old = current with { Model = "gpt-4.1-mini", SupportsVision = false };
+        Assert.Equal(current.Model, old.Renewed.Model);
+        Assert.Equal(current.SupportsVision, old.Renewed.SupportsVision);
+        Assert.Equal("gpt-4.1-mini", (old with { BaseURL = "https://gateway.example/v1" }).Renewed.Model);
+        Assert.Equal("custom", (old with { Model = "custom" }).Renewed.Model);
+    }
+
+    [Fact]
     public async Task BaiduTokensAreKeptAndRenewedOnce()
     {
         using var box = new Sandbox();

@@ -72,6 +72,7 @@ public sealed class History : IDisposable
     public int Revision { get; private set; }
     /// Encryption is on, but there is no key. The history stays in memory and is never written as it is.
     public bool IsBlocked { get; private set; }
+    public bool IsEncrypted { get { lock (gate) return isEncrypted; } }
     /// The picture that is being redacted. Nothing may take it out of the app meanwhile.
     public string? RedactingPath { get; set; }
 
@@ -105,7 +106,7 @@ public sealed class History : IDisposable
         {
             isRewrite = isEncrypted != this.isEncrypted;
             hasChanged = isRewrite || retention != this.retention || maxItems != this.maxItems;
-            if (isRewrite && isLocked) throw new PopException(L("Windows has not unlocked the key of your history, so its encryption cannot be changed now.", "系统暂时没有提供历史记录的密钥，现在不能更改加密设置"));
+            if (isLocked && (isRewrite || !retention.IsKeptOnDisk())) throw new PopException(L("History is locked. Its encryption and storage cannot be changed yet.", "历史记录已锁定，暂时无法更改加密和存储设置。"));
             (this.retention, this.maxItems, this.isEncrypted) = (retention, maxItems, isEncrypted);
         }
         if (!hasChanged) return;
@@ -125,6 +126,9 @@ public sealed class History : IDisposable
             var file = File.ReadAllBytes(FilePath);
             if (file.AsSpan().StartsWith(Header))
             {
+                // A stale settings file must never silently downgrade a previously encrypted index.
+                // The only opt-out is an explicit change through Apply while the index is unlocked.
+                isEncrypted = true;
                 if (Secrets.HistoryKey() is not { } key) { isLocked = IsBlocked = true; return; }
                 file = Sealed.Open(file, key, Header);
             }
@@ -135,7 +139,7 @@ public sealed class History : IDisposable
             // Another key, or a damaged disk. It is kept for whoever can still read it.
             File.Move(FilePath, Path.Combine(folder, $"history.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}.dat"), true);
         }
-        catch (IOException) { isLocked = IsBlocked = true; return; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { isEncrypted = true; isLocked = IsBlocked = true; return; }
         (isLocked, IsBlocked) = (false, false);
         // What was captured while the file was closed is newer than all of it.
         var known = items.Select(i => i.Id).ToHashSet();
@@ -254,11 +258,13 @@ public sealed class History : IDisposable
         lock (gate) files = [.. items.SelectMany(i => new[] { i.ImagePath, i.FallbackImagePath }).OfType<string>().Distinct()];
         foreach (var path in files)
         {
-            var key = PictureKey;
             // The gate keeps a deletion from coming between reading and writing.
             lock (gate)
+            {
+                var key = PictureKey;
                 try { if (File.Exists(path) && CaptureFiles.IsEncrypted(path) != key is not null) CaptureFiles.Write(path, CaptureFiles.Read(path), key); }
                 catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException) { }
+            }
         }
     }
 

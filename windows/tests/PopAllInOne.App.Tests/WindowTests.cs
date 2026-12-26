@@ -65,12 +65,14 @@ public sealed class WindowTests : IDisposable
             app.It.ShowHistory();
         });
         var panel = app.Opened<HistoryPanel>();
+        app.Until(() => panel.IsActive && panel.IsKeyboardFocusWithin, "history to accept keyboard input");
         Hand.Press(KeyModifiers.Control, VK_A);
-        Thread.Sleep(200);
+        app.Until(() => app.TextIn(panel).Contains("4 selected"), "all four checked rows");
         WholeApp.Shoot("history-batch", app.On(() => panel.Frame));
         Hand.Press(0, VK_DELETE);
-        Thread.Sleep(200);
+        app.Until(() => app.TextIn(panel).Contains("Confirm Delete (4)"), "confirmation for exactly four rows");
         Assert.Equal(4, app.On(() => app.It.History.Items.Count));
+        Assert.True(app.On(() => panel.IsActive));
         Hand.Press(0, VK_DELETE);
         app.Until(() => app.It.History.Items.Count == 0, "the items to go");
         WholeApp.Shoot("history-empty", app.On(() => panel.Frame));

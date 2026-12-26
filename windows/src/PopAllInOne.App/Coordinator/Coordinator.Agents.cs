@@ -15,6 +15,7 @@ internal sealed partial class Coordinator : IAgentHost
     {
         Agents = new(Store, History, Plugins, this);
         Agents.Start();
+        if (AppInfo.IsRelease) AgentSetup.OfUser.RefreshIfInstalled();
     }
 
     private void CheckRequests()
@@ -49,8 +50,17 @@ internal sealed partial class Coordinator : IAgentHost
         };
         request.Send = id =>
         {
-            if (Settings.Allows(AgentCapability.RequestCapture) && History.Find(id) is { } item && !History.IsBeingRedacted(item))
-                request.Result.TrySetResult(item);
+            if (History.Find(id) is not { } item || !Settings.Allows(AgentCapability.RequestCapture))
+            {
+                request.Leave();
+                return;
+            }
+            if (History.IsBeingRedacted(item) || (OpenCard?.Capture.Id != id && OpenBar?.Model.Capture.Id != id))
+            {
+                Toast.Warn(L("Show the capture and finish editing before sending.", "请先显示这条内容并结束编辑，再发送。"));
+                return;
+            }
+            if (request.Result.TrySetResult(item)) Toast.Show(L("Sent to the requesting agent", "已发送给请求的 AI 助手"));
             request.Leave();
         };
         try

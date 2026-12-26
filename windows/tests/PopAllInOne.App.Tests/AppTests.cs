@@ -57,10 +57,15 @@ public sealed class AppTests : IDisposable
     [Fact]
     public void TheBarGoesWhenTheUserGoesOn()
     {
-        SelectQuickBrown();
+        var first = SelectQuickBrown();
+        var source = AppWindow.Front;
+        Assert.Equal(Other.ProcessId, source.ProcessId);
         Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenBar is null, "the bar to go after a key");
-        Target.Until(() => AppWindow.Front.ProcessId == Other.ProcessId && !Floating.IsAt(Other.At("editor", 4)), "the source editor to receive the next drag");
+        app.Until(() => !first.IsVisible, "the first bar to finish fading");
+        Assert.False(AppWindow.Front.IsOurs);
+        if (!source.IsFront) source.Activate(); // the CI desktop sometimes brings the runner console forward
+        Target.Until(() => source.IsFront && AppWindow.At(Other.At("editor", 4)).ProcessId == Other.ProcessId, "the editor to own the next drag");
         SelectQuickBrown();
         Mouse.Click(Other.At("editor", 2, 1));
         app.Until(() => app.It.OpenBar is null, "the bar to go after a click");
@@ -282,6 +287,32 @@ public sealed class AppTests : IDisposable
     }
 
     [Fact]
+    public async Task AnAgentGetsNothingUntilTheUserHasSelectedAndSent()
+    {
+        _ = Other;
+        try
+        {
+            app.On(() => app.It.Store.Change(s => { s.AgentAccessEnabled = true; s.AgentCapabilities = [AgentCapability.RequestCapture.Raw()]; }));
+            var pending = ((IAgentHost)app.It).Capture("local test", "Select the example", BrushMode.Screenshot, TimeSpan.FromSeconds(45));
+            var request = app.Opened<AgentCapture>();
+            Assert.False(app.It.IsBrushing);
+            app.Click(request, "Select Area");
+            app.Opened<BrushOverlay>();
+            var middle = Other["editor"].Middle();
+            Mouse.Drag(new(middle.X - 90, middle.Y - 50), new(middle.X + 90, middle.Y + 50));
+            var card = app.Opened<PictureCard>();
+            app.Until(() => request.IsVisible && request.Offered == card.Capture.Id, "a capture to review");
+            Assert.False(pending.IsCompleted);
+            WholeApp.Shoot("agent-capture");
+            var id = app.On(() => card.Capture.Id);
+            app.Click(request, "Send");
+            Assert.Equal(id, (await pending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Id);
+            app.Until(() => !app.It.IsBrushing, "the requested brush to close");
+        }
+        finally { app.On(() => app.It.Store.Change(s => { s.AgentAccessEnabled = false; s.AgentCapabilities = new Settings().AgentCapabilities; })); }
+    }
+
+    [Fact]
     public void ALoopTakesAPictureThatCanStillBeMoved()
     {
         _ = Other;
@@ -314,6 +345,20 @@ public class PlatformTests
 {
     private static readonly Lazy<bool> Connected = new(() => { Platform.Connect(new(new InputThread())); return true; });
     public PlatformTests() => Assert.True(Connected.Value);
+
+    [Fact]
+    public void ATransparentPictureIsReducedOnWhiteOnlyWhenNecessary()
+    {
+        var png = new Pixels(800, 400).EncodePng();
+        var original = AiImage.ForUpload(png, null);
+        Assert.Same(png, original.Data);
+        Assert.Equal("image/png", original.Type);
+        var small = AiImage.ForUpload(png, 200);
+        Assert.Equal("image/jpeg", small.Type);
+        var picture = Pixels.Decode(small.Data);
+        Assert.Equal(new Size(200, 100), picture.Bounds.Size);
+        Assert.All(picture.Data.Take(4), b => Assert.True(b >= 250));
+    }
 
     [Fact]
     public void WindowsKnowsWordsAndBothKindsOfChinese()

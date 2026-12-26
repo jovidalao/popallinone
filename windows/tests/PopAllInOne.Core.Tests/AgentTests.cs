@@ -94,6 +94,19 @@ public sealed class AgentTests : IDisposable
     }
 
     [Fact]
+    public async Task EndingAccessWhileTheQuestionIsOpenInvalidatesTheAnswer()
+    {
+        Text("private history");
+        Open(AgentCapability.HistoryText);
+        var request = Call("history_search");
+        access.StopSharingHistory();
+        var result = await request;
+        Assert.True(result.IsError);
+        Assert.DoesNotContain("private history", result.Text);
+        Assert.Null(access.HistoryAllowedUntil);
+    }
+
+    [Fact]
     public async Task TextAndPicturesHaveSeparateSwitches()
     {
         var (text, image) = (Text("季度预算"), Picture());
