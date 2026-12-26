@@ -34,7 +34,6 @@ public sealed class WholeApp : IDisposable
         }
         thread = new(() =>
         {
-            Application.ResourceAssembly = typeof(App).Assembly;
             app = new();
             app.InitializeComponent();
             app.Run();

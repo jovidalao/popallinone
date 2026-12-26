@@ -107,6 +107,14 @@ internal sealed class ClipboardStore
         return Write(formats);
     }
 
+    /// Files, as the file explorer copies them: a header that says where the names begin and that they are Unicode, then the names, each ended by a zero, and one more zero.
+    public bool WriteFiles(IEnumerable<string> paths)
+    {
+        var header = new byte[20];
+        (header[0], header[16]) = (20, 1);
+        return Write([((uint)CF_HDROP, [.. header, .. Encoding.Unicode.GetBytes(string.Concat(paths.Select(p => p + '\0')) + '\0')])]);
+    }
+
     /// Text for one paste. `wasRead` gets the process that fetched it, or 0 when that is not known. History and clipboard managers are asked to leave it alone.
     public bool Offer(string text, Action<int> wasRead)
     {

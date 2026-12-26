@@ -460,6 +460,20 @@ public sealed class History : IDisposable
     private static Uri? LinkIn(string? text) => text is { Length: < 2048 } && text.Trim() is var link && !link.Contains('\n') && Uri.TryCreate(link, UriKind.Absolute, out var uri)
         && (uri.Scheme is "http" or "https" && uri.Host.Length > 0 || uri.Scheme == "mailto") ? uri : null;
 
+    /// "5m ago", the time for today, else the day.
+    public static string Ago(DateTimeOffset then, DateTimeOffset? now = null)
+    {
+        var (when, today) = (then.ToLocalTime(), (now ?? DateTimeOffset.Now).ToLocalTime());
+        return (today - when) switch
+        {
+            { TotalSeconds: < 60 } => L("Just now", "刚刚"),
+            { TotalMinutes: < 60 and var minutes } => L($"{(int)minutes}m ago", $"{(int)minutes} 分钟前"),
+            _ when when.Date == today.Date => when.ToString("t", Culture),
+            _ when when.Date == today.Date.AddDays(-1) => L("Yesterday", "昨天"),
+            _ => when.ToString(L("MMM d", "M月d日"), Culture)
+        };
+    }
+
     /// Small letters without accents, for comparing.
     public static string Fold(string text)
     {
@@ -543,6 +557,10 @@ public sealed class HistoryList(History history)
         if (extends) Checked.UnionWith([Focus ?? Visible[0].Id, next]);
         Focus = next;
     }
+
+    /// Where the window opens: with the first row right under the pointer, where the eyes already are, and all of it on the screen. In pixels.
+    public static Rectangle Frame(Point pointer, Size size, Rectangle area, double scale) =>
+        Rectangle.Round(BarPlacement.Into(new(pointer.X - (int)((BarPlacement.Margin + 150) * scale), pointer.Y - (int)((BarPlacement.Margin + 78) * scale), size.Width, size.Height), area));
 
     /// All rows between two, whichever is above.
     internal static IEnumerable<Guid> Range(Guid a, Guid b, List<Guid> ids) => (ids.IndexOf(a), ids.IndexOf(b)) is ( >= 0 and var i, >= 0 and var j) ? ids[Math.Min(i, j)..(Math.Max(i, j) + 1)] : [b];
