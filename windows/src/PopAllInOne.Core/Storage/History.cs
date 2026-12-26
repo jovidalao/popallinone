@@ -430,15 +430,15 @@ public sealed class History : IDisposable
     };
 
     /// The first line of a screenshot with at least two letters or digits. "Screenshot" on every row would tell nothing apart.
-    internal static string? Heading(string? imageText) => TextTransformations.Lines(Bar.Head(imageText, 600)).Select(l => l.Trim()).FirstOrDefault(l => l.Count(char.IsLetterOrDigit) >= 2) is { } line ? Bar.Head(line, 80) : null;
+    internal static string? Heading(string? imageText) => TextTransformations.Lines(TextTransformations.Head(imageText, 600)).Select(l => l.Trim()).FirstOrDefault(l => l.Count(char.IsLetterOrDigit) >= 2) is { } line ? TextTransformations.Head(line, 80) : null;
 
     private static Card Describe(Capture item, string? imageText)
     {
         var isImage = item.Kind == PayloadKind.Image;
         var heading = isImage ? Heading(imageText) : null;
-        var head = Bar.Head(item.Text, 1600);
-        var title = heading ?? (isImage ? item.Summary : Bar.Head(string.Join(' ', Bar.Head(head, 600).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 160) is { Length: > 0 } line ? line : L("Empty", "空内容"));
-        var longTitle = isImage ? title : Bar.Head(string.Join('\n', TextTransformations.Lines(head).Select(l => l.Trim()).Where(l => l.Length > 0).Take(12)), 600) is { Length: > 0 } lines ? lines : title;
+        var head = TextTransformations.Head(item.Text, 1600);
+        var title = heading ?? (isImage ? item.Summary : TextTransformations.Head(string.Join(' ', TextTransformations.Head(head, 600).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), 160) is { Length: > 0 } line ? line : L("Empty", "空内容"));
+        var longTitle = isImage ? title : TextTransformations.Head(string.Join('\n', TextTransformations.Lines(head).Select(l => l.Trim()).Where(l => l.Length > 0).Take(12)), 600) is { Length: > 0 } lines ? lines : title;
         var details = new[]
         {
             isImage && heading is null ? null : KindLabel(item), item.AppName, !isImage && item.Text is { } text ? L($"{new StringInfo(text).LengthInTextElements} chars", $"{new StringInfo(text).LengthInTextElements} 字") : null,
@@ -508,7 +508,7 @@ public sealed class HistoryList(History history)
         var words = History.Fold(Query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0 || item.Kind != PayloadKind.Image || history.ImageText(item.Id) is not { } text) return null;
         var lines = TextTransformations.Lines(text).Select(l => l.Trim()).ToList();
-        return (lines.Find(l => words.All(History.Fold(l).Contains)) ?? lines.Find(l => words.Any(History.Fold(l).Contains))) is { } line ? Bar.Head(line, 80) : null;
+        return (lines.Find(l => words.All(History.Fold(l).Contains)) ?? lines.Find(l => words.Any(History.Fold(l).Contains))) is { } line ? TextTransformations.Head(line, 80) : null;
     }
 
     /// 1, 2, 3… for the checked rows, in the order in which they are joined. Empty for fewer than two.

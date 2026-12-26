@@ -92,7 +92,7 @@ public static class Bar
                     if (pool.TryGetValue(id, out var pick)) Add(AiPickScore - i, pick with { IsContextual = true });
             }
 
-            if (!capture.IsEditable && !smart.IsCode && TextTransformations.LooksHardWrapped(Head(capture.Text, 4000))) Add(isReading ? 86 : 81, Special("join_lines_copy", L("Copy Joined Lines", "合并断行复制"), "text.justify.leading"));
+            if (!capture.IsEditable && !smart.IsCode && TextTransformations.LooksHardWrapped(TextTransformations.Head(capture.Text, 4000))) Add(isReading ? 86 : 81, Special("join_lines_copy", L("Copy Joined Lines", "合并断行复制"), "text.justify.leading"));
             if (smart.Word is not null) Promote(smart.IsForeign ? 85 : 83, "builtin.lookup");
             if (smart.IsForeign) Promote(84, "builtin.translate");
             if (capture.IsEditable)
@@ -136,8 +136,6 @@ public static class Bar
         bar.Insert(bar.Count + 1 <= settings.MaxPrimaryActions ? bar.Count : Math.Clamp(settings.MaxPrimaryActions - 2, 0, bar.Count), ai);
         return bar;
     }
-
-    internal static string Head(string? text, int length) => text is null ? "" : text.Length <= length ? text : text[..length];
 
     // MARK: AI recognition
 

@@ -129,6 +129,9 @@ public static partial class TextTransformations
         }
     }
 
+    /// The start of a text. An emoji at the cut is left out, not halved.
+    public static string Head(string? text, int length) => text is null ? "" : text.Length <= length ? text : text[..(length > 0 && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
+
     public static string[] Lines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
     /// Merges lines that a page margin cut (PDF columns, OCR) inside each paragraph; an empty line stays a paragraph break.

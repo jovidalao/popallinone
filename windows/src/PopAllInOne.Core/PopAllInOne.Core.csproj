@@ -10,6 +10,7 @@
     <EmbeddedResource Include="Actions\pinyin.txt" LogicalName="pinyin.txt" />
     <EmbeddedResource Include="Plugins\bridge.js" LogicalName="bridge.js" />
     <EmbeddedResource Include="..\..\..\macos\Sources\PopAllInOneCore\Plugins\PluginGuide.md" LogicalName="PluginGuide.md" />
+    <EmbeddedResource Include="..\..\..\macos\Sources\PopAllInOneCore\Services\Defuddle\defuddle.js" LogicalName="defuddle.js" />
     <InternalsVisibleTo Include="PopAllInOne.Core.Tests" />
     <InternalsVisibleTo Include="PopAllInOne.App.Tests" />
     <InternalsVisibleTo Include="PopAllInOne" />
