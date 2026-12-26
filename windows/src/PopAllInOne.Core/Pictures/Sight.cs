@@ -58,7 +58,7 @@ public static class Sight
         [.. (await TextScanner.Shared.Read(picture, cancel)).Select(l => new OcrLine(l.Text, l.Box.Scaled(1.0 / picture.Width, 1.0 / picture.Height), [.. l.Characters.Select(c => c.Scaled(1.0 / picture.Width, 1.0 / picture.Height))]))];
     /// Windows does this. The app connects it.
     public static Func<Pixels, CancellationToken, Task<IReadOnlyList<Box>>> FindFaces { get; set; } = (_, _) => throw new NotSupportedException();
-    public static Func<Pixels, IReadOnlyList<FoundCode>> FindCodes { get; set; } = _ => throw new NotSupportedException();
+    public static Func<Pixels, IReadOnlyList<FoundCode>> FindCodes { get; set; } = Codes.Find;
 
     /// Everything that should be covered before a picture goes to someone else. Throws when one of the engines fails: "nothing found" must mean that it has looked.
     public static async Task<IReadOnlyList<SensitiveRegion>> FindSensitive(Pixels picture, CancellationToken cancel = default)

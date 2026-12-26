@@ -36,11 +36,17 @@
         "resolved": "9.0.0",
         "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
       },
+      "ZXing.Net": {
+        "type": "Transitive",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
       "popallinone.core": {
         "type": "Project",
         "dependencies": {
           "Jint": "[4.18.2, )",
-          "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
+          "Microsoft.ML.OnnxRuntime": "[1.32.0, )",
+          "ZXing.Net": "[0.16.11, )"
         }
       }
     }

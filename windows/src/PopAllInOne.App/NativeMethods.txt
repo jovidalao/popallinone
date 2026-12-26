@@ -1,3 +1,4 @@
+AllowSetForegroundWindow
 AttachThreadInput
 BitBlt
 CLIPBOARD_FORMAT
@@ -62,6 +63,10 @@ GlobalUnlock
 HWND_MESSAGE
 HWND_TOPMOST
 IDC_*
+IEnumSpellingError
+IEnumString
+ISpellChecker
+ISpellCheckerFactory
 IUIAutomation2
 IUIAutomationTextPattern
 IUIAutomationTextPattern2
@@ -75,6 +80,9 @@ IsWindow
 IsWindowEnabled
 IsWindowVisible
 KBDLLHOOKSTRUCT
+LCMAP_SIMPLIFIED_CHINESE
+LCMAP_TRADITIONAL_CHINESE
+LCMapStringEx
 LoadCursor
 MA_NOACTIVATE
 MONITORINFOEXW
@@ -108,6 +116,7 @@ SetWindowLong
 SetWindowPos
 SetWindowsHookEx
 ShowWindow
+SpellCheckerFactory
 TOKEN_ELEVATION
 TranslateMessage
 UIA_CONTROLTYPE_ID

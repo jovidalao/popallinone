@@ -12,3 +12,7 @@ internal sealed partial class Coordinator
     private void OfferToAgent(Guid id) { }
 }
 internal static class PageReader { public static Task<WebArticle> Read(Uri link) => throw new NotSupportedException(); }
+internal sealed partial class Coordinator
+{
+    public void OpenFromOutside(string[] asked) { }
+}

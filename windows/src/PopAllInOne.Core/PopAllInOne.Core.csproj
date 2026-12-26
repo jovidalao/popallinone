@@ -6,6 +6,7 @@
   <ItemGroup>
     <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <EmbeddedResource Include="..\..\..\web\icons.json" LogicalName="icons.json" />
     <EmbeddedResource Include="Actions\pinyin.txt" LogicalName="pinyin.txt" />
     <EmbeddedResource Include="Pictures\characters.txt" LogicalName="characters.txt" />

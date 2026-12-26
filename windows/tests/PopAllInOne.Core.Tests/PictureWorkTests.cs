@@ -90,7 +90,7 @@ public sealed class PictureWorkTests : IDisposable
             Assert.Equal((0, true), (editor.Found, editor.CouldNotLook));
             Hint("by hand", editor);
 
-            Sight.ReadLines = (_, _) => Task.FromResult<IReadOnlyList<OcrLine>>([new("mail me@example.com", new(40, 20, 320, 40), [])]);
+            Sight.ReadLines = (_, _) => Task.FromResult<IReadOnlyList<OcrLine>>([new("mail me@example.com", new(0.1, 0.1, 0.8, 0.2), [])]);
             Sight.FindFaces = (_, _) => Task.FromResult<IReadOnlyList<Box>>([]);
             Sight.FindCodes = _ => [];
             editor = new(new Pixels(400, 200), null);

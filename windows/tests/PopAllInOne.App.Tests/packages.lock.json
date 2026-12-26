@@ -217,15 +217,15 @@
         "dependencies": {
           "Markdig": "[1.8.0, )",
           "Microsoft.Web.WebView2": "[1.0.4443.33, )",
-          "PopAllInOne.Core": "[0.0.0-dev, )",
-          "ZXing.Net": "[0.16.11, )"
+          "PopAllInOne.Core": "[0.0.0-dev, )"
         }
       },
       "popallinone.core": {
         "type": "Project",
         "dependencies": {
           "Jint": "[4.18.2, )",
-          "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
+          "Microsoft.ML.OnnxRuntime": "[1.32.0, )",
+          "ZXing.Net": "[0.16.11, )"
         }
       },
       "targetapp": {

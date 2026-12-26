@@ -401,8 +401,8 @@ public static partial class ContentDetector
         return word.Any(c => Cjk.Is(c)) && !IsOneWord(word) ? null : word;
     }
 
-    /// Whether Chinese, Japanese or Korean text is a single word. The app asks Windows; without it, up to four characters may be one.
-    public static Func<string, bool> IsOneWord { get; set; } = word => word.Length <= 4;
+    /// Whether Chinese, Japanese or Korean text is a single word.
+    private static bool IsOneWord(string word) => WordBreaks.In(word).Count == 1;
 
     /// Would the user want this translated?
     internal static bool IsForeign(string text, string? language, string? preferred)

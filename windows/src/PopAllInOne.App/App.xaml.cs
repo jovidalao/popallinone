@@ -1,8 +1,54 @@
 using System.Windows;
+using System.Windows.Threading;
 
 namespace PopAllInOne.App;
 
 public partial class App : Application
 {
+    private OneInstance? instance;
+    private Coordinator? coordinator;
+
     internal static ClipboardStore Clipboard { get; set; } = null!;
+    internal Coordinator? Coordinator => coordinator;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        instance = OneInstance.Claim(e.Args);
+        if (instance is null) { Shutdown(); return; }
+        CatchWhatIsLeft();
+
+        var input = new InputThread();
+        Clipboard = new(input);
+        Platform.Connect(Clipboard);
+        var store = new SettingsStore();
+        Theme.Start(store.Current.AppearancePreset);
+        coordinator = new(store, new History(null, Platform.ReadText), new PluginStore(), input, Clipboard, new Automation());
+        instance.Listen(asked => Dispatcher.BeginInvoke(() => coordinator.OpenFromOutside(asked)));
+        Ui.Go(async () =>
+        {
+            await coordinator.Start();
+            if (e.Args.Length > 0) coordinator.OpenFromOutside(e.Args);
+        });
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        coordinator?.Dispose();
+        coordinator?.Input.Dispose();
+        instance?.Dispose();
+        base.OnExit(e);
+    }
+
+    /// A mistake in one window must not take the whole app with it. What happened is noted without any text of the user.
+    private void CatchWhatIsLeft()
+    {
+        DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            Trace.Note(e.Exception);
+            Toast.Show(L($"Something went wrong: {e.Exception.Message}", $"出错了：{e.Exception.Message}"), Toast.Kind.Warning, 5);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Trace.Note(e.Exception); e.SetObserved(); };
+    }
 }

@@ -55,6 +55,7 @@ internal sealed class Annotator : Floating
         var picture = Pictures.View(editor.Picture);
         (picture.Stretch, picture.StretchDirection) = (Stretch.Fill, StretchDirection.Both);
         canvas = new() { Width = width, Height = height, ClipToBounds = true, Background = Brushes.Transparent, Cursor = Cursors.Cross, Focusable = true, FocusVisualStyle = null, Children = { picture, mosaic, covers, marks, field } };
+        AutomationProperties.SetAutomationId(canvas, "paper");
         canvas.MouseLeftButtonDown += Press;
         canvas.MouseMove += Drag;
         canvas.MouseLeftButtonUp += Release;

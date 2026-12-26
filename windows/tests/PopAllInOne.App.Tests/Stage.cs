@@ -3,7 +3,7 @@ using System.Drawing;
 using Windows.Win32;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 
-[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)] // there is one mouse and one clipboard
+// There is one mouse and one clipboard, so the tests run one after the other (`Fakes.cs`).
 [assembly: AssemblyFixture(typeof(PopAllInOne.App.Tests.CleanDesktop))]
 
 namespace PopAllInOne.App.Tests;

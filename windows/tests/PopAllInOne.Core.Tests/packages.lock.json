@@ -197,6 +197,11 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "ZXing.Net": {
+        "type": "Transitive",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
       "popagent": {
         "type": "Project",
         "dependencies": {
@@ -207,7 +212,8 @@
         "type": "Project",
         "dependencies": {
           "Jint": "[4.18.2, )",
-          "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
+          "Microsoft.ML.OnnxRuntime": "[1.32.0, )",
+          "ZXing.Net": "[0.16.11, )"
         }
       }
     }
