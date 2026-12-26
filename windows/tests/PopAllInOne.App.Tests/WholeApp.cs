@@ -129,8 +129,14 @@ public sealed class WholeApp : IDisposable
     internal void Click(Window window, string idOrName)
     {
         var element = Find(window, idOrName);
-        On(element.BringIntoView);
-        Thread.Sleep(60);
+        Until(() =>
+        {
+            element = Find(window, idOrName);
+            element.BringIntoView();
+            window.UpdateLayout();
+            return window.IsAncestorOf(element) && element.IsVisible && FrameOf(window).Contains(BarView.OnScreen(element).Middle());
+        }, $"the control {idOrName} to be on screen");
+        Thread.Sleep(100);
         Mouse.Click(PlaceOf(element).Middle());
     }
 

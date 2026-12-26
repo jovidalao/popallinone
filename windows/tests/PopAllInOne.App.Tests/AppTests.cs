@@ -60,6 +60,7 @@ public sealed class AppTests : IDisposable
         SelectQuickBrown();
         Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenBar is null, "the bar to go after a key");
+        Target.Until(() => AppWindow.Front.ProcessId == Other.ProcessId && !Floating.IsAt(Other.At("editor", 4)), "the source editor to receive the next drag");
         SelectQuickBrown();
         Mouse.Click(Other.At("editor", 2, 1));
         app.Until(() => app.It.OpenBar is null, "the bar to go after a click");
@@ -105,9 +106,9 @@ public sealed class AppTests : IDisposable
     [Fact]
     public void AShadowIsNotInTheWay()
     {
+        var start = Other.At("editor", 0, 1); // creating the source window clicks in it
         app.On(() => app.It.TranslateTyped());
         var panel = app.Opened<TranslationPanel>();
-        var start = Other.At("editor", 0, 1);
         app.On(() => panel.MoveTo(new(start.X - 100, start.Y - 5))); // the second line of the text is under the upper edge of its shadow
         Assert.True(app.On(() => panel.Frame).Contains(start));
         Thread.Sleep(300); // what has not faded in yet is not there for the mouse

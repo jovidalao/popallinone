@@ -13,7 +13,7 @@ internal sealed class SettingsWindow : FramedWindow
     private sealed record Found(string Title, string Keywords, SettingsPage Page, ServicePage? Service = null);
 
     private readonly Coordinator app;
-    private readonly Border sidebar = new(), top = new();
+    private readonly Border sidebar = new(), top = new(), footer = new();
     private readonly ScrollViewer scroll;
     private readonly StackPanel list = new() { Margin = new(8, 0, 8, 0) };
     private readonly Field search;
@@ -39,16 +39,15 @@ internal sealed class SettingsWindow : FramedWindow
         scroll.SetResourceReference(BackgroundProperty, Theme.Window);
         sidebar.SetResourceReference(Border.BackgroundProperty, Theme.Sidebar);
         sidebar.Width = 212;
-        var quit = Quiet("power", L("Quit PopAllInOne", "退出 PopAllInOne"), () => Application.Current.Shutdown()).Pad(8, 6, 8, 10);
-        DockPanel.SetDock(quit, Dock.Bottom);
+        DockPanel.SetDock(footer, Dock.Bottom);
         var name = Ui.Row(9, new Image { Source = Picture, Width = 24, Height = 24 }, new Wordmark(16)).Pad(18, 16, 10, 14);
         DockPanel.SetDock(name, Dock.Top);
         DockPanel.SetDock(search, Dock.Top);
-        sidebar.Child = new DockPanel { Children = { name, search, quit, Ui.Scroll(list) } };
+        sidebar.Child = new DockPanel { Children = { name, search, footer, Ui.Scroll(list) } };
         DockPanel.SetDock(sidebar, Dock.Left);
         DockPanel.SetDock(top, Dock.Top);
         Content = new DockPanel { Children = { sidebar, top, scroll } };
-        language = Loc.Current;
+        Localize();
         ShowList();
         app.Store.Changed += OnChanged;
         app.Plugins.Changed += OnChanged;
@@ -66,14 +65,20 @@ internal sealed class SettingsWindow : FramedWindow
         return all.Frames.MaxBy(f => f.PixelWidth)!;
     }
 
+    private void Localize()
+    {
+        language = Loc.Current;
+        Title = L("PopAllInOne Settings", "PopAllInOne 设置");
+        search.Hint = L("Search Settings (Ctrl+F)", "搜索设置（Ctrl+F）");
+        footer.Child = Quiet("power", L("Quit PopAllInOne", "退出 PopAllInOne"), () => Application.Current.Shutdown()).Pad(8, 6, 8, 10);
+    }
+
     private void OnChanged() => Dispatcher.BeginInvoke(() =>
     {
         if (language != Loc.Current)
         {
             // Every word is another one now.
-            language = Loc.Current;
-            Title = L("PopAllInOne Settings", "PopAllInOne 设置");
-            search.Hint = L("Search Settings (Ctrl+F)", "搜索设置（Ctrl+F）");
+            Localize();
             var at = scroll.VerticalOffset;
             ShowList();
             Show(Page);

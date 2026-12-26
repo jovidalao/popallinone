@@ -22,6 +22,7 @@ public partial class App : Application
         Clipboard = new(input);
         Platform.Connect(Clipboard);
         var store = new SettingsStore();
+        Loc.SetAppLanguage(store.Current.AppLanguage);
         Theme.Start(store.Current.AppearancePreset);
         coordinator = new(store, new History(null, Platform.ReadText), new PluginStore(), input, Clipboard, new Automation());
         instance.Listen(asked => Dispatcher.BeginInvoke(() => coordinator.OpenFromOutside(asked)));

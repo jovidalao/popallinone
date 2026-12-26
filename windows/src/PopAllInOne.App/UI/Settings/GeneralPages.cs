@@ -90,7 +90,7 @@ internal sealed class SelectionPage : SettingsView
             ChoiceFor(L("Hold a Key to Suppress the Popup", "按住修饰键暂停弹出"), Enum.GetValues<SuppressModifier>().Select(m => (m, m.Title())), s => s.SuppressModifier, (s, m) => s.SuppressModifier = m, 170)));
 
         var rules = Group(L("Per-App Rules", "按应用规则"), L("Apps and websites that you muted or changed. Password managers and terminals are taken care of without a rule.", "你单独设置或静音的应用和网站。密码管理器与终端已内置保护，无需添加。"));
-        rules.Children.Add(Live(() => string.Join("|", Now.AppRules.Select(r => $"{r.BundleIdentifier}{ModeOf(r)}")), Rules));
+        rules.Children.Add(Live(() => string.Join("|", Now.AppRules.Select(r => $"{r.BundleIdentifier}:{r.AppName}:{ModeOf(r) == Mode.ShortcutOnlyNoCopy}")), Rules));
         Button add = null!;
         add = Small(L("Add Application…", "添加应用程序…"), () => Parts.Drop(add, Running()), "Link", "plus");
         Add(rules, add.With(b => b.HorizontalAlignment = HorizontalAlignment.Left).Pad(12, 6, 12, 6));
@@ -127,7 +127,7 @@ internal sealed class SelectionPage : SettingsView
             FrameworkElement picture = !isSite && AppIcons.Of(rule.BundleIdentifier) is { } icon ? new Image { Source = icon, Width = 22, Height = 22 } : Ui.Icon(isSite ? "globe" : "app-window", 18, Theme.Secondary);
             var remove = Ui.IconButton("trash", L($"Remove the rule for {rule.AppName}", $"移除 {rule.AppName} 的规则"), () => Set(s => s.AppRules = [.. s.AppRules.Where(r => r.BundleIdentifier != rule.BundleIdentifier)]));
             var row = Row(rule.AppName, isSite ? L("Website · no popup, the shortcut still works", "网站 · 不自动弹出，快捷键仍可唤起") : rule.BundleIdentifier, null,
-                isSite ? null : ChoiceFor(rule.AppName, Enum.GetValues<Mode>().Where(m => m != Mode.ShortcutOnlyNoCopy || ModeOf(rule) == m).Select(m => (m, Title(m))), _ => ModeOf(rule),
+                isSite ? null : ChoiceFor(rule.AppName, Enum.GetValues<Mode>().Where(m => m != Mode.ShortcutOnlyNoCopy || ModeOf(rule) == m).Select(m => (m, Title(m))), s => ModeOf(s.AppRules.FirstOrDefault(r => r.BundleIdentifier == rule.BundleIdentifier) ?? rule),
                     (s, mode) => s.AppRules = [.. s.AppRules.Select(r => r.BundleIdentifier == rule.BundleIdentifier ? With(r, mode) : r)], 190), remove);
             var holder = new DockPanel { Children = { picture.Pad(16, 0, 0, 0).With(p => { p.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(p, Dock.Left); }), row.Pad(12, 8, 14, 8) } };
             Add(list, holder);

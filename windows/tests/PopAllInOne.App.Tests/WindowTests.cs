@@ -78,7 +78,7 @@ public sealed class WindowTests : IDisposable
 
     // MARK: Plugins
 
-    private const string Script = "paio 1\nid: count-it\nname: Count It\nversion: 1.0.0\nauthor: Somebody\ndescription: Counts the words.\noption.key: secret \"Key\"\noption.kind: choice \"Kind\" words | letters\noutput: toast\n--- javascript\n`${pop.text.split(' ').length} ${pop.options.kind}`\n";
+    private const string Script = "paio 1\nid: count-it\nname: Count It\nversion: 1.0.0\nauthor: Somebody\ndescription: Counts the words.\noption.key: secret \"Key\"\noption.kind: choice \"Kind\" words | letters\noutput: toast\n--- javascript\n`${$.getenv('POP_TEXT').split(' ').length} ${$.getenv('POP_OPTION_KIND')}`\n";
 
     [Fact]
     public async Task AScriptIsReadBeforeItIsInstalledAndAskedForWhatItNeeds()
@@ -90,7 +90,7 @@ public sealed class WindowTests : IDisposable
         var review = app.Framed<PluginReviewWindow>();
         WholeApp.Shoot("plugin-review", app.On(() => WholeApp.FrameOf(review)));
         var text = app.TextIn(review);
-        Assert.Contains("pop.text.split", text); // all of the source
+        Assert.Contains("POP_TEXT", text); // all of the source
         Assert.Contains("Unverified", text);
         Hand.Press(0, VK_RETURN); // a stray Enter installs no code
         Thread.Sleep(300);

@@ -25,7 +25,7 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
     [InlineData(AppLanguage.SimplifiedChinese, AppearancePreset.Dark)]
     public void EveryPageOpens(AppLanguage language, AppearancePreset theme)
     {
-        app.On(() => { app.It.Store.Change(s => (s.AppLanguage, s.AppearancePreset) = (language, theme)); Theme.Use(theme); });
+        app.On(() => { app.It.Store.Change(s => (s.AppLanguage, s.AppearancePreset) = (language, theme));  });
         app.On(() => app.It.Store.Change(s => s.AppRules = [new() { BundleIdentifier = "notepad.exe", AppName = "Notepad", DisableSelectionPopup = true }, AppRule.Website("mail.example.com")]));
         var window = Open();
         foreach (var page in Enum.GetValues<SettingsPage>())
@@ -72,7 +72,7 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
         WholeApp.Shoot("settings-search", app.On(() => WholeApp.FrameOf(window)));
         Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_RETURN);
         app.Until(() => window.Page == SettingsPage.Brush, "the page to open");
-        Assert.Contains("Circle Screenshot", app.TextIn(window));
+        app.Until(() => app.TextIn(window).Contains("Circle Screenshot"), "the new page to finish layout");
     }
 
     [Fact]

@@ -29,6 +29,8 @@ public static class Theme
         Use(wanted);
     }
 
+    public static void Follow(AppearancePreset wanted) { if (wanted != preset) Use(wanted); }
+
     public static void Use(AppearancePreset wanted)
     {
         preset = wanted;

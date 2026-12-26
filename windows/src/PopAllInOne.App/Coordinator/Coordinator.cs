@@ -88,6 +88,9 @@ internal sealed partial class Coordinator : IDisposable
     private void OnSettingsChanged() => ui.BeginInvoke(() =>
     {
         WatchDoubleCopy();
+        if (Loc.Current != Loc.Resolve(Settings.AppLanguage, Loc.PreferredLanguages())) History.Relabel();
+        Loc.SetAppLanguage(Settings.AppLanguage);
+        Theme.Follow(Settings.AppearancePreset);
         if ((Settings.HistoryRetention, Settings.MaxHistoryItems, Settings.HistoryEncryptionEnabled) is var rules && rules == historyRules) return;
         historyRules = rules;
         History.Apply(rules.HistoryRetention, rules.MaxHistoryItems, rules.HistoryEncryptionEnabled);

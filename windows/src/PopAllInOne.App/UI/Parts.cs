@@ -123,7 +123,7 @@ internal sealed class Field : Border
     }
 
     public string Text { get => Box.Text; set { if (Box.Text != value) Box.Text = value; } }
-    public string Hint { set => hint.Text = value; }
+    public string Hint { set { hint.Text = value; AutomationProperties.SetName(Box, value); } }
     private void ShowHint() => hint.ShowIf(Box.Text.Length == 0);
 }
 
@@ -190,6 +190,7 @@ internal static class Parts
     public static TextBox Selectable(string text, double size, string color)
     {
         var words = new TextBox { Style = (Style)Application.Current.FindResource("Bare"), Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = size };
+        AutomationProperties.SetName(words, text);
         words.SetResourceReference(Control.ForegroundProperty, color);
         return words;
     }
