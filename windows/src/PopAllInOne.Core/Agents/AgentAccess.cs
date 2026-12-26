@@ -239,7 +239,9 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
             var cut = text.Length > MaxText ? L($"\n… (full text is {text.Length} chars; truncated to first {MaxText})", $"\n…（全文共 {text.Length} 字，仅返回前 {MaxText} 字）") : "";
             return new($"{note}\n\n{TextTransformations.Head(text, MaxText)}{cut}");
         }
-        var picture = await Task.Run(() => Pixels.Decode(AiImage.Read(item.ImagePath)!));
+        var bytes = await Task.Run(() => AiImage.Read(item.ImagePath))
+            ?? throw new PopException(L("Screenshot file is missing or unreadable.", "截图文件缺失或无法读取。"), 404);
+        var picture = await Task.Run(() => Pixels.Decode(bytes));
         var (data, type) = await AgentPrivacy.Export(picture);
         // Looking for secrets takes a moment, and the user may have started to redact it meanwhile.
         if (history.IsBeingRedacted(item)) throw new PopException(L("The user is currently redacting this screenshot; try again shortly", "用户正在编辑该截图的打码，请稍后再试"), 409);
@@ -257,7 +259,7 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
 
     private Plugin Installed(string id) => plugins.Find(id) ?? throw new PopException(L($"No plugin with id `{id}`; run plugin_list to inspect installed plugins", $"未找到 id 为 {id} 的插件，请先用 plugin_list 查看"), 404);
 
-    private static async Task<Plugin> Parse(string source) => await PluginReader.Source(source) is { Plugin: { } plugin } ? plugin : throw new PopException((await PluginReader.Source(source)).Reason, 422);
+    private static async Task<Plugin> Parse(string source) => await PluginReader.Source(source) is var reading && reading.Plugin is { } plugin ? plugin : throw new PopException(reading.Reason, 422);
 
     private AgentReply List() => new(new JsonObject
     {

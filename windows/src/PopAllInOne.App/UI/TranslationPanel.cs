@@ -44,7 +44,7 @@ internal sealed class TranslationPanel : Panel
         var from = Ui.Box(Ui.Column(5, session.IsInput ? null : original, source, edit), Theme.Elevated, 8, session.IsInput ? new(9) : new(9, 6, 9, 6), Theme.Hairline);
         below = Ui.Column(10, result, back, others, Ui.Line(), foot);
         var all = Ui.Column(10, head, from, below);
-        (all.Width, all.Margin) = (392, new(13));
+        (all.Width, all.Margin) = (436, new(13));
         Content = Ui.Surface(all, 14);
         TakesKeyboardOnClick(all);
         session.Changed += Show_;
@@ -163,7 +163,7 @@ internal sealed class TranslationPanel : Panel
     private static Button Chip(string title, string? color, Action run) =>
         Ui.Button(Ui.Spread(3, Ui.Label(title, 12, color, true, false), Ui.Icon("chevron-down", 10, color ?? Theme.Secondary)), run, "Quiet", title).With(b =>
         {
-            (b.Padding, b.MaxWidth, b.HorizontalContentAlignment) = (new(8, 2, 6, 3), 150, HorizontalAlignment.Stretch);
+            (b.Padding, b.MaxWidth, b.HorizontalContentAlignment) = (new(8, 2, 6, 3), 168, HorizontalAlignment.Stretch);
             b.SetResourceReference(BackgroundProperty, Theme.Elevated);
             Ui.SetCorner(b, new(11));
         });

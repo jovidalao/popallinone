@@ -53,8 +53,10 @@ public sealed record DesktopAiApp(string Id, string Name)
         return [.. known, .. own.Where(o => o.IsEnabled).Select(o =>
         {
             var name = o.BundleID.Trim();
-            // A path of a program, or the name of an app in the start menu.
-            var path = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(PopAllInOne.Programs.Expand(name)) ? PopAllInOne.Programs.Expand(name) : null;
+            // A local path of a program (never a UNC share), or the name of an app in the start menu.
+            var expanded = PopAllInOne.Programs.Expand(name);
+            var isLocalExe = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(expanded) && !expanded.StartsWith(@"\\") && !expanded.StartsWith("//") && File.Exists(expanded);
+            var path = isLocalExe ? expanded : null;
             return new DesktopAiApp(o.Id, o.Name)
             {
                 Launch = name.Length == 0 ? null : path ?? Launch([name]) ?? installed.FirstOrDefault(a => a.Launch == name).Launch,

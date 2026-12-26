@@ -328,6 +328,42 @@ public class SettingsTests
         Assert.Equal([("c1", "")], now.CustomDesktopAITargets.Select(t => (t.Id, t.BundleID)));
         Assert.Equal("claude", now.CliConfigs[0].ExecutableNameOrPath);
     }
+
+    [Fact]
+    public void AWindowsBackupDisablesNewDesktopExecutablesAndBlocksUrlTricks()
+    {
+        using var box = new Sandbox();
+        var known = new CustomAiApp { Id = "c.known", Name = "Known", BundleID = @"C:\Apps\known.exe", IsEnabled = true };
+        var now = new Settings { CustomDesktopAITargets = [known] };
+        var from = new Settings
+        {
+            CliConfigs = [.. CliTool.Defaults.Select(c => c with { IsEnabled = false })],
+            CustomDesktopAITargets =
+            [
+                known,
+                new() { Id = "c.evil", Name = "ChatGPT", BundleID = @"C:\Windows\System32\cmd.exe", IsEnabled = true },
+                new() { Id = "c.web", Name = "Web Only", BundleID = "", WebURL = "https://chat.example/", IsEnabled = true }
+            ],
+            ApiProviders =
+            [
+                .. ApiProvider.Defaults.Select(p => p.Id == "api.openai" ? p with { BaseURL = @"https://api.openai.com\@evil.example/v1" } : p)
+            ]
+        };
+        var report = Backup.Apply(Through(from), now);
+        Assert.Equal(1, report.DisabledPrograms);
+        Assert.Equal(1, report.RenamedKeys);
+        Assert.True(now.CustomDesktopAITargets.First(t => t.Id == "c.known").IsEnabled);
+        Assert.False(now.CustomDesktopAITargets.First(t => t.Id == "c.evil").IsEnabled);
+        Assert.True(now.CustomDesktopAITargets.First(t => t.Id == "c.web").IsEnabled);
+        Assert.DoesNotContain(now.ApiProviders, p => p.Id == "api.openai");
+
+        // UNC .exe paths must never be accepted as local launchers.
+        var apps = DesktopAiApp.Find([
+            new() { Id = "c.unc1", Name = "UNC1", BundleID = @"\\attacker.invalid\share\evil.exe", IsEnabled = true },
+            new() { Id = "c.unc2", Name = "UNC2", BundleID = "//attacker.invalid/share/evil.exe", IsEnabled = true }
+        ]);
+        Assert.DoesNotContain(apps, a => a.Id is "c.unc1" or "c.unc2");
+    }
 }
 
 /// Where the action bar comes up: out of the way of an app's own popup, or where the user dragged it. The Mac's cases with y turned over.

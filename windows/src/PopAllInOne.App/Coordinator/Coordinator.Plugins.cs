@@ -186,7 +186,7 @@ internal sealed partial class Coordinator
         switch (plugin.Output)
         {
             case PluginOutput.Copy: Copy(text, L($"\"{name}\" output copied to clipboard", $"「{name}」输出已复制到剪贴板")); break;
-            case PluginOutput.Replace: await ReplaceFrom(text, capture, L("Replaced original text", "已替换原文")); break;
+            case PluginOutput.Replace: await PutBack(text, capture, name); break;
             case PluginOutput.Toast: Toast.Show(text.Length == 0 ? finished : text.Length > 120 ? text[..120] : text); break;
             case PluginOutput.Panel: ShowText(name, text, capture); break;
             case PluginOutput.Ai: await SendOutput(name, text, capture); break;

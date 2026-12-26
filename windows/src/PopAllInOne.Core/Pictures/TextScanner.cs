@@ -62,7 +62,9 @@ public sealed class TextScanner : IDisposable
             await input.WriteAsync(picture.Data, limit.Token);
             await input.FlushAsync(limit.Token);
             await output.ReadExactlyAsync(head.AsMemory(0, 4), limit.Token);
-            var body = new byte[BinaryPrimitives.ReadInt32LittleEndian(head)];
+            var length = BinaryPrimitives.ReadInt32LittleEndian(head);
+            if (length is <= 0 or > 64 * 1024 * 1024) throw new IOException("Invalid OCR frame length.");
+            var body = new byte[length];
             await output.ReadExactlyAsync(body, limit.Token);
             var answer = JsonSerializer.Deserialize<Answer>(body, Json.Compact)!;
             return answer.Lines ?? throw new PopException(L($"Text recognition failed: {answer.Error}", $"文字识别失败：{answer.Error}"), 500);
@@ -112,7 +114,9 @@ public sealed class TextScanner : IDisposable
         var head = new byte[8];
         while (await input.ReadAtLeastAsync(head, 8, throwOnEndOfStream: false) == 8)
         {
-            var picture = new Pixels(BinaryPrimitives.ReadInt32LittleEndian(head), BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(4)));
+            var (width, height) = (BinaryPrimitives.ReadInt32LittleEndian(head), BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(4)));
+            if (width is <= 0 or > 32_768 || height is <= 0 or > 32_768 || (long)width * height * 4 > 256 * 1024 * 1024) return 1;
+            var picture = new Pixels(width, height);
             await input.ReadExactlyAsync(picture.Data);
             Answer answer;
             try { answer = engine is null ? new(null, problem) : new(engine.Read(picture)); }

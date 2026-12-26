@@ -192,8 +192,13 @@ internal sealed class ClipboardStore
         }
         var memory = PInvoke.GlobalAlloc(GLOBAL_ALLOC_FLAGS.GMEM_MOVEABLE, (nuint)data.Length);
         if (memory.IsNull) return false;
-        data.CopyTo(new Span<byte>(PInvoke.GlobalLock(memory), data.Length));
-        PInvoke.GlobalUnlock(memory);
+        var pointer = PInvoke.GlobalLock(memory);
+        if (pointer is null && data.Length > 0) { PInvoke.GlobalFree(memory); return false; }
+        if (pointer is not null)
+        {
+            data.CopyTo(new Span<byte>(pointer, data.Length));
+            PInvoke.GlobalUnlock(memory);
+        }
         if (!PInvoke.SetClipboardData(format, (HANDLE)memory.Value).IsNull) return true;
         PInvoke.GlobalFree(memory);
         return false;
@@ -211,7 +216,9 @@ internal sealed class ClipboardStore
     /// A header of 40 bytes, then the rows from the bottom up.
     private static byte[] Dib(Pixels picture)
     {
-        var dib = new byte[40 + picture.Width * 4 * picture.Height];
+        var bytes = 40L + (long)picture.Width * 4 * picture.Height;
+        if (bytes > MaxBytes) throw new PopException(L("The screenshot is too large for the clipboard.", "截图过大，无法放入剪贴板。"));
+        var dib = new byte[bytes];
         using var writer = new BinaryWriter(new MemoryStream(dib));
         writer.Write(40); writer.Write(picture.Width); writer.Write(picture.Height); writer.Write((short)1); writer.Write((short)32);
         for (var y = picture.Height - 1; y >= 0; y--) picture.Row(y).CopyTo(dib.AsSpan(40 + (picture.Height - 1 - y) * picture.Width * 4));

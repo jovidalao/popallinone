@@ -124,4 +124,25 @@ public sealed class WindowTests : IDisposable
         app.Until(() => app.It.Reviews.Current is null, "the review to end");
         Assert.DoesNotContain("// more", app.It.Plugins.Find("count-it")!.RawSource);
     }
+
+    [Fact]
+    public async Task AReplaceScriptCopiesInsteadOfPastingIntoAReadOnlySelection()
+    {
+        Repository.UsePaio();
+        const string upper = "paio 1\nid: upper-ro\nname: Upper RO\nversion: 1.0.0\nauthor: Somebody\ndescription: Uppercases text.\noutput: replace\n--- javascript\n$.getenv('POP_TEXT').toUpperCase()\n";
+        var reading = await PluginReader.Source(upper, TestContext.Current.CancellationToken);
+        Assert.True(reading.Plugin is not null, reading.Plugin is null ? reading.Reason : "");
+        app.On(() => app.It.Reviews.Add(reading.Plugin!, new PluginOrigin.LocalFile("upper-ro.paio", false)));
+        var review = app.Framed<PluginReviewWindow>();
+        app.Click(review, "Install");
+        app.Until(() => app.It.Reviews.Current is null && !app.IsFramedOpen<PluginReviewWindow>(), "install to finish");
+        var installed = app.It.Plugins.Find("upper-ro")!;
+        try
+        {
+            var readOnlyCapture = new Capture { Source = CaptureSource.MouseSelection, Text = "hello world", IsEditable = false };
+            app.On(() => app.It.Perform(installed.ToAction(), readOnlyCapture, new(), null));
+            Target.Until(() => app.It.Clipboard.Text == "HELLO WORLD", "read-only replace plugin output on clipboard");
+        }
+        finally { await app.It.Plugins.Delete("upper-ro"); }
+    }
 }

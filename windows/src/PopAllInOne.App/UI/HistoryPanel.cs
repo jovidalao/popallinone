@@ -466,7 +466,7 @@ internal sealed class HistoryPanel : Floating
             var title = Ui.Label(isWide ? card.LongTitle : card.Title, 13, null, false, isWide).With(l => { l.FontWeight = FontWeights.Medium; l.TextTrimming = TextTrimming.CharacterEllipsis; if (isWide) l.MaxHeight = 6 * 18; });
             // The preview beside the list has the details, so a narrow row is only a name to pick by.
             var text = Ui.Column(3, title, isWide || found is not null ? Ui.Label(found is null ? card.Details : L($"Text in image: {found}", $"图中文字：{found}"), 11, Theme.Secondary, false, false) : null).With(c => c.VerticalAlignment = isWide ? VerticalAlignment.Top : VerticalAlignment.Center);
-            check = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new(-7, -7, 0, 0) };
+            check = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new(-4, -4, 0, 0) };
             var picture = new Grid { Children = { Thumbnail(isWide ? 56 : 28), check }, VerticalAlignment = isWide ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new(0, 0, 10, 0) };
             DockPanel.SetDock(picture, Dock.Left);
             end = new() { VerticalAlignment = isWide ? VerticalAlignment.Top : VerticalAlignment.Center };

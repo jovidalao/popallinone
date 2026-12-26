@@ -27,7 +27,7 @@ internal sealed class PluginsPage : SettingsView, IDisposable
             Parts.Copy(() => PluginGuide.Instructions(), L("Copy AI Instructions", "复制给 AI 的说明")),
             Small(L("Source Code", "源码"), () => { if (workshop.Child is null) Edit(source.Text, original); else workshop.Child = null; })));
         Children.Add(workshop);
-        var installed = Group(L("Installed", "已安装"), end: Ui.Row(6, Small(L("Reload", "重新载入"), () => Ui.Go(App.Plugins.Load), "Link"),
+        var installed = Group(L("Installed", "已安装"), end: Ui.Row(14, Small(L("Reload", "重新载入"), () => Ui.Go(App.Plugins.Load), "Link"),
             Small(L("Check for Updates", "检查更新"), () => Ui.Go(CheckUpdates), "Link")));
         installed.Children.Add(Live(() => (app.Plugins.All, app.Plugins.Unreadable, listing), Installed));
         LinkRow(Group(), L("Plugin Guide", "插件开发指南"), L("On Windows, use JavaScript for isolated text processing. Shell and AppleScript require macOS.", "Windows 上可用 JavaScript 隔离处理文字。Shell 和 AppleScript 仅在 Mac 上可用。"), "book-open", PluginDirectory.GuidePage);
@@ -93,7 +93,13 @@ internal sealed class PluginsPage : SettingsView, IDisposable
     private void Export(Plugin plugin)
     {
         var dialog = new SaveFileDialog { FileName = plugin.Id + ".paio", DefaultExt = ".paio", Filter = "PopAllInOne (*.paio)|*.paio" };
-        if (dialog.ShowDialog(Window.GetWindow(this)) == true) File.WriteAllText(dialog.FileName, plugin.RawSource);
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        try
+        {
+            CaptureFiles.WriteWhole(dialog.FileName, System.Text.Encoding.UTF8.GetBytes(plugin.RawSource));
+            Toast.Show(L($"Exported \"{plugin.Name}\"", $"已导出「{plugin.Name}」"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Toast.Warn(L($"Export failed: {e.Message}", $"导出失败：{e.Message}")); }
     }
 
     private void Edit(string text, string? id = null)
@@ -107,7 +113,7 @@ internal sealed class PluginsPage : SettingsView, IDisposable
             editor = Ui.Box(Ui.Column(10,
                 Ui.Spread(8, Ui.Label(L("Source Code", "源码"), 13, null, true),
                     Small(L("Paste", "粘贴"), () => source.Text = PluginGuide.SourceIn(App.Clipboard.Text ?? "")),
-                    Parts.Copy(() => PluginGuide.Instructions(source.Text), L("Copy for AI", "复制给 AI"))),
+                    Parts.Copy(() => PluginGuide.Instructions(source.Text, report.Text), L("Copy for AI", "复制给 AI"))),
                 source, sample, report,
                 Ui.Spread(8, new Border(), Small(L("Test", "试跑"), () => Ui.Go(Test)), Small(L("Review & Save…", "审核并保存…"), () => Ui.Go(Review), "Main"))),
                 Theme.Card, 10, new(14), Theme.Hairline).Pad(0, 12, 0, 0);
@@ -150,7 +156,9 @@ internal sealed class PluginsPage : SettingsView, IDisposable
                 using var temp = new TemporaryFolder();
                 report.Text = L("Running…", "运行中…");
                 var result = await PluginRunner.Run(p, new() { Text = text, Prompt = run.Prompt, Inputs = input }, temp.Path, cancel: leaving.Token);
-                report.Text = result.Text.Length > 0 ? result.Text : L("Finished without text output.", "已结束，没有文字输出。");
+                if (result.Image is { Length: > 0 } bytes && Pixels.Decode(bytes) is var pic)
+                    report.Text = L($"Created an image ({pic.Width}×{pic.Height}).", $"生成了一张图片（{pic.Width}×{pic.Height}）。");
+                else report.Text = result.Text.Length > 0 ? result.Text : L("Finished without text output.", "已结束，没有文字输出。");
             }
             else report.Text = preview switch { PluginPreview.Asks a => a.Prompt, PluginPreview.Opens o => o.Url.AbsoluteUri, _ => L("Opens a terminal when installed.", "安装后会打开终端。") };
         }

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -23,20 +24,25 @@ internal sealed class InputThread : IDisposable
     public long LastAction { get; private set; }
     /// An app wants the text that `ClipboardStore.Offer` promised. The argument is the format.
     public event Action<uint>? ClipboardWanted;
+    /// The last normal external window the user focused, remembered so clicking the taskbar tray icon still knows which app was active.
+    private volatile nint lastExternalWindow;
+    public RunningApp? LastExternalApp => lastExternalWindow != 0 && new AppWindow((HWND)lastExternalWindow) is { Exists: true, IsOurs: false } w ? w.App : null;
 
     private readonly Thread thread;
     private readonly TaskCompletionSource started = new();
     private readonly HOOKPROC mouseProc, keyProc; // Windows keeps only a pointer to them
+    private readonly WINEVENTPROC foregroundProc;
     private readonly HashSet<uint> swallowed = [];
     private Receiver receiver = null!;
     private WindowsFormsSynchronizationContext context = null!;
     private UnhookWindowsHookExSafeHandle? mouse, keyboard;
+    private UnhookWinEventSafeHandle? foregroundHook;
     private readonly HashSet<string> keyReaders = [];
     private bool watchesMouse, watchesKeys;
 
     public InputThread()
     {
-        (mouseProc, keyProc) = (OnMouse, OnKey);
+        (mouseProc, keyProc, foregroundProc) = (OnMouse, OnKey, OnForeground);
         Gestures.WindowAt = p => AppWindow.At(p).Handle;
         Gestures.FrameOf = w => new AppWindow((HWND)w).Frame;
         Gestures.ScaleAt = Screens.ScaleAt;
@@ -75,6 +81,7 @@ internal sealed class InputThread : IDisposable
         {
             mouse?.Dispose();
             keyboard?.Dispose();
+            foregroundHook?.Dispose();
             receiver.DestroyHandle();
             Application.ExitThread();
         });
@@ -88,11 +95,24 @@ internal sealed class InputThread : IDisposable
         context = new();
         SynchronizationContext.SetSynchronizationContext(context);
         Gestures.DoubleClick = ((int)PInvoke.GetDoubleClickTime(), SystemInformation.DoubleClickSize);
+        foregroundHook = PInvoke.SetWinEventHook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND, null, foregroundProc, 0, 0, PInvoke.WINEVENT_OUTOFCONTEXT | PInvoke.WINEVENT_SKIPOWNPROCESS);
+        RememberExternal(AppWindow.Front);
         // Windows does not say when it has dropped a hook, so it gets a new one every minute.
         using var renewal = new System.Windows.Forms.Timer { Interval = 60_000, Enabled = true };
         renewal.Tick += (_, _) => { if (!Keys.IsDown(VIRTUAL_KEY.VK_LBUTTON)) Rehook(); };
         started.SetResult();
         Application.Run();
+    }
+
+    private void OnForeground(HWINEVENTHOOK hook, uint @event, HWND hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime) => RememberExternal(new(hwnd));
+
+    internal static bool IsShellApp(string id) => id is "explorer.exe" or "shellexperiencehost.exe" or "startmenuexperiencehost.exe" or "searchhost.exe";
+
+    private void RememberExternal(AppWindow window)
+    {
+        if (window.Handle == default || window.IsOurs || !window.Exists) return;
+        if (window.Class is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "Progman" or "WorkerW") return;
+        if (window.App is { } app && !IsShellApp(app.Id)) lastExternalWindow = window.Handle;
     }
 
     private void Rehook()

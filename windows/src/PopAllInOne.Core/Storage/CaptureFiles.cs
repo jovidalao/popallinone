@@ -53,15 +53,34 @@ public static class CaptureFiles
         catch (IOException) { return false; }
     }
 
+    /// True when the file's encryption does not match `key` — including captures sealed with the temporary `SessionKey` while Windows withheld the real key.
+    public static bool NeedsRewrite(string path, byte[]? key)
+    {
+        var encrypted = IsEncrypted(path);
+        if (encrypted != (key is not null)) return true;
+        if (!encrypted || key is null || ReferenceEquals(key, SessionKey)) return false;
+        try { Sealed.Open(File.ReadAllBytes(path), key, Header); return false; }
+        catch (CryptographicException) { return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     /// The file is never half written: after a crash there is the old one or the new one.
     public static void WriteWhole(string path, byte[] data)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var next = path + ".new";
-        using (var file = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None)) { file.Write(data); file.Flush(flushToDisk: true); }
-        // Windows refuses while somebody reads the old file, and virus scanners and backups do that all the time.
-        for (var attempt = 0; ; attempt++)
-            try { File.Move(next, path, overwrite: true); return; }
-            catch (Exception e) when (attempt < 40 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(25); }
+        var next = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var file = new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { file.Write(data); file.Flush(flushToDisk: true); }
+            // Windows refuses while somebody reads the old file, and virus scanners and backups do that all the time.
+            for (var attempt = 0; ; attempt++)
+                try { File.Move(next, path, overwrite: true); return; }
+                catch (Exception e) when (attempt < 40 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(25); }
+        }
+        catch
+        {
+            try { File.Delete(next); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }

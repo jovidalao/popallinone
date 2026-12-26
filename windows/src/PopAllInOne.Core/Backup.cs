@@ -102,6 +102,13 @@ public static class Backup
             c = c with { Id = id, ExecutableNameOrPath = c.Kind switch { CliKind.Claude => "claude", CliKind.Codex => "codex", _ => c.ExecutableNameOrPath } };
             return c.IsEnabled ? Off(c with { IsEnabled = false }) : c;
         })];
+        // A backup from elsewhere must not launch an arbitrary local executable either.
+        if (!backup.IsFromMac)
+        {
+            var knownApps = current.CustomDesktopAITargets.Select(t => (t.Id.Trim(), t.BundleID.Trim())).ToHashSet();
+            from.CustomDesktopAITargets = [.. from.CustomDesktopAITargets.Select(t =>
+                t.IsEnabled && t.BundleID.Trim().Length > 0 && !knownApps.Contains((t.Id.Trim(), t.BundleID.Trim())) ? Off(t with { IsEnabled = false }) : t)];
+        }
         // The brush must not turn from reading on this computer into sending parts of the screen to a server.
         if (from.OcrProviders.FirstOrDefault(p => p.Id == from.ActiveOCRProviderID)?.Kind != OcrKind.OnDevice) from.ActiveOCRProviderID = OcrProvider.OnDeviceId;
         if (from.SmartDetection.AiRecognition == AiRecognition.DefaultApi) from.SmartDetection = from.SmartDetection with { AiRecognition = AiRecognition.Off };
@@ -125,12 +132,12 @@ public static class Backup
         return new(programs, renamed);
     }
 
-    /// The address with the parts that do not matter in lowercase. A different path or query counts as another place.
+    /// The address with the parts that do not matter in lowercase. A different path, query or userinfo counts as another place.
     private static string Exact(string address)
     {
         address = address.Trim();
-        return Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Host.Length > 0 ? $"{url.Scheme}://{url.Authority}{address[(address.IndexOf("//") + 2)..].TrimStart().SkipHost()}" : address;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Host.Length == 0) return address;
+        var user = url.UserInfo.Length > 0 ? url.UserInfo + "@" : "";
+        return $"{url.Scheme}://{user}{url.Authority}{url.PathAndQuery}{url.Fragment}";
     }
-
-    private static string SkipHost(this string rest) => rest.IndexOfAny(['/', '?', '#']) is >= 0 and var i ? rest[i..] : "";
 }

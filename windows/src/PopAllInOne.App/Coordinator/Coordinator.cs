@@ -67,6 +67,7 @@ internal sealed partial class Coordinator : IDisposable
 
         StartAgents();
         StartTray();
+        Startup.Refresh();
         try { await Plugins.Load(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Toast.Warn(e.Message); }
         await Shortcuts.Register(Settings);
@@ -204,7 +205,7 @@ internal sealed partial class Coordinator : IDisposable
             case ShortcutAction.KeyboardSummon: await WithSelection((capture, ms) => Present(capture, ms, true)); break;
             case ShortcutAction.ShowHistory: ToggleHistory(); break;
             case ShortcutAction.ReopenLastCapture:
-                if (History.Items.FirstOrDefault() is { } latest) await Replay(latest); else Toast.Show(L("No history yet", "暂无历史记录"), Toast.Kind.Info, icon: "history");
+                if (History.Items.FirstOrDefault(i => !History.IsBeingRedacted(i)) is { } latest) await Replay(latest); else Toast.Show(L("No history yet", "暂无历史记录"), Toast.Kind.Info, icon: "history");
                 break;
             case ShortcutAction.ToggleSelectionPopup:
                 Store.Change(s => s.IsSelectionEnabled = !s.IsSelectionEnabled);

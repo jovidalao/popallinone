@@ -47,6 +47,7 @@ public sealed class AppTests : IDisposable
         var (frame, line) = (app.On(() => bar.Frame), new Rectangle(Other.At("editor", 4), new(97, 19)));
         WholeApp.Shoot("bar");
         Assert.Equal("quick brown", app.On(() => bar.Capture.Text));
+        Target.Until(() => app.It.Input.LastExternalApp?.Id == "targetapp.exe", "the foreground hook to remember TargetApp");
         Assert.False(Rectangle.Inflate(frame, -10, -10).IntersectsWith(line), $"the bar at {frame} covers the selection at {line}");
         Assert.True(Math.Abs(frame.Middle().X - line.Middle().X) < 400 && Math.Abs(frame.Middle().Y - line.Middle().Y) < 90, $"the bar at {frame} is far from {line}");
         Assert.Equal(Other.ProcessId, AppWindow.Front.ProcessId); // the other app keeps the front
@@ -236,6 +237,12 @@ public sealed class AppTests : IDisposable
         var editor = app.Opened<Annotator>();
         app.Until(() => app.It.OpenCard is null, "the card to go while its picture is edited");
         Assert.True(app.It.History.IsBeingRedacted(app.It.History.Find(capture.Id)!));
+        // While redaction is in progress, no other action may copy or pin the unredacted original.
+        var lockedVersion = app.It.Clipboard.Version;
+        app.On(() => app.It.Perform(new ActionItem("builtin.copy_image", "Copy", "copy", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
+        app.On(() => app.It.Perform(new ActionItem("builtin.pin_image", "Pin", "pin", ActionCategory.Builtin, PayloadKinds.Image), capture, new(), null));
+        Assert.Equal(lockedVersion, app.It.Clipboard.Version);
+        Assert.Empty(app.On(() => app.It.Pins));
         app.Click(editor, "tool.Arrow");
         var paper = app.PlaceOf(app.Find(editor, "paper"));
         Point At(double x, double y) => new((int)(paper.X + paper.Width * x), (int)(paper.Y + paper.Height * y));

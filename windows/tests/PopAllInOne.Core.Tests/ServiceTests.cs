@@ -235,6 +235,13 @@ public class ServiceTests
         Assert.True(watch.Elapsed.TotalSeconds < 10);
         var failing = box.Program("failing", "echo broken >&2; exit 3", "echo broken 1>&2\nexit /b 3");
         Assert.Contains("broken", (await Check.Fails(() => OcrService.Command([1], command with { CliCommandTemplate = $"\"{failing}\"" }, default))).Message);
+        // Partial output followed by a non-zero exit must still fail rather than return truncated text.
+        var partial = box.Program("partial", "echo half; echo crashed >&2; exit 2", "echo half\necho crashed 1>&2\nexit /b 2");
+        Assert.Contains("crashed", (await Check.Fails(() => OcrService.Command([1], command with { CliCommandTemplate = $"\"{partial}\"" }, default), 2)).Message);
+        var cli = new CliTool { Id = "cli.part", Name = "Partial", Kind = CliKind.Custom, ExecutableNameOrPath = partial, CustomCommandTemplate = $"\"{partial}\"", IsEnabled = true };
+        var seen = "";
+        await Check.Fails(async () => { await foreach (var chunk in CliRunner.Stream(cli, "hi", null)) seen += chunk; }, 2);
+        Assert.Contains("half", seen);
     }
 
     // MARK: Translation

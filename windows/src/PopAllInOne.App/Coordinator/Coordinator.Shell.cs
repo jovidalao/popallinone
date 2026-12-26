@@ -23,7 +23,7 @@ internal sealed partial class Coordinator
         if (Menu.Of == this) { Menu.CloseAll(); return; }
         var here = Screens.Pointer;
         var front = AppWindow.Front;
-        var target = front.IsOurs ? null : front.App;
+        var target = front is { IsOurs: false, App: { } active } && !InputThread.IsShellApp(active.Id) ? active : Input.LastExternalApp;
         string? Key(ShortcutAction action) => Settings.Shortcut(action)?.ToString();
         List<MenuEntry> items =
         [
@@ -91,7 +91,7 @@ internal sealed partial class Coordinator
         foreach (var arg in asked)
         {
             if (string.IsNullOrWhiteSpace(arg) || arg.Length > 32767) continue;
-            if (Path.IsPathFullyQualified(arg) && !arg.StartsWith(@"\\") && arg.EndsWith(".paio", StringComparison.OrdinalIgnoreCase)) { files.Add(arg); continue; }
+            if (Path.IsPathFullyQualified(arg) && !arg.StartsWith(@"\\") && !arg.StartsWith("//") && arg.EndsWith(".paio", StringComparison.OrdinalIgnoreCase)) { files.Add(arg); continue; }
             if (!Uri.TryCreate(arg, UriKind.Absolute, out var url) || url.Scheme != "popallinone" || url.UserInfo.Length != 0 || !url.IsDefaultPort) continue;
             var query = System.Web.HttpUtility.ParseQueryString(url.Query);
             switch (url.Host)
@@ -139,6 +139,7 @@ internal sealed partial class Coordinator
         Speech.Stop();
         foreach (var work in scripts.Values.ToArray()) work.Session.Stop();
         scripts.Clear();
+        Pictures.ForgetDragged();
         TextScanner.Shared.Dispose();
         Automation.Dispose();
     }

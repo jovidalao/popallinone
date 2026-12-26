@@ -93,7 +93,7 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
 
     private static Capture Capture(AppWindow window, RunningApp app, Gesture? gesture, string text, Rectangle anchor, IUIAutomationElement? focus, SelectedText? source) => new()
     {
-        Source = gesture is null ? CaptureSource.KeyboardSelection : CaptureSource.MouseSelection, Text = text, IsEditable = Automation.IsEditable(focus), AppId = app.Id, AppName = app.Name, Anchor = anchor, Screen = Screens.FrameAt(anchor.Middle()),
+        Source = gesture is null ? CaptureSource.KeyboardSelection : CaptureSource.MouseSelection, Text = text, IsEditable = Automation.IsEditable(focus, source), AppId = app.Id, AppName = app.Name, Anchor = anchor, Screen = Screens.FrameAt(anchor.Middle()),
         Origin = new() { ProcessId = window.ProcessId, Window = window.Handle, OriginalText = text, Element = new SelectionPlace(focus, source) }
     };
 

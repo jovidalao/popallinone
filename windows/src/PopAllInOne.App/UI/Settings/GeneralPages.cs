@@ -178,7 +178,7 @@ internal sealed class BrushPage : SettingsView
     private IEnumerable<OcrProvider> Usable => Now.OcrProviders.Where(p => p.IsEnabled && p.Problem(Now) is null);
 }
 
-internal sealed class AboutPage : SettingsView
+internal sealed class AboutPage : SettingsView, IDisposable
 {
     private const string Repository = "https://github.com/jovidalao/popallinone";
     private bool showsDiagnostics, showsText;
@@ -193,12 +193,16 @@ internal sealed class AboutPage : SettingsView
         var updates = Group(L("Updates", "软件更新"));
         if (app.Updates.Available)
         {
+            updates.Children.Add(Live(() => app.Updates.PendingVersion, () => app.Updates.PendingVersion is { } ready
+                ? Ui.Column(0, Row(L($"Version {ready} Is Ready", $"版本 {ready} 已下载就绪"), L("Installs on next launch, or restart now to apply.", "下次启动时安装，或现在重启立即应用。"), "sparkles",
+                    Small(L("Restart to Update", "立即重启更新"), app.Updates.RestartToUpdate, "Main")), Ui.Line().With(l => l.Margin = new(16, 0, 0, 0))) : null));
             var automatic = L("Download Updates Automatically", "自动下载更新");
             Add(updates, Row(automatic, L("Checks daily. Restart when you’re ready.", "每天检查，可自行选择重启安装的时间。"), "download",
-                Ui.Switch(automatic, app.Updates.Automatic, value => app.Updates.Automatic = value)));
+                Ui.Switch(automatic, app.Updates.Automatic, value => app.Updates.Automatic = value)), hasLine: false);
             Add(updates, Row(L("Windows Updates", "Windows 版更新"), null, null, Small(L("Check Now", "立即检查"), () => Ui.Go(() => app.Updates.Check(false)))));
+            app.Updates.Changed += OnUpdatesChanged;
         }
-        else Add(updates, Note(L("This build does not check for updates.", "此构建不会自动检查更新。")));
+        else LinkRow(updates, L("Download the Latest Version", "下载最新版本"), L("This copy does not update itself automatically.", "当前版本不会自动检查更新。"), "download", Repository + "/releases/latest");
         LinkRow(updates, L("What’s New", "更新日志"), null, "list", $"{Repository}/blob/main/{L("CHANGELOG.md", "CHANGELOG.zh-CN.md")}");
 
         var help = Group(L("Help", "帮助"));
@@ -232,4 +236,7 @@ internal sealed class AboutPage : SettingsView
         all.Children.Add(details.Pad(44, 0, 16, 14));
         return all;
     }
+
+    private void OnUpdatesChanged() => Dispatcher.BeginInvoke(Refresh);
+    public void Dispose() => App.Updates.Changed -= OnUpdatesChanged;
 }

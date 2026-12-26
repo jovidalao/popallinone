@@ -63,6 +63,9 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
         foreach (var label in new[] { "Select text", "Highlight words", "Find PopAllInOne" })
         {
             app.Until(() => app.TextIn(guide).Contains(label), label);
+            // Wait for WPF to render the newly swapped page before taking the desktop screenshot.
+            app.On(() => guide.UpdateLayout());
+            Thread.Sleep(250);
             WholeApp.Shoot("guide-" + label.Split(' ')[0], app.On(() => WholeApp.FrameOf(guide)));
             app.Click(guide, label.StartsWith("Find") ? "Done" : "Next");
         }
@@ -76,8 +79,11 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
         Repository.UsePaio();
         var file = Path.Combine(Repository.Root(), "Plugins", "slugify.paio");
         var before = app.On(() => app.It.Plugins.All.Count);
+        app.On(() => app.It.OpenFromOutside(["//attacker.invalid/share/evil.paio", @"\\attacker.invalid\share\evil.paio"]));
+        Assert.Null(app.It.Reviews.Current);
         app.On(() => app.It.OpenFromOutside([file]));
         var review = app.Framed<PluginReviewWindow>();
+        Assert.NotNull(app.On(() => review.Icon));
         app.On(review.Close);
         app.Until(() => app.It.Reviews.Current is null, "file review to end");
         app.On(() => app.It.OpenSettings(SettingsPage.Plugins, plugin: File.ReadAllText(file)));
@@ -118,15 +124,24 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
     }
 
     [Fact]
-    public async Task EnterNeverGrantsAccessToHistory()
+    public async Task EnterAndSpaceNeverGrantAccessToHistory()
     {
         var answer = ((IAgentHost)app.It).Ask("Allow access?", "test");
         Assert.False(await answer); // off
         try
         {
             app.On(() => app.It.Store.Change(s => { s.AgentAccessEnabled = true; s.AgentCapabilities = [AgentCapability.HistoryText.Raw()]; }));
+            // Space must hit the focused "Don't Allow" button rather than accidentally approving.
+            var spaceAsk = ((IAgentHost)app.It).Ask("Allow access?", "test");
+            var dialog = app.Framed<AgentQuestion>();
+            Assert.NotNull(app.On(() => dialog.Icon));
+            app.Until(() => dialog.IsActive && dialog.IsKeyboardFocusWithin, "the agent prompt to take focus");
+            Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_SPACE);
+            Assert.False(await spaceAsk.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
             var request = app.It.Agents.Answer(new("history_search", new Dictionary<string, string>(), "test"));
-            app.Framed<AgentQuestion>();
+            var enterDialog = app.Framed<AgentQuestion>();
+            app.Until(() => enterDialog.IsActive && enterDialog.IsKeyboardFocusWithin, "the history prompt to take focus");
             Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_RETURN);
             Assert.True((await request.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).IsError);
             Assert.Null(app.It.Agents.HistoryAllowedUntil);

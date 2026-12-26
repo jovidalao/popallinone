@@ -301,7 +301,7 @@ internal class FramedWindow : Window
 {
     protected FramedWindow()
     {
-        (FontFamily, FontSize, UseLayoutRounding) = (Ui.Font, 13, true);
+        (FontFamily, FontSize, UseLayoutRounding, Icon) = (Ui.Font, 13, true, SettingsWindow.Picture);
         this.Ink(Theme.Text);
         SetResourceReference(ForegroundProperty, Theme.Text);
         SetResourceReference(BackgroundProperty, Theme.Window);

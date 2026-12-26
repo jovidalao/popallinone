@@ -49,8 +49,11 @@ internal sealed class ServicesPage : SettingsView
         });
         var check = test is null ? null : Small(L("Test", "测试"), () => Ui.Go(async () =>
         {
-            Toast.Show(L("Testing…", "正在测试…"), Toast.Kind.Info);
-            Toast.Show(await test(), seconds: 4);
+            var testing = L("Testing…", "正在测试…");
+            Toast.Show(testing, Toast.Kind.Info);
+            var message = await test();
+            Toast.Hide(testing);
+            if (message.Length > 0) Toast.Show(message, seconds: 4);
         }), "Link");
         Add(list, Row(name, detail, null, check, edit is null ? null : Small(L("Configure…", "配置…"), edit), trash, toggle));
     }
@@ -88,7 +91,7 @@ internal sealed class ServicesPage : SettingsView
             foreach (var item in AiChannels.Apps(Now).Where(a => !Now.CustomDesktopAITargets.Any(c => c.Id == a.Id)))
                 Service(rows, item.Name, item.IsInstalled ? null : item.Web?.Host, null, AppSwitch(item));
             foreach (var a in Now.CustomDesktopAITargets)
-                Service(rows, a.Name, a.WebURL, () => Desktop(a), Ui.Switch(a.Name, a.IsEnabled, on => Set(s => s.CustomDesktopAITargets = Put(s.CustomDesktopAITargets, a with { IsEnabled = on }, c => c.Id))),
+                Service(rows, a.Name, a.WebURL.Length > 0 ? a.WebURL : a.BundleID, () => Desktop(a), Ui.Switch(a.Name, a.IsEnabled, on => Set(s => s.CustomDesktopAITargets = Put(s.CustomDesktopAITargets, a with { IsEnabled = on }, c => c.Id))),
                     s => s.CustomDesktopAITargets = [.. s.CustomDesktopAITargets.Where(c => c.Id != a.Id)]);
         });
         Group(L("Prompts", "提示词")).Children.Add(Prompts().Pad(14, 10, 14, 10));
@@ -98,11 +101,14 @@ internal sealed class ServicesPage : SettingsView
     {
         Header(L("Translation", "翻译"), L("Translate between two languages. Open another engine under the result to compare.", "在两种语言间互译。在结果下方展开其他引擎进行对照。"));
         var languages = Group(L("Translation Languages", "翻译语言"));
+        var pairNote = Ui.Label("", 12, Theme.Muted).Pad(16, 0, 16, 10);
+        Always(() => pairNote.Text = L($"Active pair: {Now.TranslationPair.First.Title()} ⇄ {Now.TranslationPair.Second.Title()}", $"当前互译：{Now.TranslationPair.First.Title()} ⇄ {Now.TranslationPair.Second.Title()}"));
         var choices = Enum.GetValues<TranslationLanguage>().Select(l => (l, l.Title()));
         var first = L("First Language", "第一语言");
         var second = L("Second Language", "第二语言");
         Add(languages, Row(first, null, null, ChoiceFor(first, choices, s => s.DefaultTranslationTarget, (s, l) => s.DefaultTranslationTarget = l)));
         Add(languages, Row(second, null, null, ChoiceFor(second, choices, s => s.SecondTranslationLanguage, (s, l) => s.SecondTranslationLanguage = l)));
+        languages.Children.Add(pairNote);
         void Configure(TranslationProvider p) => Edit(p, (s, v) => s.TranslationProviders = Put(s.TranslationProviders, v, a => a.Id));
         var engines = Group(L("Engines", "翻译引擎"), end: New(() => Menu.OpenAtPointer([
             new(L("AI Translation", "AI 翻译"), "sparkles", () => Configure(new() { Id = Setup.NewId("trans"), Name = "", Kind = TranslationKind.AiChannel, IsEnabled = false })),
@@ -150,10 +156,9 @@ internal sealed class ServicesPage : SettingsView
     {
         Header(L("Search Engines", "搜索引擎"), L("Open a results page or read results from a search API in PopAllInOne.", "打开搜索页面，或通过 API 在应用内查看结果。"));
         void Configure(SearchEngine p) => Edit(p, (s, v) => s.SearchEngines = Put(s.SearchEngines, v, a => a.Id));
-        var engines = Group(end: null, title: L("Engines", "搜索引擎"));
-        var buttons = Ui.Row(8, New(() => Configure(new() { Id = Setup.NewId("search"), Name = "", UrlTemplate = "https://example.com/?q={{query}}" })),
-            Small(L("Add Search API…", "添加搜索 API…"), () => Configure(new() { Id = Setup.NewId("search"), Kind = SearchKind.CustomHTTP, Name = "", UrlTemplate = "", IsEnabled = false }), "Link"));
-        Add(engines, buttons.Pad(12, 8, 12, 8));
+        var buttons = Ui.Row(14, New(() => Configure(new() { Id = Setup.NewId("search"), Name = "", UrlTemplate = "https://example.com/?q={{query}}" })),
+            Small(L("Add Search API…", "添加搜索 API…"), () => Configure(new() { Id = Setup.NewId("search"), Kind = SearchKind.CustomHTTP, Name = "", UrlTemplate = "", IsEnabled = false }), "Link", "plus"));
+        var engines = Group(L("Engines", "搜索引擎"), end: buttons);
         List(engines, () => (Now.SearchEngines, Now.ActiveSearchEngineID), rows =>
         {
             var title = L("Default Search Engine", "默认搜索引擎");
@@ -181,7 +186,7 @@ internal sealed class ServicesPage : SettingsView
             foreach (var p in Now.TtsProviders)
                 Service(rows, p.DisplayName, p.Problem, () => Configure(p), null,
                     p.Id == Now.ActiveTTSProviderID || SpeechProvider.Defaults.Any(d => d.Id == p.Id) ? null : s => s.TtsProviders = [.. s.TtsProviders.Where(a => a.Id != p.Id)],
-                    p.Problem is null ? async () => { await App.Speech.Speak(L("This is a voice sample.", "这是一段朗读示例。"), p); return L("Preview", "试听"); } : null, p.Id);
+                    p.Problem is null ? async () => await App.Speech.Speak(L("This is a voice sample.", "这是一段朗读示例。"), p) ? L("Playing voice sample…", "正在试听语音…") : "" : null, p.Id);
         });
     }
 

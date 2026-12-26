@@ -178,6 +178,7 @@ public sealed class History : IDisposable
     /// Writes what has changed. Safe to call at any time.
     public void Save()
     {
+        var unlocked = false;
         lock (writing)
         {
             List<Entry> entries;
@@ -185,8 +186,10 @@ public sealed class History : IDisposable
             lock (gate)
             {
                 if (!isChanged || !retention.IsKeptOnDisk()) return;
+                var wasBlocked = IsBlocked;
                 if (isLocked) { Read(); if (isLocked) return; }
                 if (isEncrypted && (key = Secrets.HistoryKey()) is null) { IsBlocked = true; return; }
+                unlocked = wasBlocked;
                 IsBlocked = false;
                 isChanged = false;
                 entries = [.. items.Select(i => new Entry
@@ -202,6 +205,7 @@ public sealed class History : IDisposable
                 lock (gate) isChanged = true; // tried again with the next change, and when the app ends
             }
         }
+        if (unlocked) Task.Run(RewritePictures);
     }
 
     /// When the app ends.
@@ -262,7 +266,7 @@ public sealed class History : IDisposable
             lock (gate)
             {
                 var key = PictureKey;
-                try { if (File.Exists(path) && CaptureFiles.IsEncrypted(path) != key is not null) CaptureFiles.Write(path, CaptureFiles.Read(path), key); }
+                try { if (File.Exists(path) && CaptureFiles.NeedsRewrite(path, key)) CaptureFiles.Write(path, CaptureFiles.Read(path), key); }
                 catch (Exception error) when (error is IOException or CryptographicException or UnauthorizedAccessException) { }
             }
         }

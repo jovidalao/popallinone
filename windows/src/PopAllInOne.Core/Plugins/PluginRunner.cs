@@ -130,6 +130,7 @@ public static partial class PluginRunner
             await File.WriteAllTextAsync(folder.File("script.py"), plugin.Body, cancel);
             words = ["python", "script.py", picture];
         }
+        if (words.Count == 0) throw new PopException(L($"\"{plugin.Name}\" has an empty command", $"「{plugin.Name}」的命令为空"), 422);
         words[0] = Program(plugin, words[0]);
         using var process = new ProgramRun(words[0], words[1..], folder.Path, input, Clean(folder.Path, variables), isClean: true);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -168,9 +169,17 @@ public static partial class PluginRunner
     }
 
     /// Where the program is that a plugin starts.
-    public static string Program(Plugin plugin, string name) => Programs.Find(name) is { } found && !(name == "python" && found.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)) ? found
+    public static string Program(Plugin plugin, string name) => Programs.Find(name) is { } found && !(name == "python" && IsWindowsStoreStub(found)) ? found
         : name == "python" ? Programs.Find("py") ?? throw new PopException(L($"\"{plugin.Name}\" needs Python 3, which Windows does not include. Install it from python.org or the Microsoft Store.", $"「{plugin.Name}」需要 Python 3，Windows 没有自带。可从 python.org 或 Microsoft Store 安装"), 404)
         : throw new PopException(L($"\"{plugin.Name}\" needs the program `{name}`, which was not found on this computer. Install it first; see the plugin's homepage.", $"「{plugin.Name}」需要程序 {name}，在这台电脑上没有找到。请先安装，可查看插件主页"), 404);
+
+    /// Windows places empty python.exe / python3.exe Store redirect aliases in WindowsApps. Real Store Python also installs versioned python3.X.exe aliases in that folder.
+    private static bool IsWindowsStoreStub(string path)
+    {
+        if (!path.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)) return false;
+        var dir = Path.GetDirectoryName(path);
+        return dir is null || !Directory.Exists(dir) || !Directory.EnumerateFiles(dir, "python3.*.exe").Any();
+    }
 
     /// What a script finds in its environment. A text too long for that is an error only when the script asks for it there.
     private static Dictionary<string, string> Variables(Plugin plugin, PluginRun run, string picture, string output, string conversation)

@@ -89,28 +89,39 @@ internal static class Platform
     /// The dictionaries of the languages that the user reads, and English.
     private static class Dictionaries
     {
-        private static readonly Lazy<List<ISpellChecker>> All = new(() =>
+        private static readonly Lazy<List<(ISpellChecker Checker, bool IsEnglish)>> All = new(() =>
         {
             try
             {
                 var factory = (ISpellCheckerFactory)new SpellCheckerFactory();
-                return [.. GlobalizationPreferences.Languages.Append("en-US").Distinct().Where(l => factory.IsSupported(l)).Select(l => factory.CreateSpellChecker(l))];
+                return [.. GlobalizationPreferences.Languages.Append("en-US").Distinct().Where(l => factory.IsSupported(l)).Select(l =>
+                {
+                    var checker = factory.CreateSpellChecker(l);
+                    return (checker, IsEnglishTag(checker));
+                })];
             }
             catch (Exception e) when (e is COMException or InvalidCastException or FileNotFoundException) { Trace.Note(e); return []; } // not in every edition of Windows
         });
+
+        private static unsafe bool IsEnglishTag(ISpellChecker checker)
+        {
+            var tag = checker.LanguageTag;
+            try { return tag.Value is not null && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(tag.Value).StartsWith("en"); }
+            finally { if (tag.Value is not null) Marshal.FreeCoTaskMem((nint)tag.Value); }
+        }
 
         /// Without any dictionary every word counts as right, so that none is called wrong.
         public static bool IsWord(string word)
         {
             if (All.Value.Count == 0) return true;
-            return All.Value.Exists(d => d.Check(word).Next(out _).Value != 0); // no mistake in it
+            return All.Value.Exists(d => d.Checker.Check(word).Next(out _).Value != 0); // no mistake in it
         }
 
         public static unsafe IReadOnlyList<string> Suggest(string word)
         {
             List<string> found = [];
             Span<PWSTR> one = stackalloc PWSTR[1];
-            foreach (var dictionary in All.Value.Where(d => MemoryMarshal.CreateReadOnlySpanFromNullTerminated(d.LanguageTag.Value).StartsWith("en"))) // only Latin words are judged
+            foreach (var (dictionary, _) in All.Value.Where(d => d.IsEnglish)) // only Latin words are judged
             {
                 var guesses = dictionary.Suggest(word);
                 while (guesses.Next(one, out var count).Value == 0 && count == 1)

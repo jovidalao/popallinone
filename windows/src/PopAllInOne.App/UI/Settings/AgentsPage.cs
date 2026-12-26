@@ -17,7 +17,8 @@ internal sealed class AgentsPage : SettingsView, IDisposable
         var rights = Group(L("Access", "允许访问"));
         rights.Children.Add(Live(() => app.Agents.HistoryAllowedUntil is { } until && until > DateTime.Now ? until : (DateTime?)null, () =>
             app.Agents.HistoryAllowedUntil is { } until && until > DateTime.Now
-                ? Row(L($"Sharing history until {until:t}", $"历史记录共享至 {until:t}"), null, "clock", Small(L("Stop Now", "立即停止"), app.Agents.StopSharingHistory)) : null));
+                ? Ui.Column(0, Row(L($"Sharing history until {until:t}", $"历史记录共享至 {until:t}"), null, "clock", Small(L("Stop Now", "立即停止"), app.Agents.StopSharingHistory)), Ui.Line().With(l => l.Margin = new(16, 0, 0, 0))) : null));
+        var firstCap = true;
         foreach (var cap in Enum.GetValues<AgentCapability>())
         {
             var note = cap switch
@@ -26,8 +27,9 @@ internal sealed class AgentsPage : SettingsView, IDisposable
                 AgentCapability.Plugins => L("Every save and deletion needs your approval.", "每次保存和删除都需你确认。"),
                 _ => L("Requires your consent for one hour at a time.", "需你在弹窗中授权，每次有效一小时。")
             };
-            SwitchRow(rights, cap.Title(), note, null, s => s.AgentCapabilities.Contains(cap.Raw()), (s, on) =>
-                s.AgentCapabilities = on ? [.. s.AgentCapabilities.Append(cap.Raw()).Distinct()] : [.. s.AgentCapabilities.Where(x => x != cap.Raw())]);
+            Add(rights, Row(cap.Title(), note, null, SwitchFor(cap.Title(), s => s.AgentCapabilities.Contains(cap.Raw()), (s, on) =>
+                s.AgentCapabilities = on ? [.. s.AgentCapabilities.Append(cap.Raw()).Distinct()] : [.. s.AgentCapabilities.Where(x => x != cap.Raw())])), hasLine: !firstCap);
+            firstCap = false;
         }
         SwitchRow(rights, L("Only Pinned History", "仅限置顶记录"), null, "pin", s => s.AgentStarredOnly, (s, on) => s.AgentStarredOnly = on);
         Always(() => rights.IsEnabled = Now.AgentAccessEnabled);
@@ -39,7 +41,12 @@ internal sealed class AgentsPage : SettingsView, IDisposable
             return Row("Agent Skill", L("For compatible assistants, including Codex and Claude Code.", "供 Codex、Claude Code 等支持技能的助手使用。"), "terminal",
                 Small(installed ? L("Remove", "移除") : L("Install", "安装"), () =>
                 {
-                    if (installed) setup.Remove(); else setup.Install();
+                    try
+                    {
+                        if (installed) { setup.Remove(); Toast.Show(L("Removed Agent Skill", "已移除 Agent Skill")); }
+                        else { setup.Install(); Toast.Show(L("Installed Agent Skill", "已安装 Agent Skill")); }
+                    }
+                    catch (Exception e) when (e is PopException or IOException or UnauthorizedAccessException) { Toast.Warn(e.Message, 4); }
                     Refresh();
                 }));
         }));
@@ -69,8 +76,12 @@ internal sealed class AgentsPage : SettingsView, IDisposable
         var path = System.IO.Path.Combine(folder.FolderName, "AGENTS.md");
         if (Parts.Confirm(Window.GetWindow(this), L("Add or update PopAllInOne instructions?", "添加或更新 PopAllInOne 使用说明？"), path, L("Write", "写入")))
         {
-            AgentRuleFile.Write(AgentRuleFile.Block(setup.Helper), path);
-            Toast.Show(L("Updated AGENTS.md", "已更新 AGENTS.md"));
+            try
+            {
+                AgentRuleFile.Write(AgentRuleFile.Block(setup.Helper), path);
+                Toast.Show(L("Updated AGENTS.md", "已更新 AGENTS.md"));
+            }
+            catch (Exception e) when (e is PopException or IOException or UnauthorizedAccessException) { Toast.Warn(e.Message, 4); }
         }
     }
 

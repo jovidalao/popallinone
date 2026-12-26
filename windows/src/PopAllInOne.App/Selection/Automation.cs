@@ -87,9 +87,16 @@ internal sealed class Automation : IDisposable
     /// The makers of these answer truthfully that nothing is selected. A browser does not know what a page draws by itself, as Google Docs does.
     public static bool IsTrusted(IUIAutomationElement? e) => e is not null && HasText(e) && Try(() => Read(e.CachedFrameworkId)) is "Win32" or "WPF" or "WinForm" or "XAML";
 
-    public static bool IsEditable(IUIAutomationElement? e) => e is not null && !IsPassword(e) && (Is(e, UIA_IsValuePatternAvailablePropertyId)
-        ? Try(() => e.GetCachedPropertyValue(UIA_ValueIsReadOnlyPropertyId) is false) && Kind(e) is UIA_EditControlTypeId or UIA_DocumentControlTypeId or UIA_ComboBoxControlTypeId or UIA_GroupControlTypeId or UIA_CustomControlTypeId
-        : HasText(e) && IsWritable(e));
+    public static bool IsEditable(IUIAutomationElement? e, SelectedText? source = null)
+    {
+        if (IsPassword(e) || IsPassword(source?.Element)) return false;
+        if (e is not null && Is(e, UIA_IsValuePatternAvailablePropertyId) && Kind(e) != UIA_DocumentControlTypeId)
+            return Try(() => e.GetCachedPropertyValue(UIA_ValueIsReadOnlyPropertyId) is false) && Kind(e) is UIA_EditControlTypeId or UIA_ComboBoxControlTypeId or UIA_GroupControlTypeId or UIA_CustomControlTypeId;
+        if (source is not null && Try(() => source.Range.GetAttributeValue(UIA_TEXTATTRIBUTE_ID.UIA_IsReadOnlyAttributeId)) is bool readOnly) return !readOnly;
+        return e is not null && (Is(e, UIA_IsValuePatternAvailablePropertyId)
+            ? Try(() => e.GetCachedPropertyValue(UIA_ValueIsReadOnlyPropertyId) is false) && Kind(e) == UIA_DocumentControlTypeId
+            : HasText(e) && IsWritable(e));
+    }
 
     /// Without a value of its own a text says on each of its parts whether it can be changed.
     private static bool IsWritable(IUIAutomationElement e) => Try(() => ((IUIAutomationTextPattern)e.GetCurrentPattern(UIA_TextPatternId)).DocumentRange.GetAttributeValue(UIA_TEXTATTRIBUTE_ID.UIA_IsReadOnlyAttributeId) is false);

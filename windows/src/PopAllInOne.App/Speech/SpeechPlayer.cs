@@ -27,20 +27,20 @@ internal sealed class SpeechPlayer
 
     public static IReadOnlyList<SpeechVoice> Voices => [.. SpeechSynthesizer.AllVoices.Select(v => new SpeechVoice(v.Id, v.DisplayName, v.Language))];
 
-    /// The same text once more stops it.
-    public async Task Speak(string said, SpeechProvider provider)
+    /// The same text once more stops it. Returns false if starting playback failed.
+    public async Task<bool> Speak(string said, SpeechProvider provider)
     {
         var next = (provider.Id, said.Trim());
         var isSame = now == next;
         Stop();
-        if (isSame || next.Item2.Length == 0) return;
+        if (isSame || next.Item2.Length == 0) return true;
         var mine = reading = new();
         (now, IsLoading) = (next, true);
         Changed?.Invoke();
         try
         {
             var source = await Task.Run(() => provider.Kind == SpeechKind.SystemVoice ? OfWindows(next.Item2, provider) : OfServer(next.Item2, provider, mine.Token), mine.Token);
-            if (mine != reading) { source.Dispose(); return; }
+            if (mine != reading) { source.Dispose(); return true; }
             sound = new() { AudioCategory = MediaPlayerAudioCategory.Speech, AutoPlay = false };
             sound.CommandManager.IsEnabled = false; // this is no music for the volume panel of Windows
             sound.MediaOpened += (player, _) => player.PlaybackSession.PlaybackRate = Speed;
@@ -50,9 +50,16 @@ internal sealed class SpeechPlayer
             IsLoading = false;
             sound.Play();
             Changed?.Invoke();
+            return true;
         }
-        catch (OperationCanceledException) { }
-        catch (PopException e) { if (mine == reading) Fail(e.Message); }
+        catch (OperationCanceledException) { return true; }
+        catch (PopException e) { if (mine == reading) Fail(e.Message); return false; }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Trace.Note(e);
+            if (mine == reading) Fail(L("Windows speech synthesis failed. Check your installed voices and audio device.", "Windows 语音合成失败，请检查已安装的语音与音频设备。"));
+            return false;
+        }
     }
 
     private void Fail(string reason)
@@ -86,8 +93,10 @@ internal sealed class SpeechPlayer
         (reading, sound, now, IsLoading, IsPaused) = (null, null, null, false, false);
         if (old is not null)
         {
+            var oldSource = old.Source as IDisposable;
             old.Pause();
-            (old.Source as IDisposable)?.Dispose();
+            old.Source = null;
+            oldSource?.Dispose();
             old.Dispose();
         }
         Changed?.Invoke();
@@ -97,7 +106,7 @@ internal sealed class SpeechPlayer
     {
         using var voice = new SpeechSynthesizer();
         var chosen = SpeechService.Pick(text, Voices, provider.VoiceIdentifier);
-        if (chosen is not null) voice.Voice = SpeechSynthesizer.AllVoices.First(v => v.Id == chosen.Id);
+        if (chosen is not null && SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Id == chosen.Id) is { } matched) voice.Voice = matched;
         else if (SpeechSynthesizer.AllVoices.Count == 0) throw new PopException(L("Windows has no voice installed. Add one in Windows Settings › Time & language › Speech.", "Windows 没有安装语音，请在「Windows 设置 › 时间和语言 › 语音」中添加"));
         voice.Options.SpeakingRate = SpeechService.Rate(provider.SpeechRate, 1);
         var stream = await voice.SynthesizeTextToStreamAsync(text);

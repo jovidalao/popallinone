@@ -195,6 +195,13 @@ public sealed class AgentTests : IDisposable
         var failed = await Call("history_get", ("id", item.Id.ToString()));
         Assert.True(failed.IsError);
         Assert.Null(failed.Image);
+
+        // Deleted screenshot file returns a clean error instead of crashing with a null reference.
+        File.Delete(item.ImagePath!);
+        var missing = await Call("history_get", ("id", item.Id.ToString()));
+        Assert.True(missing.IsError);
+        Assert.Null(missing.Image);
+        Assert.DoesNotContain("NullReference", missing.Text);
     }
 
     [Fact]

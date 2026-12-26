@@ -102,8 +102,8 @@ internal sealed class BrushOverlay : Floating
 
     private Spot At(MouseEventArgs e)
     {
-        var p = e.GetPosition(this);
-        return new(p.X * session.Scale, p.Y * session.Scale);
+        var screenPoint = PointToScreen(e.GetPosition(this));
+        return new(Math.Clamp(screenPoint.X - screen.X, 0, screen.Width), Math.Clamp(screenPoint.Y - screen.Y, 0, screen.Height));
     }
 
     private Spot Pointer => Screens.Pointer is var p ? new(p.X - screen.X, p.Y - screen.Y) : default;

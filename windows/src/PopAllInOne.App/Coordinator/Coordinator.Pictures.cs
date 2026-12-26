@@ -200,6 +200,7 @@ internal sealed partial class Coordinator
     private async Task ExtractText(Capture capture, PictureCard? card)
     {
         if (capture.ImagePath is not { } path) return;
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction first.", "请先完成或取消打码编辑。")); return; }
         var (mine, settings) = (++readings, Settings);
         try
         {
@@ -219,6 +220,7 @@ internal sealed partial class Coordinator
     private async Task TranslatePicture(Capture capture, PictureCard? card)
     {
         if (capture.ImagePath is not { } path || !translating.Add(path)) return;
+        if (History.IsBeingRedacted(capture)) { translating.Remove(path); Toast.Warn(L("Finish or cancel redaction first.", "请先完成或取消打码编辑。")); return; }
         var (settings, progress) = (Settings, L("Translating the image…", "正在翻译图片…"));
         Toast.Show(progress, Toast.Kind.Info, 120, "languages");
         try
@@ -234,9 +236,10 @@ internal sealed partial class Coordinator
             var target = Translator.Resolve(string.Join('\n', texts), TranslationLanguage.Auto, settings.TranslationPair).Target;
             var translations = await PictureTranslation.Translate(texts, async text => (await Translator.Translate(text, target, settings.ActiveTranslation, settings)).Text);
             var (result, pieces) = await Task.Run(() => PictureTranslation.Plan(picture, paragraphs, translations));
+            if (pieces.Count == 0) { Toast.Show(L("Text in the image is already in the target language.", "图片中的文字已是目标语言。"), Toast.Kind.Info, icon: "languages"); return; }
             Drawings.Write(result, pieces);
             // Closed or redacted meanwhile: a copy of the old picture must not come back.
-            if (card is not null && stack.Find(capture.Id)?.ImagePath != path) return;
+            if (History.IsBeingRedacted(capture) || History.Find(capture.Id) is { } current && current.ImagePath != path || card is not null && stack.Find(capture.Id)?.ImagePath != path) return;
             var copy = await Task.Run(() => History.SavePicture(result.EncodePng()));
             await Present(new()
             {
@@ -254,6 +257,7 @@ internal sealed partial class Coordinator
     private void PinPicture(Capture capture, PictureCard? card)
     {
         if (capture.ImagePath is not { } path) return;
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction first.", "请先完成或取消打码编辑。")); return; }
         if ((card?.Picture ?? Load(path)) is not { } picture) { Toast.Warn(Pictures.Unreadable); return; }
         var pin = new PinnedPicture(path, picture, card?.Frame.Location, file => Desktop.CopyPicture(CaptureFiles.Read(file)));
         History.Hold(path);
@@ -263,9 +267,10 @@ internal sealed partial class Coordinator
         if (card is not null) ClosePicture(capture.Id);
     }
 
-    private static void SavePicture(Capture capture)
+    private void SavePicture(Capture capture)
     {
         if (capture.ImagePath is not { } path) return;
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         var dialog = new SaveFileDialog { FileName = $"PopAllInOne_{DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)}.png", DefaultExt = ".png", Filter = L("PNG image", "PNG 图片") + "|*.png" };
         if (dialog.ShowDialog() != true) return;
         try { File.WriteAllBytes(dialog.FileName, CaptureFiles.Read(path)); Toast.Show(L("Image saved", "图片已保存")); }
@@ -275,9 +280,12 @@ internal sealed partial class Coordinator
 
     private async Task Share(Capture capture)
     {
+        if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); return; }
         var about = OpenCard is { } card && card.Capture.Id == capture.Id ? card.Frame : capture.Anchor;
         var text = capture.Text?.Trim();
         var link = text is not null && Clip.LinkIn(text) is { } one ? one : null;
-        await Sharing.Show(link?.Host ?? (text is null ? L("Screenshot", "截图") : TextTransformations.Head(text.ReplaceLineEndings(" "), 60)), text, link, capture.ImagePath is { } path ? Pictures.Copy(path) : null, about);
+        try { await Sharing.Show(link?.Host ?? (text is null ? L("Screenshot", "截图") : TextTransformations.Head(text.ReplaceLineEndings(" "), 60)), text, link, capture.ImagePath is { } path ? Pictures.Copy(path) : null, about); }
+        catch (PopException e) { Toast.Warn(e.Message); }
+        catch (Exception e) when (Pictures.IsUnreadable(e)) { Toast.Warn(Pictures.Unreadable); }
     }
 }

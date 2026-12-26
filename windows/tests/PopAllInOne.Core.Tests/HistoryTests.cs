@@ -175,6 +175,28 @@ public sealed class HistoryTests : IDisposable
         Assert.False(second.IsBlocked);
         Assert.Equal(["new", "old"], second.Items.Select(i => i.Text));
         Assert.Equal(["new", "old"], Open(HistoryRetention.Forever).Items.Select(i => i.Text));
+
+        // A picture sealed with SessionKey while the vault was locked must be re-encrypted with the real key once unlocked.
+        vault.IsLocked = true;
+        var tempPic = second.SavePicture(Png);
+        second.Record(Shot(tempPic));
+        second.Save();
+        Assert.True(second.IsBlocked);
+        vault.IsLocked = false;
+        var realKey = Secrets.HistoryKey()!;
+        Assert.True(CaptureFiles.NeedsRewrite(tempPic, realKey));
+        second.Save();
+        SpinWait.SpinUntil(() => !CaptureFiles.NeedsRewrite(tempPic, realKey), 5000);
+        Assert.False(CaptureFiles.NeedsRewrite(tempPic, realKey));
+        Assert.Equal(Png, CaptureFiles.Read(tempPic));
+    }
+
+    [Fact]
+    public async Task ConcurrentHistoryKeyCreationProducesOneConsistentKey()
+    {
+        var keys = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(Secrets.HistoryKey)));
+        Assert.All(keys, k => Assert.Equal(32, k!.Length));
+        Assert.All(keys, k => Assert.Equal(keys[0], k));
     }
 
     [Fact]

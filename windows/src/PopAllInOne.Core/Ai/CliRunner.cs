@@ -81,7 +81,7 @@ public static class CliRunner
         var hasText = false;
         await foreach (var chunk in run.Chunks(cancel)) { hasText = true; yield return chunk; }
         var (code, error) = await run.Finish(cancel);
-        if (code != 0 && !hasText) throw new PopException(error.Length > 0 ? error : L($"Custom CLI failed (exit code {code})", $"自定义命令行运行失败（退出码 {code}）"), code);
+        if (code != 0) throw Failure(cli.Name, code, error, hasText);
     }
 
     /// The arguments of a custom command. No shell runs it, so what only a shell understands is refused instead of being passed on as text.

@@ -105,7 +105,7 @@ public static class OcrService
             var text = new StringBuilder();
             await foreach (var chunk in run.Chunks(limit.Token)) if (text.Length < 1_000_000) text.Append(chunk);
             var (code, error) = await run.Finish(limit.Token);
-            if (code != 0 && text.ToString().Trim().Length == 0) throw new PopException(error.Length > 0 ? error : L($"OCR CLI failed (exit code {code}).", $"OCR CLI 执行失败（退出码 {code}）"), code);
+            if (code != 0) throw new PopException(error.Length > 0 ? error : L($"OCR CLI failed (exit code {code}).", $"OCR CLI 执行失败（退出码 {code}）"), code);
             return text.ToString();
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new PopException(L($"OCR command timed out (over {seconds:0}s).", $"OCR 命令执行超时（超过 {seconds:0} 秒）"), 408); }

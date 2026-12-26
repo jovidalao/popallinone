@@ -70,6 +70,8 @@ internal sealed class Updates : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private bool checking;
     public bool Available => manager is not null;
+    public string? PendingVersion => manager?.UpdatePendingRestart?.Version.ToString();
+    public event Action? Changed;
     internal static bool AutoUpdateEnabled => Remembered.Get("updates.auto") != "off";
     public bool Automatic
     {
@@ -85,6 +87,14 @@ internal sealed class Updates : IDisposable
         var source = new GithubSource("https://github.com/jovidalao/popallinone", null, false);
         var updater = new UpdateManager(source, new UpdateOptions { ExplicitChannel = arch == Architecture.Arm64 ? "win-arm64" : "win-x64" });
         if (updater.IsInstalled && !updater.IsPortable && updater.AppId == "PopAllInOne.Windows") manager = updater;
+    }
+
+    public void RestartToUpdate()
+    {
+        if (manager?.UpdatePendingRestart is not { } pending) return;
+        if (!Parts.Confirm(null, L($"Restart to install {pending.Version}?", $"重启并安装 {pending.Version}？"), L("Close any unsaved edits first.", "请先保存正在编辑的内容。"), L("Restart", "重启"))) return;
+        manager.WaitExitThenApplyUpdates(pending, true, true, []);
+        System.Windows.Application.Current.Shutdown();
     }
 
     public async Task Check(bool automatic)
@@ -108,6 +118,7 @@ internal sealed class Updates : IDisposable
                 pending = update.TargetFullRelease;
                 if (pending.PackageId != manager.AppId) throw new InvalidDataException();
                 await manager.DownloadUpdatesAsync(update, cancelToken: lifetime.Token);
+                Changed?.Invoke();
             }
             if (lifetime.IsCancellationRequested) return;
             if (automatic)
@@ -115,9 +126,7 @@ internal sealed class Updates : IDisposable
                 Toast.Show(L($"Version {pending.Version} will install on next launch. Restart now from Settings › About.", $"版本 {pending.Version} 将在下次启动时安装，可在设置 › 关于中立即重启。"), seconds: 6);
                 return;
             }
-            if (!Parts.Confirm(null, L($"Restart to install {pending.Version}?", $"重启并安装 {pending.Version}？"), L("Close any unsaved edits first.", "请先保存正在编辑的内容。"), L("Restart", "重启"))) return;
-            manager.WaitExitThenApplyUpdates(pending, true, true, []);
-            System.Windows.Application.Current.Shutdown();
+            RestartToUpdate();
         }
         catch (Exception error)
         {

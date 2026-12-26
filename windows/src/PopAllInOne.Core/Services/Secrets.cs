@@ -20,8 +20,13 @@ public static class Secrets
 {
     private static readonly Lock Gate = new();
     private static readonly Dictionary<string, (SecretStatus Status, string Host)> Cache = [];
+    private static ISecretVault vault = OperatingSystem.IsWindows() ? new CredentialVault() : new MemoryVault();
 
-    public static ISecretVault Vault { get; set; } = OperatingSystem.IsWindows() ? new CredentialVault() : new MemoryVault();
+    public static ISecretVault Vault
+    {
+        get { lock (Gate) return vault; }
+        set { lock (Gate) { vault = value; Cache.Clear(); Revision++; } }
+    }
 
     /// Grows with every change, so that a page that shows which keys exist knows when to look again.
     public static int Revision { get; private set; }
@@ -76,13 +81,14 @@ public static class Secrets
     public static byte[]? HistoryKey()
     {
         const string name = "history.index-key-v1";
-        try
-        {
-            if (Vault.Read(name) is { } entry) return entry.Secret.Length == 32 ? entry.Secret : null;
-            Vault.Write(name, RandomNumberGenerator.GetBytes(32), "");
-            return Vault.Read(name)?.Secret;
-        }
-        catch (Exception) { return null; }
+        lock (Gate)
+            try
+            {
+                if (vault.Read(name) is { } entry) return entry.Secret.Length == 32 ? entry.Secret : null;
+                vault.Write(name, RandomNumberGenerator.GetBytes(32), "");
+                return vault.Read(name)?.Secret is { Length: 32 } created ? created : null;
+            }
+            catch (Exception) { return null; }
     }
 
     private static (SecretStatus Status, string Host) Look(string id)

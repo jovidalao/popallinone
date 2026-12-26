@@ -16,6 +16,7 @@ DispatchMessage
 DwmFlush
 DwmGetWindowAttribute
 DwmSetWindowAttribute
+EVENT_SYSTEM_FOREGROUND
 EmptyClipboard
 EnumChildWindows
 EnumClipboardFormats
@@ -111,6 +112,7 @@ SetClipboardData
 SetCurrentProcessExplicitAppUserModelID
 SetCursorPos
 SetForegroundWindow
+SetWinEventHook
 SetWindowDisplayAffinity
 SetWindowLong
 SetWindowPos
@@ -123,9 +125,12 @@ UIA_CONTROLTYPE_ID
 UIA_PATTERN_ID
 UIA_PROPERTY_ID
 UIA_TEXTATTRIBUTE_ID
+UnhookWinEvent
 UnhookWindowsHookEx
 UnregisterHotKey
 WINDOW_EX_STYLE
+WINEVENT_OUTOFCONTEXT
+WINEVENT_SKIPOWNPROCESS
 WM_*
 WM_MOUSEACTIVATE
 WM_RENDERFORMAT

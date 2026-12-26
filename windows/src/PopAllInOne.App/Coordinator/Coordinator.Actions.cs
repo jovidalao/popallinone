@@ -122,7 +122,10 @@ internal sealed partial class Coordinator
             case "builtin.share": await Share(capture); break;
             case "builtin.ask_ai": RunOperation(MainOperation(capture), capture); break;
 
-            case "builtin.copy_image": if (capture.ImagePath is { } picture) { Desktop.CopyPicture(CaptureFiles.Read(picture)); Toast.Show(L("Copied image to clipboard", "图片已复制到剪贴板")); } break;
+            case "builtin.copy_image":
+                if (History.IsBeingRedacted(capture)) { Toast.Warn(L("Finish or cancel redaction before exporting this screenshot", "这张截图正在编辑打码，请先应用或取消后再导出")); break; }
+                if (capture.ImagePath is { } picture) { Desktop.CopyPicture(CaptureFiles.Read(picture)); Toast.Show(L("Copied image to clipboard", "图片已复制到剪贴板")); }
+                break;
             case "builtin.extract_ocr": await ExtractText(capture, card); break;
             case "builtin.translate_image": await TranslatePicture(capture, card); break;
             case "builtin.pin_image": PinPicture(capture, card); break;

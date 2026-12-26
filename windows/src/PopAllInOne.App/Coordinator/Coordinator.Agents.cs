@@ -107,13 +107,14 @@ internal sealed class AgentQuestion : FramedWindow
 
     public AgentQuestion(string title, string text)
     {
-        (Title, Width, SizeToContent, WindowStartupLocation, ResizeMode) = ("PopAllInOne", 460, SizeToContent.Height, WindowStartupLocation.CenterScreen, ResizeMode.NoResize);
+        (Title, Width, SizeToContent, WindowStartupLocation, ResizeMode, Topmost) = ("PopAllInOne", 460, SizeToContent.Height, WindowStartupLocation.CenterScreen, ResizeMode.NoResize, true);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(50) };
         timer.Tick += (_, _) => Close();
         Closed += (_, _) => { timer.Stop(); Result.TrySetResult(false); };
         var no = Ui.Button(L("Don't Allow", "不允许"), Close).With(b => b.IsDefault = b.IsCancel = true);
         var allow = Ui.Button(L("Allow for 1 Hour", "允许 1 小时"), () => { Result.TrySetResult(true); Close(); });
         Content = Ui.Column(14, Ui.Label(title, 17, null, true), Ui.Label(text, 13, Theme.Secondary), Ui.Spread(8, new Border(), allow, no)).Pad(22, 22, 22, 20);
+        ContentRendered += (_, _) => no.Focus();
         PreviewKeyDown += (_, e) => { if (e.Key is Key.Return or Key.Escape) { e.Handled = true; Close(); } };
         timer.Start();
     }
