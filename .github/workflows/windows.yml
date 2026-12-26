@@ -32,9 +32,19 @@ jobs:
         with: { persist-credentials: false }
       - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE, build_arch: "${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}" }
-      - run: swift build -c release --product paio
+      # The C++ library of the current Visual Studio asks for a newer Clang than the one in Swift, although it builds with it.
+      - run: swift build -c release --product paio -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
         working-directory: macos
       - run: .build/release/paio.exe check (Get-ChildItem ../Plugins/*.paio)
+        working-directory: macos
+      - name: Without the Swift DLLs
+        continue-on-error: true
+        run: |
+          swift build -c release --product paio --static-swift-stdlib --scratch-path .static -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          Get-ChildItem .static/release/*.exe | Format-Table Name, Length
+          .static/release/paio.exe check ../Plugins/half-size.paio
+          $sdk = Split-Path (Split-Path (Get-Command swift).Source)
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Programs/Swift/Platforms" -Filter *Foundation*.lib -ErrorAction Continue | Format-Table FullName, Length
         working-directory: macos
       - name: What it needs beside it
         run: |

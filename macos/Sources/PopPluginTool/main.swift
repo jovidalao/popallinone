@@ -18,6 +18,7 @@ var usage: String {
         Usage:
           swift run paio check <file…>            Validate against publishing rules (exits 1 on errors)
           swift run paio check --json -           Validate stdin and print a JSON report (used by the directory server)
+          swift run paio read <file…>             Print everything in the files as a JSON array (used by the Windows app; `-` reads stdin)
           swift run paio sign <file> <key-file>   Validate and append official Ed25519 signature (`-` reads stdin, writes stdout)
           swift run paio keygen <key-file>        Generate a signing keypair (one-time) and print the public key
         """,
@@ -25,6 +26,7 @@ var usage: String {
         用法：
           swift run paio check <文件…>             检查是否符合发布要求，未通过时退出码为 1
           swift run paio check --json -            检查标准输入并输出 JSON 报告（供插件目录服务使用）
+          swift run paio read <文件…>              以 JSON 数组输出文件中的全部内容（供 Windows 版使用；- 表示读标准输入）
           swift run paio sign <文件> <私钥文件>     检查通过后，在文件末尾追加官方签名（- 表示读标准输入、写标准输出）
           swift run paio keygen <私钥文件>          生成签名密钥（仅首次执行），并打印需写入 App 的公钥
         """
@@ -138,6 +140,61 @@ func report(_ data: Data) -> Report {
     return report
 }
 
+// MARK: - For the Windows App
+
+/// Everything the Windows app has to know about a plugin file. It runs plugins itself, but never reads one: this parser does.
+struct Reading: Encodable {
+    struct Line: Encodable { let icon, en, zh: String; let risky: Bool }
+    /// Why the file cannot be used at all.
+    var errors: [Bilingual] = []
+    /// Fine for one's own plugin, but not in the directory.
+    var publishing: [Bilingual] = []
+    var cautions: [Bilingual] = []
+    var capabilities: [Line] = []
+    var isReviewed = false
+    var action, body, program, prompt: String?
+    var subtitle: Bilingual?
+    var hasFullAccess = false, answersImages = false, iconHasColors = false
+    var outputs: [PluginOutputHandling] = []
+    var definition: PluginDefinition?
+}
+
+func reading(_ data: Data) -> Reading {
+    /// The texts of the Mac app, said about a PC.
+    func pc(_ text: Bilingual) -> Bilingual {
+        Bilingual(en: text.en.replacingOccurrences(of: "this Mac", with: "this computer").replacingOccurrences(of: "your Mac", with: "your computer"),
+                  zh: text.zh.replacingOccurrences(of: "控制 Mac", with: "控制电脑"))
+    }
+    var result = Reading()
+    do {
+        let plugin = try PluginPackageIO.parse(data)
+        let issues = bilingual({ PluginLinter.issues(in: plugin.rawSource) }, \.message)
+        result.publishing = issues.filter { $0.0.severity == .error }.map { pc($0.1) }
+        result.cautions = issues.filter { $0.0.severity == .caution }.map { pc($0.1) }
+        result.capabilities = bilingual({ plugin.capabilities }, \.text).map { item, text in
+            Reading.Line(icon: item.iconKey, en: pc(text).en, zh: pc(text).zh, risky: item.isRisky)
+        }
+        result.isReviewed = plugin.isOfficiallyReviewed
+        (result.action, result.body) = (plugin.execution.actionName, plugin.execution.body)
+        (result.program, result.prompt) = (plugin.programName, plugin.promptTemplate)
+        result.subtitle = bilingual({ [plugin] }, \.displaySubtitle).first?.1
+        (result.hasFullAccess, result.answersImages) = (plugin.hasFullAccess, plugin.answersImages)
+        result.iconHasColors = plugin.iconSVG.map(PluginIcon.hasOwnColors) ?? false
+        result.outputs = plugin.allowedOutputs
+        result.definition = plugin
+    } catch {
+        result.errors = bilingual({ problems(in: error) }, \.localizedDescription).map { pc($0.1) }
+    }
+    return result
+}
+
+func printJSON(_ value: some Encodable) {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let json = try? encoder.encode(value) else { fail("Could not encode the report") }
+    FileHandle.standardOutput.write(json)
+}
+
 /// One byte past the limit is enough for `parse` to say "too large"; the rest is never buffered.
 func readStandardInput() -> Data {
     FileHandle.standardInput.readData(ofLength: PluginPackageIO.maxFileBytes + 1)
@@ -166,11 +223,13 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 switch (arguments.first, arguments.count) {
 case ("check", 3) where arguments[1] == "--json" && arguments[2] == "-":
     let result = report(readStandardInput())
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    guard let json = try? encoder.encode(result) else { fail("Could not encode the report") }
-    FileHandle.standardOutput.write(json)
+    printJSON(result)
     exit(result.ok ? 0 : 1)
+
+case ("read", 2...):
+    printJSON(arguments.dropFirst().map { path in
+        reading(path == "-" ? readStandardInput() : (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data())
+    })
 
 case ("check", 2...):
     let results = arguments.dropFirst().map(check)
