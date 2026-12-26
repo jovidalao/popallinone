@@ -355,6 +355,23 @@ public class BarPlacementTests
         Assert.True(left.IsBelow);
     }
 
+    [Fact]
+    public void APanelOpensUnderTheTextAndGrowsAwayFromIt()
+    {
+        Rectangle screen = new(0, 0, 1920, 1040), text = new(900, 400, 200, 30);
+        PanelPlace place = new(text, screen, 1.5, 300);
+        Assert.Equal(new Rectangle(700, 439, 600, 200), place.Frame(new(600, 200)));
+        Assert.Equal(new Rectangle(700, 439, 600, 580), place.Frame(new(600, 580)));
+        Assert.Equal(new Rectangle(700, 1040 - 18 - 700, 600, 700), place.Frame(new(600, 700))); // no more room: it stays on the screen
+
+        PanelPlace low = new(text with { Y = 800 }, screen, 1.5, 300); // it would fit below now, but not what it grows to
+        Assert.Equal(new Rectangle(700, 800 - 12 - 100, 600, 100), low.Frame(new(600, 100)));
+        Assert.Equal(new Rectangle(700, 800 - 12 - 400, 600, 400), low.Frame(new(600, 400)));
+
+        Assert.Equal(new Point(-1905, 39), new PanelPlace(new(-1920, 10, 40, 20), new(-1920, 0, 1920, 1080), 1.5).Frame(new(600, 200)).Location);
+        Assert.Equal(1920 - 15 - 600, new PanelPlace(text with { X = 1900 }, screen, 1.5).Frame(new(600, 200)).X);
+    }
+
     private static readonly RectangleF Screen = new(0, 0, 1440, 870);
     private static readonly SizeF Size = new(300, 58);
     private static readonly RectangleF Anchor = new(600, 450, 200, 20);

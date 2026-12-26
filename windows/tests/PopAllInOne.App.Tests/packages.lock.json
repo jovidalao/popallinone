@@ -40,6 +40,11 @@
           "Acornima": "1.9.1"
         }
       },
+      "Markdig": {
+        "type": "Transitive",
+        "resolved": "1.8.0",
+        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -113,6 +118,11 @@
         "dependencies": {
           "Microsoft.TestPlatform.ObjectModel": "18.13.0"
         }
+      },
+      "Microsoft.Web.WebView2": {
+        "type": "Transitive",
+        "resolved": "1.0.4443.33",
+        "contentHash": "LKfPP6uGcOK+Rq3FHw/fqtqcPvjT2/0xEQWf3TBwtSgK7mNoKxw72Lc9S+qcCzxMSoDcbkNemuMKpKhr1ZTUsA=="
       },
       "Microsoft.Win32.Registry": {
         "type": "Transitive",
@@ -197,10 +207,18 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "ZXing.Net": {
+        "type": "Transitive",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
       "PopAllInOne": {
         "type": "Project",
         "dependencies": {
-          "PopAllInOne.Core": "[0.0.0-dev, )"
+          "Markdig": "[1.8.0, )",
+          "Microsoft.Web.WebView2": "[1.0.4443.33, )",
+          "PopAllInOne.Core": "[0.0.0-dev, )",
+          "ZXing.Net": "[0.16.11, )"
         }
       },
       "popallinone.core": {

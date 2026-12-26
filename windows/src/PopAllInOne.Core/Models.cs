@@ -230,7 +230,7 @@ public sealed record AppRule
 
     [JsonIgnore] public bool IsInert => !DisableSelectionPopup && !DisableSimulatedCopy && !ShortcutOnly;
 
-    private const string WebsitePrefix = "website:";
+    public const string WebsitePrefix = "website:";
     public static AppRule Website(string host) => new() { BundleIdentifier = WebsitePrefix + NormalizedHost(host), AppName = NormalizedHost(host), ShortcutOnly = true };
     [JsonIgnore] public string? WebsiteHost => BundleIdentifier.StartsWith(WebsitePrefix) ? BundleIdentifier[WebsitePrefix.Length..] : null;
 

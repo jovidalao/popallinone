@@ -81,7 +81,7 @@ public static partial class Notes
         return folder.Length > 0 ? folder : throw NoFolder(target.DisplayName);
     }
 
-    private static PopException NoFolder(string tool) => new(L($"Choose a local vault folder for {tool} in Settings › AI & Services › Notes.", $"请先在「设置 › AI 与服务 › 笔记同步」为 {tool} 选择本地知识库目录"));
+    private static PopException NoFolder(string tool) => new(L($"Choose a local vault folder for {tool} in Settings › AI & Services › Notes.", $"请先在「设置 › AI 与服务 › 笔记同步」为 {tool} 选择本地知识库目录"), PopException.NeedsSettings);
 
     private static string SaveFile(string text, byte[]? png, string? line, DateTime date, NoteTarget target)
     {
@@ -258,8 +258,8 @@ public static partial class Notes
 public static class Notion
 {
     private static (string Token, string Id) Access(NoteTarget target) =>
-        (Secrets.Read(target.Id) is { Length: > 0 } token ? token : throw new PopException(L("Notion Integration Token is not configured. Save your token and page link in Settings › AI & Services › Notes.", "尚未配置 Notion Integration Token，请在「设置 › AI 与服务 › 笔记同步」中填写密钥与页面链接")),
-            target.NotionId ?? throw new PopException(L("Invalid Notion page or database link. Paste a Notion link containing a 32-character ID.", "无效的 Notion 页面或数据库链接（请粘贴包含 32 位 ID 的 Notion 链接）")));
+        (Secrets.Read(target.Id) is { Length: > 0 } token ? token : throw new PopException(L("Notion Integration Token is not configured. Save your token and page link in Settings › AI & Services › Notes.", "尚未配置 Notion Integration Token，请在「设置 › AI 与服务 › 笔记同步」中填写密钥与页面链接"), PopException.NeedsSettings),
+            target.NotionId ?? throw new PopException(L("Invalid Notion page or database link. Paste a Notion link containing a 32-character ID.", "无效的 Notion 页面或数据库链接（请粘贴包含 32 位 ID 的 Notion 链接）"), PopException.NeedsSettings));
 
     public static async Task<string> Test(NoteTarget target, CancellationToken cancel = default)
     {

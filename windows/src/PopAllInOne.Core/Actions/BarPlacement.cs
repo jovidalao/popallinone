@@ -147,3 +147,21 @@ public sealed class BarPlace(Rectangle anchor, Rectangle screen, double scale)
     private SizeF Units(Size s) => new((float)(s.Width / scale), (float)(s.Height / scale));
     private Rectangle Pixels(RectangleF r) => Rectangle.Round(new((float)(r.X * scale), (float)(r.Y * scale), (float)(r.Width * scale), (float)(r.Height * scale)));
 }
+
+/// Where a panel goes, in pixels: under what it is about, or above when there is more room. While it grows it stays on that side, and the edge next to the text stays where it is.
+/// `expected`: how high it can get, in units.
+public sealed class PanelPlace(Rectangle about, Rectangle screen, double scale, double expected = 0)
+{
+    private bool? isBelow;
+
+    public Rectangle Frame(Size size)
+    {
+        int Units(double units) => (int)Math.Round(units * scale);
+        var (top, bottom) = (screen.Y + Units(12), screen.Bottom - Units(12));
+        var (below, above) = (about.Bottom + Units(6), about.Y - Units(8));
+        isBelow ??= bottom - below >= Math.Max(size.Height, Units(expected)) || bottom - below >= above - top;
+        var left = screen.X + Units(10);
+        return new(Math.Max(left, Math.Min(about.X + (about.Width - size.Width) / 2, screen.Right - Units(10) - size.Width)),
+            Math.Max(top, isBelow.Value ? Math.Min(below, bottom - size.Height) : Math.Min(above, bottom) - size.Height), size.Width, size.Height);
+    }
+}

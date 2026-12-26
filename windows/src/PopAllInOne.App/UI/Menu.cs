@@ -55,6 +55,12 @@ internal sealed class Menu : Floating
         Content = Ui.Surface(scroll.Pad(5, 5, 5, 5), 12);
         watch = new(TimeSpan.FromMilliseconds(60), DispatcherPriority.Input, (_, _) => Look(), Dispatcher);
         watch.Stop();
+        Gone += () =>
+        {
+            watch.Stop();
+            child?.Leave();
+            if (root == this) root = null;
+        };
     }
 
     public static bool IsOpen => root is not null;
@@ -108,13 +114,6 @@ internal sealed class Menu : Floating
     {
         var margin = (int)(BarPlacement.Margin * scale);
         return Rectangle.Round(BarPlacement.Into(window, Rectangle.Inflate(area, margin, margin)));
-    }
-
-    protected override void Left_()
-    {
-        watch.Stop();
-        child?.Leave();
-        if (root == this) root = null;
     }
 
     private UIElement Row(MenuEntry entry, int index, bool hasIcons)

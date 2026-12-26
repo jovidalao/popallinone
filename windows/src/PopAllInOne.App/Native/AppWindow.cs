@@ -7,6 +7,7 @@ using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Security;
 using Windows.Win32.System.Threading;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace PopAllInOne.App;
@@ -100,7 +101,13 @@ internal readonly record struct AppWindow(HWND Handle)
         }
     }
 
-    public bool Activate() => IsFront || PInvoke.SetForegroundWindow(Handle);
+    /// Windows only lets the program that got the last input come to the front. A key that our hook took does not count, so there is an empty one of our own.
+    public unsafe bool Activate()
+    {
+        if (IsFront) return true;
+        PInvoke.SendInput([new INPUT { type = INPUT_TYPE.INPUT_MOUSE }], sizeof(INPUT));
+        return PInvoke.SetForegroundWindow(Handle);
+    }
 
     private static readonly ConcurrentDictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase);
 

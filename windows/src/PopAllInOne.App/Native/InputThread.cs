@@ -14,8 +14,8 @@ internal sealed class InputThread : IDisposable
 {
     public GestureWatch Gestures { get; } = new();
 
-    /// Asked for every key that goes down while somebody wants keys (`WatchKeys`). True: the key is ours and no app sees it.
-    public Func<VIRTUAL_KEY, KeyModifiers, bool> KeyPressed { get; set; } = (_, _) => false;
+    /// Asked for every key that goes down while somebody wants keys (`WatchKeys`). True: the key is ours and no app sees it. The last argument: it is one of ours that is still held down.
+    public Func<VIRTUAL_KEY, KeyModifiers, bool, bool> KeyPressed { get; set; } = (_, _, _) => false;
     public event Action<int>? HotKeyPressed;
     /// When the user last pressed a mouse button, or a key while somebody wants keys. Counts like `Environment.TickCount64`.
     public long LastAction { get; private set; }
@@ -133,7 +133,7 @@ internal sealed class InputThread : IDisposable
                 else
                 {
                     LastAction = Environment.TickCount64;
-                    if (KeyPressed((VIRTUAL_KEY)k->vkCode, Keys.Held)) { swallowed.Add(k->vkCode); return (LRESULT)1; }
+                    if (KeyPressed((VIRTUAL_KEY)k->vkCode, Keys.Held, swallowed.Contains(k->vkCode))) { swallowed.Add(k->vkCode); return (LRESULT)1; }
                 }
             }
         }

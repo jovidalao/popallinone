@@ -35,6 +35,18 @@ public sealed class Pixels(int width, int height, byte[]? data = null)
 
     public Pixels Copy() => new(Width, Height, (byte[])Data.Clone());
 
+    /// Lays a picture of the same size over this one. Its colors are already multiplied with their opacity, as everything that WPF draws.
+    public void Put(Pixels drawing)
+    {
+        if (drawing.Width != Width || drawing.Height != Height) throw new ArgumentException("Another size.");
+        for (var i = 0; i < Data.Length; i += 4)
+        {
+            var rest = 255 - drawing.Data[i + 3];
+            if (rest == 255) continue;
+            for (var c = 0; c < 4; c++) Data[i + c] = (byte)Math.Min(255, drawing.Data[i + c] + (Data[i + c] * rest + 127) / 255);
+        }
+    }
+
     public Pixels OnWhite()
     {
         var flat = Copy();

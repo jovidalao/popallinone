@@ -300,3 +300,56 @@ public sealed class BrushTests : IDisposable
         Assert.Equal(new Box(0, 700, 200, 100), default(Grip).Drag(box, -500, 2000, bounds));
     }
 }
+
+public class BrushMotionTests
+{
+    private static Box At(double x, double y, double width, double height = 20) => new(x, y, width, height);
+
+    [Fact]
+    public void MarksGrowAlongTheLine()
+    {
+        Box line = At(100, 100, 80), longer = At(100, 100, 200), next = At(40, 130, 90), before = At(60, 70, 300);
+        static IReadOnlyList<Box> Glide(IReadOnlyList<Box> shown, IReadOnlyList<Box> goal) => BrushMotion.Glide(shown, goal, 0.5);
+        Assert.Equal([line], Glide([], [line])); // the first one fades in where it is
+        Assert.Equal([At(100, 100, 140)], Glide([line], [longer]));
+        Assert.Equal(At(40, 130, 45), Glide([line], [line, next])[1]); // the next line from its start
+        Assert.Equal(At(210, 70, 150), Glide([line], [before, line])[0]); // the line before from its end
+        IReadOnlyList<Box> shown = [line];
+        for (var i = 0; i < 20; i++) shown = Glide(shown, [longer, next]);
+        Assert.Equal([longer, next], shown); // and it arrives
+
+        // Labels with gaps between them are several marks on one line. Each has to follow its own.
+        Box label = At(240, 101, 50, 18), last = At(330, 100, 90);
+        Assert.Equal(At(240, 101, 25, 18), Glide([line], [line, label])[1]);
+        Assert.Equal([At(140, 100, 40), label], Glide([label], [line, label])); // drawn from right to left
+        foreach (var goal in new[] { [line, label, last, next], [label, last], [longer], new[] { before, line, last } })
+        {
+            for (var i = 0; i < 20; i++) shown = Glide(shown, goal);
+            Assert.Equal(goal, shown);
+        }
+    }
+
+    [Fact]
+    public async Task TheScreenGetsDarkAroundWhatCountsAndRestsThen()
+    {
+        using var home = new Sandbox();
+        using var history = new History(home.Home);
+        using var session = new BrushSession(BrushMode.Screenshot, new(0, 0, 400, 300), 1, Task.FromResult(new Pixels(400, 300)), [At(20, 20, 200, 200)], (null, null), home.Settings, history);
+        var motion = new BrushMotion();
+        Assert.False(motion.Step(session, 0.016)); // nothing moves while it waits, so nothing is drawn again and again
+        session.PickWindow(new(30, 30));
+        Assert.True(motion.Step(session, 0.016));
+        Assert.InRange(motion.Dim, 0.01, 0.29);
+        for (var i = 0; i < 60; i++) motion.Step(session, 0.016);
+        Assert.Equal((0.3, At(20, 20, 200, 200)), (motion.Dim, motion.Window));
+        Assert.False(motion.Step(session, 0.016));
+        session.PickWindow(new(30, 30));
+        motion.StartLine();
+        session.Down(new(50, 50));
+        session.Move(new(90, 50));
+        motion.Step(session, 0.016);
+        Assert.Null(motion.Window);
+        Assert.InRange(motion.Thin, 0.1, 0.9);
+        await Task.CompletedTask;
+    }
+}

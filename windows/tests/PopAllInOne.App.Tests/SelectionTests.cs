@@ -126,7 +126,7 @@ public sealed class SelectionTests : IDisposable
         var (version, password, button, file) = (stage.Clipboard.Version, target["password"], target["button"], target["file"]);
         Assert.Null(await stage.Select(() => Mouse.Drag(new(password.X + 5, password.Y + 10), new(password.X + 80, password.Y + 10))));
         Assert.Null(await stage.Select(() => Mouse.Drag(new(button.X + 100, button.Y + 20), new(button.X + 300, button.Y + 20))));
-        Assert.Null(await stage.Select(() => Mouse.Drag(new(file.X + 10, file.Y + 20), new(file.X + 300, file.Y + 20))));
+        Assert.Null(await stage.Select(() => Mouse.Drag(new(file.X + 10, file.Y + 20), new(file.X + 300, file.Y + 20), rest: 300))); // the first drag of an app takes a moment to begin
         Assert.Empty(stage.Gestures); // not even a gesture
         Assert.Equal(version, stage.Clipboard.Version);
     }

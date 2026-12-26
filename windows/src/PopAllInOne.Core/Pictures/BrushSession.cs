@@ -447,8 +447,9 @@ public sealed class BrushSession : IDisposable
         var made = await Cut(picture, box);
         // A newer drag, or the end: this one is not needed any more.
         if (Phase != BrushPhase.Picture || turn != crops || made is not { } cut || result is not { } before) { Drop(made?.Capture); return; }
-        result = cut.Capture;
-        Adjusted?.Invoke(before, cut.Capture, cut.Picture);
+        // It stays the same screenshot, so its card and its place in the history can be found.
+        result = cut.Capture with { Id = before.Id };
+        Adjusted?.Invoke(before, result, cut.Picture);
     }
 
     /// ponytail: cut out of the frozen screen, so a window that is partly covered shows what covers it. `PrintWindow` could do better.

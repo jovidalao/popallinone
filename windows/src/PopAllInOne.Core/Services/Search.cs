@@ -4,7 +4,11 @@ using System.Text.Json.Nodes;
 
 namespace PopAllInOne;
 
-public sealed record SearchHit(string Title, string Url, string Snippet);
+public sealed record SearchHit(string Title, string Url, string Snippet)
+{
+    /// Null for anything but a web page: a result never opens a file or runs a script.
+    public Uri? Link => Http.IsAddress(Url.Trim()) ? new(Url.Trim()) : null;
+}
 
 public sealed record SearchAnswer(string Query, string Engine, string? Summary, IReadOnlyList<SearchHit> Hits)
 {

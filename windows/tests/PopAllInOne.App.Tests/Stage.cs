@@ -13,11 +13,13 @@ internal static class Mouse
 {
     private const int Pause = 12;
 
-    public static void Drag(Point from, Point to)
+    /// `rest`: how long the mouse stands still before it is let go.
+    public static void Drag(Point from, Point to, int rest = 0)
     {
         MoveTo(from);
         Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN);
         for (var i = 1; i <= 8; i++) MoveTo(new(from.X + (to.X - from.X) * i / 8, from.Y + (to.Y - from.Y) * i / 8));
+        Thread.Sleep(rest);
         Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP);
     }
 

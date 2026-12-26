@@ -13,7 +13,8 @@ public sealed class Sandbox : IDisposable
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
-            owner.Requests.Add((request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel)));
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancel);
+            lock (owner.Requests) owner.Requests.Add((request, body)); // several engines are asked at the same time
             return owner.Answer(request);
         }
     }

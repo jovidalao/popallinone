@@ -9,6 +9,8 @@ namespace PopAllInOne;
 /// An error whose text is written for the user.
 public class PopException(string message, int code = 0, Exception? inner = null) : Exception(message, inner)
 {
+    /// Something has to be filled in on the page of that service first.
+    public const int NeedsSettings = -2;
     public int Code { get; } = code;
 }
 

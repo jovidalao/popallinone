@@ -76,7 +76,7 @@ internal sealed class BarModel
             entries.Add(new(L("Send to", "发送到"), "paperplane")
             {
                 Children = [.. Material.Length > 0 ? [MenuEntry.Header(L($"Sending: {Material}", $"本次发送：{Material}"))] : Array.Empty<MenuEntry>(),
-                    .. Channels.Select(c => new MenuEntry(c.Title, c.Icon, () => Run(c)) { Subtitle = $"{c.Badge.Label()} · {c.Subtitle}" })]
+                    .. Channels.Select(c => new MenuEntry(c.Title, c.Icon, () => Run(c)) { Subtitle = $"{c.Badge.Title()} · {c.Subtitle}" })]
             });
         return entries;
     }
@@ -270,21 +270,38 @@ internal sealed class BarWindow : Floating
     /// Read on the thread of the input.
     private volatile bool isFiltering, isFresh = true;
     private string query = "";
+    /// What the user typed to search the actions. It is the start of a question when nothing fits.
+    public string? Query => isFiltering && query.Length > 0 ? query : null;
     private int at;
 
     public BarModel Model { get; }
     public Capture Capture { get; set; }
+    /// The rules for its place next to the selection.
+    public BarPlace Spot { get; }
+    /// What it must not cover when it comes up.
+    public IReadOnlyList<Rectangle> Obstacles { get; set; } = [];
+    private Rectangle? last;
     /// The website and the app, the most exact first.
     public IReadOnlyList<string> Places { get; set; } = [];
     public string? Website { get; set; }
 
-    public BarWindow(BarModel model, bool isByKeyboard, TextCard? card = null)
+    public BarWindow(BarModel model, bool isByKeyboard, BarPlace spot, TextCard? card = null)
     {
-        (Model, Capture, this.isByKeyboard, this.card) = (model, model.Capture, isByKeyboard, card);
+        (Model, Capture, Spot, this.isByKeyboard, this.card) = (model, model.Capture, spot, isByKeyboard, card);
         Content = stack;
         Build();
         if (isByKeyboard) view.Highlighted = 0;
+        Place = size => (last = last is { } old ? spot.Resized(old, size) : spot.Frame(size, Obstacles)).Value;
+        if (isByKeyboard) ContentRendered += (_, _) => { if (!IsLeaving) KeyTakers.Add(this); };
     }
+
+    public void MoveTo(Rectangle frame)
+    {
+        (last, FixedAt) = (frame, null);
+        SlideTo(frame.Location);
+    }
+
+    public override void Away(bool isKey) => Leave();
 
     private bool IsSelection => Model.Capture.Source is CaptureSource.MouseSelection or CaptureSource.KeyboardSelection;
 

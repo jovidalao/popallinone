@@ -92,11 +92,19 @@ internal sealed class ClipboardStore
 
     public bool Write(string text, string html) => Write([((uint)CF_UNICODETEXT, Bytes(text)), (Html, HtmlFormat(html))]);
 
-    /// For apps that take a PNG and for those that only know the old format.
-    public bool WritePicture(byte[] png)
+    public bool WritePicture(byte[] png) => Write(null, png);
+
+    /// A picture for apps that take a PNG and for those that only know the old format, with or without a text.
+    public bool Write(string? text, byte[]? png)
     {
-        var picture = Pixels.Decode(png)?.OnWhite();
-        return picture is not null && Write([(Png, png), ((uint)CF_DIB, Dib(picture))]);
+        List<(uint, byte[]?)> formats = [];
+        if (png is not null)
+        {
+            if (Pixels.Decode(png)?.OnWhite() is not { } picture) return false;
+            formats.AddRange([(Png, png), ((uint)CF_DIB, Dib(picture))]);
+        }
+        if (!string.IsNullOrEmpty(text)) formats.Add(((uint)CF_UNICODETEXT, Bytes(text)));
+        return Write(formats);
     }
 
     /// Text for one paste. `wasRead` gets the process that fetched it, or 0 when that is not known. History and clipboard managers are asked to leave it alone.

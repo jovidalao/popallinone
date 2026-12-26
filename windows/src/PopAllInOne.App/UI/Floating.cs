@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -24,10 +25,12 @@ internal class Floating : Window
 
     private bool takesFocus;
     private AppWindow before;
-    private Point? fixedAt;
+    private int slides;
 
     /// Where a window of this size belongs. Asked again whenever its size changes, until the user has moved it.
     public Func<Size, Rectangle>? Place { get; set; }
+    /// The user moved it here.
+    protected Point? FixedAt { get; set; }
     /// The user moved it. The argument is where it was.
     public Action<Rectangle>? Moved { get; set; }
     public bool IsLeaving { get; private set; }
@@ -101,15 +104,17 @@ internal class Floating : Window
         if (IsLeaving) return;
         IsLeaving = true;
         KeyTakers.Remove(this);
-        Left_();
+        Gone?.Invoke();
         if (Native.Handle == default || !IsVisible) { Close(); return; }
-        All.TryRemove(Native.Handle, out _);
         LetClicksThrough();
         // The keyboard goes back to the app underneath, not to whichever window Windows picks.
         if (takesFocus && Native.IsFront && before.Exists && !before.IsOurs) before.Activate();
         if (Theme.IsStill) { Close(); return; }
-        ((UIElement)Content).Animate(OpacityProperty, 0, 0.12, Close);
+        Fading.Animate(OpacityProperty, 0, 0.12, Close);
     }
+
+    /// What fades when it leaves.
+    protected virtual UIElement Fading => (UIElement)Content;
 
     private void AddStyle(WINDOW_EX_STYLE style) =>
         PInvoke.SetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, PInvoke.GetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) | (int)style);
@@ -117,13 +122,13 @@ internal class Floating : Window
     /// For the mouse it is not there.
     protected void LetClicksThrough() => AddStyle(WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
 
-    /// Runs once when it goes, however it goes.
-    protected virtual void Left_() { }
+    /// Comes once, however it goes.
+    public event Action? Gone;
 
     protected override void OnClosed(EventArgs e)
     {
         if (Native.Handle != default) All.TryRemove(Native.Handle, out _);
-        if (!IsLeaving) { IsLeaving = true; KeyTakers.Remove(this); Left_(); }
+        if (!IsLeaving) { IsLeaving = true; KeyTakers.Remove(this); Gone?.Invoke(); }
         base.OnClosed(e);
     }
 
@@ -149,11 +154,11 @@ internal class Floating : Window
     }
 
     /// In pixels, with the size it has now.
-    public void Settle()
+    public virtual void Settle()
     {
         if (Native.Handle == default || !IsVisible || ActualWidth == 0) return;
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        if (fixedAt is { } at) MoveTo(at);
+        if (FixedAt is { } at) MoveTo(at);
         else if (Place is { } place) MoveTo(place(new((int)Math.Ceiling(ActualWidth * scale), (int)Math.Ceiling(ActualHeight * scale))).Location);
     }
 
@@ -162,6 +167,7 @@ internal class Floating : Window
     /// Follows the mouse until the button is up. A press that goes nowhere is a click. Windows' own way of moving would bring the window to the front.
     public void Drag(Action? click = null)
     {
+        slides++;
         var (start, grip) = (Frame, Screens.Pointer);
         var isDrag = false;
         void Move(object? s, MouseEventArgs e)
@@ -170,8 +176,8 @@ internal class Floating : Window
             // A hand that is not quite still while it clicks must not move the window for good.
             isDrag |= Math.Max(Math.Abs(p.X - grip.X), Math.Abs(p.Y - grip.Y)) > 5 * Scale;
             if (!isDrag) return;
-            fixedAt = new(start.X + p.X - grip.X, start.Y + p.Y - grip.Y);
-            MoveTo(fixedAt.Value);
+            FixedAt = new(start.X + p.X - grip.X, start.Y + p.Y - grip.Y);
+            MoveTo(FixedAt.Value);
         }
         void Up(object? s, EventArgs e)
         {
@@ -193,7 +199,28 @@ internal class Floating : Window
     public virtual bool WantsKey(VIRTUAL_KEY key, KeyModifiers held) => false;
     public virtual void OnKey(VIRTUAL_KEY key, KeyModifiers held) { }
 
+    /// The user did something outside of all these windows: pressed a mouse button or scrolled, or with `isKey` pressed a key.
+    public virtual void Away(bool isKey) { }
+
+    /// Moves it there in a moment.
+    public void SlideTo(Point to)
+    {
+        if (Theme.IsStill) { MoveTo(to); return; }
+        var (from, watch, mine) = (Frame.Location, Stopwatch.StartNew(), ++slides);
+        void Step(object? s, EventArgs e)
+        {
+            var t = Math.Min(1, watch.Elapsed.TotalSeconds / 0.2);
+            if (t >= 1 || IsLeaving || mine != slides) CompositionTarget.Rendering -= Step;
+            if (IsLeaving || mine != slides) return;
+            var way = 1 - Math.Pow(1 - t, 3);
+            MoveTo(new(from.X + (int)Math.Round((to.X - from.X) * way), from.Y + (int)Math.Round((to.Y - from.Y) * way)));
+        }
+        CompositionTarget.Rendering += Step;
+    }
+
     // MARK: All of them
+
+    public static IReadOnlyList<Floating> Showing => [.. All.Values.Where(w => !w.IsLeaving)];
 
     /// On any thread.
     public static bool IsAt(Point p) => AppWindow.At(p) is { IsOurs: true } window && !Framed.ContainsKey(window.Handle);
@@ -206,7 +233,7 @@ internal class Floating : Window
         framed.Closed += (_, _) => Framed.TryRemove(handle, out _);
     };
 
-    /// Keeps them out of a picture of the screen that is taken now. Other tools can still take pictures of them.
+    /// Keeps them out of a picture of the screen that is taken now, also those that still fade. Other tools can still take pictures of them.
     public static T LeftOut<T>(Func<T> takePicture)
     {
         var all = All.Keys.ToArray();
@@ -233,9 +260,11 @@ internal static class KeyTakers
     }
 
     /// On the thread of the input. False: nobody here wants this key.
-    public static bool Press(VIRTUAL_KEY key, KeyModifiers held)
+    public static bool Press(VIRTUAL_KEY key, KeyModifiers held, bool isRepeat)
     {
         if (all is not [.., var top] || !top.WantsKey(key, held)) return false;
+        // A key that is held down moves on, or deletes on. Everything else happens once.
+        if (isRepeat && key is not (VIRTUAL_KEY.VK_LEFT or VIRTUAL_KEY.VK_RIGHT or VIRTUAL_KEY.VK_UP or VIRTUAL_KEY.VK_DOWN or VIRTUAL_KEY.VK_BACK)) return true;
         top.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (!top.IsLeaving) top.OnKey(key, held); });
         return true;
     }
