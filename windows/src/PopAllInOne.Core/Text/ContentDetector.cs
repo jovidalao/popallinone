@@ -398,9 +398,11 @@ public static partial class ContentDetector
     {
         var word = text.Trim([.. " \t.,!?;:()[]‘’“”«»，。！？；：（）「」《》'\""]);
         if (word.Length < 2 || Encoding.UTF8.GetByteCount(word) > 64 || !word.All(c => char.IsLetter(c) || c is '-' or '\'' or '’')) return null;
-        // ponytail: no dictionary of Chinese words here; four characters are an idiom at most, and more are a phrase.
-        return word.Any(c => Cjk.Is(c)) && word.Length > 4 ? null : word;
+        return word.Any(c => Cjk.Is(c)) && !IsOneWord(word) ? null : word;
     }
+
+    /// Whether Chinese, Japanese or Korean text is a single word. The app asks Windows; without it, up to four characters may be one.
+    public static Func<string, bool> IsOneWord { get; set; } = word => word.Length <= 4;
 
     /// Would the user want this translated?
     internal static bool IsForeign(string text, string? language, string? preferred)

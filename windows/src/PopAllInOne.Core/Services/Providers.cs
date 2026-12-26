@@ -525,6 +525,8 @@ public sealed record NoteTarget
     [JsonIgnore] public string DisplayName => ShippedNames.Of(Id, Name);
     /// Apple Notes and Bear exist only on a Mac. Entries from a Mac's backup are left out here.
     [JsonIgnore] public bool IsForMacOnly => Kind is NoteKind.AppleNotes or NoteKind.Bear;
+    /// Whether this app is where the notes go.
+    public bool IsIn(string? app) => app is not null && (Kind, app) is (NoteKind.Obsidian, "obsidian.exe") or (NoteKind.Notion, "notion.exe") or (NoteKind.Logseq, "logseq.exe");
 
     /// The id as Notion's server wants it, from the 32 digits or from a link that ends in them. Null when there is none.
     [JsonIgnore]

@@ -33,10 +33,15 @@ public static class CaptureFiles
 {
     private static ReadOnlySpan<byte> Header => "PAIOIMG1"u8;
 
+    /// Used while Windows does not give out the saved key: a picture is never written as it is then, it is only unreadable after a restart.
+    internal static readonly byte[] SessionKey = RandomNumberGenerator.GetBytes(32);
+
     public static byte[] Read(string path)
     {
         var file = File.ReadAllBytes(path);
-        return file.AsSpan().StartsWith(Header) ? Sealed.Open(file, Secrets.HistoryKey(), Header) : file;
+        if (!file.AsSpan().StartsWith(Header)) return file;
+        try { return Sealed.Open(file, Secrets.HistoryKey(), Header); }
+        catch (CryptographicException) { return Sealed.Open(file, SessionKey, Header); }
     }
 
     public static void Write(string path, byte[] png, byte[]? key) => WriteWhole(path, key is null ? png : Sealed.Seal(png, key, Header));

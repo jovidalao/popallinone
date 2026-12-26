@@ -303,7 +303,7 @@ public enum CaptureSource
 }
 
 /// Text or a picture, and where it was. Rectangles are in physical pixels of the virtual screen, from the top left.
-public sealed class Capture
+public sealed record Capture
 {
     private readonly string? text;
 
@@ -322,15 +322,8 @@ public sealed class Capture
     public SelectionOrigin? Origin { get; init; }
     public string? AppId { get; init; }
     public string? AppName { get; init; }
-    public RectangleF Anchor { get; init; }
-    public RectangleF Screen { get; init; }
-
-    public Capture With(string? text = null, string? imagePath = null, Size? imageSize = null, CaptureSource? source = null, bool dropImage = false) => new()
-    {
-        Id = Id, Timestamp = Timestamp, Source = source ?? Source, Text = text ?? Text, QrCode = QrCode, IsEditable = IsEditable, Origin = Origin,
-        ImagePath = dropImage ? null : imagePath ?? ImagePath, ImageSize = dropImage ? null : imageSize ?? ImageSize,
-        FallbackImagePath = FallbackImagePath, FallbackImageSize = FallbackImageSize, AppId = AppId, AppName = AppName, Anchor = Anchor, Screen = Screen
-    };
+    public Rectangle Anchor { get; init; }
+    public Rectangle Screen { get; init; }
 
     public PayloadKind Kind => ImagePath is not null && (Source == CaptureSource.BrushLasso || string.IsNullOrEmpty(Text)) ? PayloadKind.Image : PayloadKind.Text;
 
@@ -342,7 +335,7 @@ public sealed class Capture
             // Reads only the head: a selection of 200 KB is not copied to show 34 characters.
             var body = (Text ?? "").AsSpan().TrimStart();
             var isCut = body.Length > 34 && !body[34..].Trim().IsEmpty;
-            var head = body[..Math.Min(34, body.Length)].ToString().Replace("\r", "").Replace('\n', ' ');
+            var head = body[..Math.Min(isCut && char.IsHighSurrogate(body[33]) ? 33 : 34, body.Length)].ToString().Replace("\r", "").Replace('\n', ' ');
             return isCut ? head + "…" : head.Trim() is { Length: > 0 } all ? all : L("Empty", "空内容");
         }
     }
