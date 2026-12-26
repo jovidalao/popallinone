@@ -27,6 +27,19 @@
           "xunit.v3.mtp-v2": "[4.0.4]"
         }
       },
+      "Acornima": {
+        "type": "Transitive",
+        "resolved": "1.9.1",
+        "contentHash": "8dzVWz1AMyCaHq1DRU+qjNGd6jZyc4BgUBhl0qqdG0y+C02f2JASQaobF+O6A9vrW2QZL5Kx2q6V/KP3Q2LU+A=="
+      },
+      "Jint": {
+        "type": "Transitive",
+        "resolved": "4.18.2",
+        "contentHash": "ApG1uckFhwSYlVzIH0zjew6tR6qtk2eYkqkQ4iVksKakDzhTzydnPs3ai/3/Fit3o7keZtW7BIGjNJGzkQYM3Q==",
+        "dependencies": {
+          "Acornima": "1.9.1"
+        }
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -184,9 +197,16 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "popagent": {
+        "type": "Project",
+        "dependencies": {
+          "PopAllInOne.Core": "[0.0.0-dev, )"
+        }
+      },
       "popallinone.core": {
         "type": "Project",
         "dependencies": {
+          "Jint": "[4.18.2, )",
           "Microsoft.ML.OnnxRuntime": "[1.32.0, )"
         }
       }

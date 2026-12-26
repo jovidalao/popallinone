@@ -4,9 +4,12 @@
     <RootNamespace>PopAllInOne</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <EmbeddedResource Include="..\..\..\web\icons.json" LogicalName="icons.json" />
     <EmbeddedResource Include="Actions\pinyin.txt" LogicalName="pinyin.txt" />
+    <EmbeddedResource Include="Plugins\bridge.js" LogicalName="bridge.js" />
+    <EmbeddedResource Include="..\..\..\macos\Sources\PopAllInOneCore\Plugins\PluginGuide.md" LogicalName="PluginGuide.md" />
     <InternalsVisibleTo Include="PopAllInOne.Core.Tests" />
     <InternalsVisibleTo Include="PopAllInOne.App.Tests" />
     <InternalsVisibleTo Include="PopAllInOne" />
