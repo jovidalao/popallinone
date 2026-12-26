@@ -139,6 +139,11 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
+      "Velopack": {
+        "type": "Transitive",
+        "resolved": "1.2.161",
+        "contentHash": "OpHNacIumnkhaaX3ZlQ/TCR4YPOJvud2/PAOoWb6o+mIrLwIVA275I5wAgt4q/1O2VrJeDwR1qFQyqzG4lUArg=="
+      },
       "xunit.analyzers": {
         "type": "Transitive",
         "resolved": "2.4.0",
@@ -224,6 +229,7 @@
           "Markdig": "[1.8.0, )",
           "Microsoft.Web.WebView2": "[1.0.4443.33, )",
           "PopAllInOne.Core": "[0.0.0-dev, )",
+          "Velopack": "[1.2.161, )",
           "popagent": "[0.0.0-dev, )"
         }
       },

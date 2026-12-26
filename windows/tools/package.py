@@ -1,0 +1,94 @@
+"""Build one Windows architecture, self-contained, without publishing it."""
+from pathlib import Path
+import argparse
+import hashlib
+import os
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+project = root / "src/PopAllInOne.App"
+artifacts = root / "artifacts"
+os.chdir(root)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("arch", choices=["x64", "arm64"])
+parser.add_argument("--release", action="store_true", help="Use the stable changelog version and enable the installed app's update feed.")
+args = parser.parse_args()
+rid = "win-" + args.arch
+version = re.search(r"^## (\d+\.\d+\.\d+)", (root.parent / "CHANGELOG.md").read_text(encoding="utf8"), re.M)[1]
+if not args.release:
+    version += "-preview." + subprocess.check_output(["git", "rev-list", "--count", "HEAD"], text=True).strip()
+paio = artifacts / ("paio-" + args.arch) / "paio.exe"
+if not paio.is_file():
+    paio = artifacts / "paio/paio.exe"
+
+
+def verify_arch(file):
+    with file.open("rb") as stream:
+        stream.seek(60)
+        stream.seek(struct.unpack("<I", stream.read(4))[0])
+        signature, machine = struct.unpack("<4sH", stream.read(6))
+        if signature != b"PE\0\0" or machine != {"x64": 0x8664, "arm64": 0xaa64}[args.arch]:
+            raise SystemExit(f"Wrong architecture for {rid}: {file}")
+
+
+def run(*cmd):
+    subprocess.run(cmd, check=True)
+
+
+if not paio.is_file():
+    raise SystemExit("Build the matching Swift paio.exe first. See DEVELOPMENT.md, section 6.")
+verify_arch(paio)
+tool_version = ET.parse(project / "PopAllInOne.App.csproj").find(".//PackageReference[@Include='Velopack']").attrib["Version"]
+tools = artifacts / "tools" / tool_version
+vpk = tools / ("vpk.exe" if os.name == "nt" else "vpk")
+if not vpk.exists():
+    run("dotnet", "tool", "install", "vpk", "--version", tool_version, "--tool-path", tools)
+
+folder = artifacts / "publish" / rid
+out = artifacts / "packages" / rid / version
+if folder.exists():
+    shutil.rmtree(folder)
+run("dotnet", "publish", project, "-c", "Release", "-r", rid, "--self-contained", "true", "-o", folder,
+    "-p:NuGetLockFilePath=obj/pack.lock.json", "-p:DebugType=None", "-p:DebugSymbols=false", "-p:Version=" + version)
+shutil.copy2(paio, folder / "paio.exe")
+for file in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "onnxruntime.dll", "WebView2Loader.dll", "coreclr.dll"]:
+    verify_arch(folder / file)
+for file in ["PopAllInOne.dll", "popagent.dll", "Plugin.ico", "models/det.onnx", "models/rec.onnx",
+             "PopAllInOne.runtimeconfig.json", "popagent.runtimeconfig.json"]:
+    if not (folder / file).is_file():
+        raise SystemExit("Missing " + file)
+for name in ["LICENSE", "THIRD_PARTY_NOTICES.md"]:
+    shutil.copy2(root.parent / name, folder)
+for path in ["macos/Vendor/kubai-icons-swift/LICENSE", "macos/Sources/PopAllInOneCore/Services/Defuddle/LICENSE",
+             "macos/Sources/PopAllInOneCore/WordmarkFonts/Caveat-OFL.txt", "macos/Sources/PopAllInOneCore/WordmarkFonts/PlusJakartaSans-OFL.txt"]:
+    origin = root.parent / path
+    shutil.copy2(origin, folder / (origin.parent.name + "-" + origin.name))
+out.mkdir(parents=True, exist_ok=True)
+run(vpk, *([] if platform.system() == "Windows" else ["[win]"]), "pack", "--packId", "PopAllInOne.Windows",
+    "--packTitle", "PopAllInOne", "--packAuthors", "PopAllInOne", "--packVersion", version, "--packDir", folder,
+    "--mainExe", "PopAllInOne.exe", "--runtime", rid, "--channel", rid, "--icon", project / "Assets/App.ico",
+    "--outputDir", out, "--shortcuts", "StartMenuRoot", "--delta", "None")
+for glob in ("*Setup.exe", "*Portable.zip", "*-full.nupkg", "releases." + rid + ".json"):
+    if not list(out.glob(glob)):
+        raise SystemExit("Missing output: " + glob)
+with zipfile.ZipFile(next(out.glob("*Portable.zip"))) as portable:
+    if portable.testzip() is not None:
+        raise SystemExit("Damaged portable archive")
+    for item in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "models/det.onnx", "models/rec.onnx"]:
+        if not any(f.endswith("/" + item) or f == item for f in portable.namelist()):
+            raise SystemExit("Portable archive lacks " + item)
+with (out / "SHA256SUMS").open("w", encoding="ascii") as sums:
+    for file in sorted(out.iterdir()):
+        if file.is_file() and file.name != "SHA256SUMS":
+            with file.open("rb") as stream:
+                digest = hashlib.sha256()
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+                print(digest.hexdigest(), " ", file.name, sep="", file=sums)
+print(out)

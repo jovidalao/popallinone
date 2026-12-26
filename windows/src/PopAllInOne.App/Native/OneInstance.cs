@@ -41,10 +41,19 @@ internal sealed class OneInstance : IDisposable
                 await pipe.WaitForConnectionAsync(end.Token);
                 using var patience = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
                 patience.CancelAfter(3000);
-                if (await JsonSerializer.DeserializeAsync<string[]>(pipe, cancellationToken: patience.Token) is { Length: <= 100 } asked) open(asked);
+                // Even a quoted Windows command line cannot exceed 32,767 UTF-16 units.
+                using var bytes = new MemoryStream();
+                var buffer = new byte[8192];
+                int n;
+                while ((n = await pipe.ReadAsync(buffer, patience.Token)) > 0)
+                {
+                    if (bytes.Length + n > 256 * 1024) throw new InvalidDataException();
+                    bytes.Write(buffer, 0, n);
+                }
+                if (JsonSerializer.Deserialize<string[]>(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)) is { Length: <= 100 } asked) open(asked);
             }
             catch (OperationCanceledException) { }
-            catch (Exception e) when (e is IOException or JsonException) { }
+            catch (Exception e) when (e is IOException or InvalidDataException or JsonException) { }
         }
     }
 

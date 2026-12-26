@@ -99,6 +99,7 @@ internal sealed class SettingsWindow : FramedWindow
             SettingsPage.Brush => new BrushPage(app, this),
             SettingsPage.About => new AboutPage(app),
             SettingsPage.Agents => new AgentsPage(app),
+            SettingsPage.Plugins => new PluginsPage(app, plugin),
             SettingsPage.Services => new ServicesPage(app, this, service ?? ServicePage.Ai),
             SettingsPage.Shortcuts => new ShortcutsPage(app),
             SettingsPage.History => new HistoryPage(app),

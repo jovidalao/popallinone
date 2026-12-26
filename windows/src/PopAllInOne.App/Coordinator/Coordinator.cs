@@ -64,9 +64,12 @@ internal sealed partial class Coordinator : IDisposable
         Input.WatchesMouse = true;
         WatchDoubleCopy();
 
-        await Plugins.Load();
+        StartTray();
+        try { await Plugins.Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Toast.Warn(e.Message); }
         StartAgents();
         await Shortcuts.Register(Settings);
+        Ui.Go(() => Updates.Check(true));
     }
 
     public void Dispose()
@@ -123,6 +126,7 @@ internal sealed partial class Coordinator : IDisposable
     {
         if (IsBrushing) return; // on the brush every click is part of it
         epoch++;
+        Menu.CloseAll();
         foreach (var window in Floating.Showing) window.Away(isKey);
     }
 

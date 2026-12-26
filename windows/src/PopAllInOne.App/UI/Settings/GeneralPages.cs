@@ -191,7 +191,14 @@ internal sealed class AboutPage : SettingsView
             Ui.Label(L("Free and open source under GPL-3.0", "免费开源，采用 GPL-3.0 许可证"), 12, Theme.Muted))), 20);
 
         var updates = Group(L("Updates", "软件更新"));
-        LinkRow(updates, L("Download the Latest Version", "下载最新版本"), AppInfo.IsRelease ? null : L("This copy was built locally and does not update itself", "当前是本地构建的版本，不会自动更新"), "download", Repository + "/releases/latest");
+        if (app.Updates.Available)
+        {
+            var automatic = L("Download Updates Automatically", "自动下载更新");
+            Add(updates, Row(automatic, L("Checks daily. Restart when you’re ready.", "每天检查，可自行选择重启安装的时间。"), "download",
+                Ui.Switch(automatic, app.Updates.Automatic, value => app.Updates.Automatic = value)));
+            Add(updates, Row(L("Windows Updates", "Windows 版更新"), null, null, Small(L("Check Now", "立即检查"), () => Ui.Go(() => app.Updates.Check(false)))));
+        }
+        else Add(updates, Note(L("This build does not check for updates.", "此构建不会自动检查更新。")));
         LinkRow(updates, L("What’s New", "更新日志"), null, "list", $"{Repository}/blob/main/{L("CHANGELOG.md", "CHANGELOG.zh-CN.md")}");
 
         var help = Group(L("Help", "帮助"));

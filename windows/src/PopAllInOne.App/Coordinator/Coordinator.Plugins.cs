@@ -52,7 +52,7 @@ internal sealed partial class Coordinator
     });
 
     /// A link on the website: `popallinone://plugin?id=…`
-    private void InstallFromDirectory(string id) => Ui.Go(async () =>
+    public void InstallFromDirectory(string id) => Ui.Go(async () =>
     {
         try { Reviews.Add(await PluginDirectory.Download(id), new PluginOrigin.Directory()); }
         catch (PopException e) { Toast.Warn(e.Message, 4); }

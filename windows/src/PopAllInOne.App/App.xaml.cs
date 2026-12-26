@@ -25,11 +25,16 @@ public partial class App : Application
         Loc.SetAppLanguage(store.Current.AppLanguage);
         Theme.Start(store.Current.AppearancePreset);
         coordinator = new(store, new History(null, Platform.ReadText), new PluginStore(), input, Clipboard, new Automation());
-        instance.Listen(asked => Dispatcher.BeginInvoke(() => coordinator.OpenFromOutside(asked)));
+        var pending = new Queue<string[]>();
+        var ready = false;
+        instance.Listen(asked => Dispatcher.BeginInvoke(() => { if (ready) coordinator.OpenFromOutside(asked); else pending.Enqueue(asked); }));
         Ui.Go(async () =>
         {
             await coordinator.Start();
+            ready = true;
+            if (!store.Current.HasCompletedOnboarding && e.Args.Length == 0) coordinator.ShowGuide();
             if (e.Args.Length > 0) coordinator.OpenFromOutside(e.Args);
+            while (pending.TryDequeue(out var asked)) coordinator.OpenFromOutside(asked);
         });
     }
 

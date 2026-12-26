@@ -26,6 +26,12 @@ internal static class Startup
         get { using var key = Registry.CurrentUser.OpenSubKey(Vetoes); return IsOn && key?.GetValue(Entry) is byte[] { Length: > 0 } state && (state[0] & 1) != 0; }
     }
 
+    public static void RemoveIfOurs()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(Run);
+        if (key?.GetValue(Entry) as string == Command) IsOn = false;
+    }
+
     /// An update or a move put the app somewhere else.
     public static void Refresh() { if (IsOn) IsOn = true; }
 }

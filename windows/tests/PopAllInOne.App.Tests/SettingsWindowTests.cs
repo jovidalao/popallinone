@@ -46,6 +46,50 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
     }
 
     [Fact]
+    public void LinksOpenSpecificSettingsAndTheTrayReopensTheGuide()
+    {
+        app.On(() => app.It.OpenFromOutside(["popallinone://settings?tab=services&sub=notes"]));
+        var window = app.Framed<SettingsWindow>();
+        app.Until(() => window.View is ServicesPage { Page: ServicePage.Notes }, "the requested service");
+        app.On(window.Close);
+        app.On(app.It.ShowTray);
+        var menu = app.Opened<Menu>();
+        Assert.Contains("Settings…", app.TextIn(menu));
+        WholeApp.Shoot("tray", app.On(() => WholeApp.FrameOf(menu)));
+        app.On(app.It.ShowTray);
+        app.Until(() => !app.IsOpen<Menu>(), "the tray to close");
+        app.On(() => app.It.OpenFromOutside(["popallinone://onboarding"]));
+        var guide = app.Framed<GuideWindow>();
+        foreach (var label in new[] { "Select text", "Highlight words", "Find PopAllInOne" })
+        {
+            app.Until(() => app.TextIn(guide).Contains(label), label);
+            WholeApp.Shoot("guide-" + label.Split(' ')[0], app.On(() => WholeApp.FrameOf(guide)));
+            app.Click(guide, label.StartsWith("Find") ? "Done" : "Next");
+        }
+        app.Until(() => !app.IsFramedOpen<GuideWindow>(), "the guide to close");
+        Assert.True(app.It.Settings.HasCompletedOnboarding);
+    }
+
+    [Fact]
+    public void NeitherAFileNorADraftCanSkipSourceReview()
+    {
+        Repository.UsePaio();
+        var file = Path.Combine(Repository.Root(), "Plugins", "slugify.paio");
+        var before = app.On(() => app.It.Plugins.All.Count);
+        app.On(() => app.It.OpenFromOutside([file]));
+        var review = app.Framed<PluginReviewWindow>();
+        app.On(review.Close);
+        app.Until(() => app.It.Reviews.Current is null, "file review to end");
+        app.On(() => app.It.OpenSettings(SettingsPage.Plugins, plugin: File.ReadAllText(file)));
+        var window = app.Framed<SettingsWindow>();
+        app.Click(window, "Review & Save…");
+        review = app.Framed<PluginReviewWindow>();
+        app.On(review.Close);
+        app.Until(() => app.It.Reviews.Current is null, "draft review to end");
+        Assert.Equal(before, app.On(() => app.It.Plugins.All.Count));
+    }
+
+    [Fact]
     public void AllServiceCategoriesHaveTheirOwnSettings()
     {
         var window = Open(SettingsPage.Services);

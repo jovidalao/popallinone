@@ -83,3 +83,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "screenshots-${{ matrix.os }}", path: "${{ runner.temp }}/screenshots", if-no-files-found: ignore, retention-days: 7 }
+      - name: Build and exercise the self-contained installer
+        run: |
+          python tools/package.py "${{ matrix.arch }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/test_package.ps1 -Arch "${{ matrix.arch }}"

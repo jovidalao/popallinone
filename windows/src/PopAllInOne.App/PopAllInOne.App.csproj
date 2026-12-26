@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <StartupObject>PopAllInOne.App.Distribution</StartupObject>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <AssemblyName>PopAllInOne</AssemblyName>
     <RootNamespace>PopAllInOne.App</RootNamespace>
@@ -14,7 +15,9 @@
     <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
     <Resource Include="Assets\App.ico" />
+    <Content Include="Assets\Plugin.ico" Link="Plugin.ico" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <ProjectReference Include="../PopAllInOne.Core/PopAllInOne.Core.csproj" />

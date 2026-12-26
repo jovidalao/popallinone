@@ -6,7 +6,7 @@ public static class AppInfo
 {
     /// `1.4.0`, or `0.0.0-dev` for a build that is not a release.
     public static string Version { get; internal set; } = typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
-    public static bool IsRelease => !Version.StartsWith("0.0.0");
+    public static bool IsRelease => !Version.StartsWith("0.0.0") && !Version.Contains('-');
 
     /// Compares by number, part for part. A build that is not a release counts as the newest.
     public static bool IsNewer(string version, string than)
