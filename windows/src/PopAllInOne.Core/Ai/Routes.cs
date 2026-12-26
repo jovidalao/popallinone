@@ -35,15 +35,15 @@ public sealed record AiChannel(string Id, string Title, string Subtitle, ActionI
 public static class AiChannels
 {
     private static readonly Lock Gate = new();
-    private static (DateTime At, int Keys, string Custom, List<DesktopAiApp> Apps) apps;
+    private static (DateTime At, string Custom, List<DesktopAiApp> Apps) apps;
 
-    /// The start menu takes a while to read, and every bar asks for it.
-    private static List<DesktopAiApp> Apps(Settings settings)
+    /// The AI apps of this computer, the websites of the others, and the user's own. The start menu takes a while to read, and every bar asks for it.
+    public static IReadOnlyList<DesktopAiApp> Apps(Settings settings)
     {
         lock (Gate)
         {
             var custom = Json.Write(settings.CustomDesktopAITargets) + CurrentLanguageKey;
-            if (apps.Apps is null || DateTime.UtcNow - apps.At > TimeSpan.FromSeconds(20) || apps.Custom != custom) apps = (DateTime.UtcNow, 0, custom, DesktopAiApp.Find(settings.CustomDesktopAITargets));
+            if (apps.Apps is null || DateTime.UtcNow - apps.At > TimeSpan.FromSeconds(20) || apps.Custom != custom) apps = (DateTime.UtcNow, custom, DesktopAiApp.Find(settings.CustomDesktopAITargets));
             return apps.Apps;
         }
     }

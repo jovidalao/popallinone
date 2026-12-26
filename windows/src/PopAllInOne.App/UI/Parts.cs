@@ -194,6 +194,16 @@ internal static class Parts
         return words;
     }
 
+    /// Asks before something that cannot be taken back, or that gives a program rights. Enter means no.
+    public static bool Confirm(Window? owner, string question, string details, string yes)
+    {
+        System.Windows.Forms.Application.EnableVisualStyles();
+        var (go, stop) = (new System.Windows.Forms.TaskDialogButton(yes), new System.Windows.Forms.TaskDialogButton(L("Cancel", "取消")));
+        var page = new System.Windows.Forms.TaskDialogPage { Caption = "PopAllInOne", Heading = question, Text = details, Buttons = { go, stop }, DefaultButton = stop, AllowCancel = true };
+        var window = owner is null ? 0 : new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+        return (window == 0 ? System.Windows.Forms.TaskDialog.ShowDialog(page) : System.Windows.Forms.TaskDialog.ShowDialog(window, page)) == go;
+    }
+
     /// The menu of a button in a window with a frame. Windows' own, which arrows, letters and screen readers know.
     public static void Drop(Button from, IEnumerable<MenuEntry> entries)
     {

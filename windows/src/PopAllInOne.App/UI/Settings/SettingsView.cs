@@ -5,7 +5,7 @@ using System.Windows.Controls;
 namespace PopAllInOne.App;
 
 /// One page of the settings: groups of rows that show the settings and change them. What another part of the app changes shows up here too.
-internal abstract class SettingsView : StackPanel
+internal abstract partial class SettingsView : StackPanel
 {
     protected Coordinator App { get; }
     protected SettingsStore Store => App.Store;

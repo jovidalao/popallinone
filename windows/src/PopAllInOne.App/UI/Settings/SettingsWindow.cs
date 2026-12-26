@@ -51,7 +51,8 @@ internal sealed class SettingsWindow : FramedWindow
         language = Loc.Current;
         ShowList();
         app.Store.Changed += OnChanged;
-        Closed += (_, _) => { app.Store.Changed -= OnChanged; (View as IDisposable)?.Dispose(); };
+        app.Plugins.Changed += OnChanged;
+        Closed += (_, _) => { app.Store.Changed -= OnChanged; app.Plugins.Changed -= OnChanged; (View as IDisposable)?.Dispose(); };
         // Something may have changed elsewhere: a start entry in Task Manager, an app that was installed.
         Activated += (_, _) => View?.Refresh();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; search.Box.Focus(); search.Box.SelectAll(); } };
@@ -92,6 +93,7 @@ internal sealed class SettingsWindow : FramedWindow
             SettingsPage.Selection => new SelectionPage(app),
             SettingsPage.Brush => new BrushPage(app, this),
             SettingsPage.About => new AboutPage(app),
+            SettingsPage.Actions => new ActionsPage(app),
             _ => new GeneralPage(app)
         };
         top.Child = View.Top;
