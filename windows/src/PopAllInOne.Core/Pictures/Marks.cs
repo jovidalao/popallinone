@@ -6,16 +6,16 @@ namespace PopAllInOne;
 public enum MarkTool { Arrow, Box, Text, Number, Mosaic, Mask }
 
 /// Something drawn on a screenshot. Places are from 0 to 1. An arrow points at `To`; a label or number sits at `From`.
-public sealed record Mark(MarkTool Tool, PointF From, PointF To, string Text = "")
+public sealed record Mark(MarkTool Tool, Spot From, Spot To, string Text = "")
 {
     public Guid Id { get; } = Guid.NewGuid();
     public Box Box => Box.Between(Math.Min(From.X, To.X), Math.Min(From.Y, To.Y), Math.Max(From.X, To.X), Math.Max(From.Y, To.Y));
 
-    public static Mark Cover(Box box) => new(MarkTool.Mask, new((float)box.X, (float)box.Y), new((float)box.Right, (float)box.Bottom));
+    public static Mark Cover(Box box) => new(MarkTool.Mask, new(box.X, box.Y), new(box.Right, box.Bottom));
 
     public Mark Moved(double dx, double dy)
     {
-        PointF Shifted(PointF p) => new((float)Math.Clamp(p.X + dx, 0, 1), (float)Math.Clamp(p.Y + dy, 0, 1));
+        Spot Shifted(Spot p) => new(Math.Clamp(p.X + dx, 0, 1), Math.Clamp(p.Y + dy, 0, 1));
         return this with { From = Shifted(From), To = Shifted(To) };
     }
 

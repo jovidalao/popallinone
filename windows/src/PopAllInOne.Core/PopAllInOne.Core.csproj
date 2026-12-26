@@ -8,6 +8,7 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <EmbeddedResource Include="..\..\..\web\icons.json" LogicalName="icons.json" />
     <EmbeddedResource Include="Actions\pinyin.txt" LogicalName="pinyin.txt" />
+    <EmbeddedResource Include="Pictures\characters.txt" LogicalName="characters.txt" />
     <EmbeddedResource Include="Plugins\bridge.js" LogicalName="bridge.js" />
     <EmbeddedResource Include="..\..\..\macos\Sources\PopAllInOneCore\Plugins\PluginGuide.md" LogicalName="PluginGuide.md" />
     <EmbeddedResource Include="..\..\..\macos\Sources\PopAllInOneCore\Services\Defuddle\defuddle.js" LogicalName="defuddle.js" />
@@ -15,4 +16,15 @@
     <InternalsVisibleTo Include="PopAllInOne.App.Tests" />
     <InternalsVisibleTo Include="PopAllInOne" />
   </ItemGroup>
+
+  <!-- The models that read text. Too large for the repository: fetched once from the publisher, and only this exact version is accepted. -->
+  <ItemGroup>
+    <Model Include="det" Repository="PP-OCRv6_small_det_onnx" Revision="28fe5895c24fd108c19eb3e8479f4ab385fbfc62" Hash="d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e" />
+    <Model Include="rec" Repository="PP-OCRv6_small_rec_onnx" Revision="b8f84f0b80c529de40b4fbb3544b84fa7233a513" Hash="5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634" />
+    <Content Include="..\..\artifacts\models\det.onnx;..\..\artifacts\models\rec.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="FetchModels" BeforeTargets="AssignTargetPaths">
+    <DownloadFile Condition="!Exists('..\..\artifacts\models\%(Model.Identity).onnx')" SourceUrl="https://huggingface.co/PaddlePaddle/%(Model.Repository)/resolve/%(Model.Revision)/inference.onnx" DestinationFolder="..\..\artifacts\models" DestinationFileName="%(Model.Identity).onnx" Retries="3" />
+    <VerifyFileHash File="..\..\artifacts\models\%(Model.Identity).onnx" Hash="%(Model.Hash)" />
+  </Target>
 </Project>

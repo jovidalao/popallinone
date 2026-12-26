@@ -7,6 +7,8 @@ using PopAllInOne.Agent;
 
 // `script` is for the app itself: it runs a JavaScript plugin here, so that a broken one cannot take the app down.
 if (args is ["script"]) return await PluginScript.Serve(Console.OpenStandardInput(), Console.OpenStandardOutput());
+// So is `ocr`: it reads the text in pictures, and its memory is free again when it ends.
+if (args is ["ocr"]) return await TextScanner.Serve(Console.OpenStandardInput(), Console.OpenStandardOutput());
 
 // Programs that read this expect UTF-8. A person at a console sees it in the code page of the console.
 var utf8 = new UTF8Encoding(false);

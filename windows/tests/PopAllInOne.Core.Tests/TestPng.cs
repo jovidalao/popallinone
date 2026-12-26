@@ -54,7 +54,7 @@ public static class TestPng
         return ~crc;
     }
 
-    private static Pixels Read(byte[] file)
+    public static Pixels Read(byte[] file)
     {
         var size = Pixels.SizeOfPng(file);
         if (size.IsEmpty || file[24] != 8 || file[25] is not (2 or 6) || file[28] != 0) throw new InvalidDataException("a kind of PNG that these tests do not read");

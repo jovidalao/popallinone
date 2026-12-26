@@ -14,7 +14,7 @@ public class PictureTests
         return picture;
     }
 
-    private static Mark Drag(MarkTool tool, double x, double y, double width, double height) => new(tool, new((float)(x + width), (float)(y + height)), new((float)x, (float)y)); // from the bottom right
+    private static Mark Drag(MarkTool tool, double x, double y, double width, double height) => new(tool, new(x + width, y + height), new(x, y)); // from the bottom right
 
     [Fact]
     public void MasksAndMosaicsLeaveNothingOfTheOriginal()

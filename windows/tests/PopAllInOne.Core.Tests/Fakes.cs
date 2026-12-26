@@ -79,3 +79,33 @@ public static class Check
         return all;
     }
 }
+
+/// Runs a test on one thread, as the interface does: what follows an `await` comes back to it.
+public static class Pump
+{
+    private sealed class Loop : SynchronizationContext
+    {
+        public System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback, object?)> Work { get; } = [];
+        public override void Post(SendOrPostCallback action, object? state) { try { Work.Add((action, state)); } catch (InvalidOperationException) { } } // the test is over
+    }
+
+    public static void Run(Func<Task> test)
+    {
+        var (before, loop) = (SynchronizationContext.Current, new Loop());
+        SynchronizationContext.SetSynchronizationContext(loop);
+        try
+        {
+            var all = test();
+            all.ContinueWith(_ => loop.Work.CompleteAdding(), TaskScheduler.Default);
+            foreach (var (action, state) in loop.Work.GetConsumingEnumerable()) action(state);
+            all.GetAwaiter().GetResult();
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(before); }
+    }
+
+    public static async Task Until(Func<bool> isDone, string what, int seconds = 15)
+    {
+        for (var i = 0; i < seconds * 100 && !isDone(); i++) await Task.Delay(10);
+        Assert.True(isDone(), what);
+    }
+}

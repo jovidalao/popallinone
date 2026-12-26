@@ -7,8 +7,8 @@ namespace PopAllInOne;
 /// Turns a picture into text with the engine the user chose.
 public static class OcrService
 {
-    /// The engine on this computer. The app connects it.
-    public static Func<Pixels, CancellationToken, Task<string>> OnDevice { get; set; } = (_, _) => throw new NotSupportedException();
+    /// The engine on this computer.
+    public static Func<Pixels, CancellationToken, Task<string>> OnDevice { get; set; } = async (image, cancel) => TextLayout.Text(await TextScanner.Shared.Read(image, cancel));
 
     public static async Task<string> Recognize(Pixels image, OcrProvider provider, Settings settings, CancellationToken cancel = default)
     {

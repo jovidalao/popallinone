@@ -2,7 +2,12 @@ using System.Drawing;
 
 namespace PopAllInOne;
 
-/// A part of a picture, from 0 to 1, measured from the top left.
+public readonly record struct Spot(double X, double Y)
+{
+    public double DistanceTo(Spot other) => Math.Sqrt((X - other.X) * (X - other.X) + (Y - other.Y) * (Y - other.Y));
+}
+
+/// A rectangle measured from the top left, in pixels, or from 0 to 1 as a part of a picture.
 public readonly record struct Box(double X, double Y, double Width, double Height)
 {
     public double Right => X + Width;
@@ -15,6 +20,11 @@ public readonly record struct Box(double X, double Y, double Width, double Heigh
     public static Box Of(Rectangle part, Size whole) => new((double)part.X / whole.Width, (double)part.Y / whole.Height, (double)part.Width / whole.Width, (double)part.Height / whole.Height);
 
     public Box Union(Box other) => Between(Math.Min(X, other.X), Math.Min(Y, other.Y), Math.Max(Right, other.Right), Math.Max(Bottom, other.Bottom));
+
+    public Box Grown(double x, double y) => new(X - x, Y - y, Width + 2 * x, Height + 2 * y);
+    public bool Contains(Spot p) => p.X >= X && p.X <= Right && p.Y >= Y && p.Y <= Bottom;
+    /// From parts of a picture to its pixels.
+    public Box Scaled(double width, double height) => new(X * width, Y * height, Width * width, Height * height);
 
     /// Empty when they do not meet.
     public Box Intersect(Box other)
@@ -41,10 +51,12 @@ public sealed record FoundCode(string Text, Box Box, bool IsQr);
 
 public sealed record SensitiveRegion(SensitiveKind Kind, Box Box);
 
-/// What this computer finds in a picture without any network. The app connects the engines.
+/// What this computer finds in a picture without any network. The places are parts of the picture, from 0 to 1.
 public static class Sight
 {
-    public static Func<Pixels, CancellationToken, Task<IReadOnlyList<OcrLine>>> ReadLines { get; set; } = (_, _) => throw new NotSupportedException();
+    public static Func<Pixels, CancellationToken, Task<IReadOnlyList<OcrLine>>> ReadLines { get; set; } = async (picture, cancel) =>
+        [.. (await TextScanner.Shared.Read(picture, cancel)).Select(l => new OcrLine(l.Text, l.Box.Scaled(1.0 / picture.Width, 1.0 / picture.Height), [.. l.Characters.Select(c => c.Scaled(1.0 / picture.Width, 1.0 / picture.Height))]))];
+    /// Windows does this. The app connects it.
     public static Func<Pixels, CancellationToken, Task<IReadOnlyList<Box>>> FindFaces { get; set; } = (_, _) => throw new NotSupportedException();
     public static Func<Pixels, IReadOnlyList<FoundCode>> FindCodes { get; set; } = _ => throw new NotSupportedException();
 
