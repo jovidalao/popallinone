@@ -3,7 +3,7 @@ id: slugify
 name: Make URL Slug
 description: Copy the selected title as a lowercase URL slug
 author: PopAllInOne
-version: 1.1.0
+version: 1.2.0
 icon: kubai:link
 output: copy
 
@@ -11,10 +11,11 @@ output: copy
 const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
 ObjC.import("stdlib")
 function fail(message) { console.log(message); $.exit(1) }
+const zh = $.NSLocale.preferredLanguages.js[0].js.startsWith("zh")
 
 const slug = text.toLowerCase().normalize("NFKD")
   .replace(/[\u0300-\u036f'\u2019]/g, "") // accents and apostrophes
   .normalize("NFC")
   .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
   .replace(/^-|-$/g, "")
-slug || fail("Nothing to turn into a slug")
+slug || fail(zh ? "选中内容里没有可用的文字" : "Nothing to turn into a slug")

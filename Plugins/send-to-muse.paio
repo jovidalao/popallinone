@@ -1,0 +1,109 @@
+paio 1
+id: send-to-muse
+name: 发送到 Muse
+description: 打开本机的 Muse 应用，并将选中的文字或截图粘贴到输入框中（内容会通过剪贴板发送到 Muse）
+author: jovi
+version: 1.0.1
+icon: app:com.meta.endo
+when: text, image
+option.app: text "应用名称" Muse
+option.new_chat: choice "新建对话再粘贴" 否 = no | 是 = yes
+option.auto_send: choice "粘贴后自动发送" 否 = no | 是 = yes
+permissions: full
+output: none
+
+--- shell
+setopt pipefail
+export LANG=en_US.UTF-8
+
+app_name="${POP_OPTION_APP:-Muse}"
+
+if [[ -n "$POP_IMAGE_PATH" && -f "$POP_IMAGE_PATH" ]]; then
+  osascript - "$POP_IMAGE_PATH" <<'EOF'
+on run argv
+  set imgPath to item 1 of argv
+  set the clipboard to (read (POSIX file imgPath) as «class PNGf»)
+end run
+EOF
+else
+  text="$POP_TEXT"
+  if [[ -z "$text" ]]; then
+    text=$(cat)
+  fi
+  if [[ -z "$text" ]]; then
+    echo "没有可发送的文字或图片" >&2
+    exit 1
+  fi
+  print -rn -- "$text" | pbcopy
+fi
+
+open -a "$app_name" || { echo "无法打开应用「$app_name」，请检查插件设置中的应用名称" >&2; exit 1; }
+
+osascript - "$app_name" "${POP_OPTION_NEW_CHAT:-no}" "${POP_OPTION_AUTO_SEND:-no}" <<'EOF'
+on run argv
+  set appName to item 1 of argv
+  set newChat to item 2 of argv
+  set autoSend to item 3 of argv
+
+  tell application "System Events"
+    set targetProc to missing value
+    repeat 25 times
+      try
+        set frontProc to first process whose frontmost is true
+        if (name of frontProc is appName) or (bundle identifier of frontProc is "com.meta.endo") then
+          if (count of windows of frontProc) > 0 then
+            set targetProc to frontProc
+            exit repeat
+          end if
+        end if
+      end try
+      delay 0.15
+    end repeat
+
+    if targetProc is missing value then
+      error "Muse 窗口未就绪"
+    end if
+
+    delay 0.35
+
+    if newChat is "yes" then
+      key code 45 using command down
+      delay 0.4
+    end if
+
+    -- 若当前焦点不在输入框，尝试自动聚焦窗口中的输入框
+    set isTextFocused to false
+    try
+      set focusedEl to value of attribute "AXFocusedUIElement" of targetProc
+      set focusedRole to role of focusedEl
+      if focusedRole is "AXTextArea" or focusedRole is "AXTextField" then
+        set isTextFocused to true
+      end if
+    end try
+
+    if not isTextFocused then
+      try
+        set allElems to entire contents of window 1 of targetProc
+        repeat with i from (count of allElems) to 1 by -1
+          set el to item i of allElems
+          try
+            if role of el is "AXTextArea" then
+              set value of attribute "AXFocused" of el to true
+              delay 0.2
+              exit repeat
+            end if
+          end try
+        end repeat
+      end try
+    end if
+
+    -- 使用物理键码 9 (V) 粘贴，避免中文输入法下 keystroke "v" 失效
+    key code 9 using command down
+
+    if autoSend is "yes" then
+      delay 0.3
+      key code 36
+    end if
+  end tell
+end run
+EOF

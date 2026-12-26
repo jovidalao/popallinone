@@ -3136,7 +3136,7 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func showDictionaryOverlay(_ word: String, near anchor: CGRect) {
+    func showDictionaryOverlay(_ word: String, near anchor: CGRect) {
         // AppKit closes the overlay when its host is ordered out. Keep a click-through
         // host at the selection after the action bar and its keyboard monitor are gone.
         let font = NSFont.systemFont(ofSize: 14)

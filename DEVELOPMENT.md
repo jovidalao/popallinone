@@ -49,7 +49,7 @@ PopAllInOne/
 │   ├── make_dmg.sh                # Packs dist/PopAllInOne.app into the DMG people download (window layout in Resources/dmg)
 │   ├── setup_release_secrets.sh   # Maintainer, once: checks and stores the Developer ID certificate and notarization key on GitHub
 │   └── generate_plugin_icon.swift # Native CoreGraphics + iconutil .paio document icon generator
-├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox
+├── Plugins/                       # Source of the official plugins. `OfficialPluginTests` runs every one of them in the real sandbox, except `send-to-muse` (full access)
 ├── web/                           # popallin.one: home page, plugin directory, submissions and review (see 3.10, web/README.md)
 ├── .github/workflows/             # ci.yml (app, website, plugins) and release.yml (tag v* -> signed, notarized DMG)
 ├── Vendor/kubai-icons-swift/      # Vendored KubaiIcons 0.24.2 with lazy on-demand JSON decoding (see 3.6)

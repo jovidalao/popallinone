@@ -108,18 +108,57 @@ const actionLabel = (ctx, a) => ({
 const runs = (ctx, info) => info.command ? ctx.t('Local program', '本机程序') : info.app ? ctx.t('AI app', 'AI 应用') : actionLabel(ctx, info.action)
 const group = p => p.info.action === 'open' ? 'open' : p.info.action === 'ai' ? 'ai' : 'script'
 
+/**
+ * A plugin file has its words in one language. The other one for the official plugins is here, and a line icon for a
+ * plugin that shows the icon of an app, which only a Mac has.
+ */
+const OFFICIAL = {
+  'send-to-muse': { icon: 'kubai:send', en: ['Send to Muse', 'Opens the Muse app and pastes the selected text or screenshot into its input box (by way of the clipboard)'] },
+  'action-items': { zh: ['提取待办事项', '让 AI 从文字或截图中列出谁要在什么时候做什么'] },
+  'apple-maps': { zh: ['在 Apple 地图中打开', '在 Apple 地图中查找选中的地点或地址'] },
+  'change-tone': { zh: ['调整语气', '让 AI 按指定的语气改写选中的文字'] },
+  'clean-link': { zh: ['清理链接', '复制选中的链接，并去掉其中的跟踪参数'] },
+  'commit-message': { zh: ['撰写提交说明', '让 AI 根据选中的 diff 写出 Git 提交说明'] },
+  'csv-to-markdown': { zh: ['表格转 Markdown', '将选中的 CSV 或电子表格单元格复制为 Markdown 表格'] },
+  'draft-reply': { zh: ['草拟回复', '让 AI 为选中的消息写一段简短回复'] },
+  'explain-simply': { zh: ['通俗解释', '让 AI 用大白话解释选中的内容'] },
+  'half-size': { zh: ['缩小一半', '生成一份宽高各减半的截图'] },
+  'inspect-characters': { zh: ['查看字符编码', '列出每个选中字符的 Unicode 名称与码位'] },
+  'json-minify': { zh: ['压缩 JSON', '将选中的 JSON 原位替换为紧凑的单行格式'] },
+  'json-to-typescript': { zh: ['JSON 转 TypeScript', '根据选中的 JSON 示例生成 TypeScript 接口'] },
+  'mdn-search': { zh: ['搜索 MDN', '在 MDN Web Docs 中查找选中的 HTML、CSS 或 JavaScript 术语'] },
+  'npm-package': { zh: ['打开 npm 包', '在 npmjs.com 打开选中的包名'] },
+  'open-doi': { zh: ['打开 DOI 论文', '通过 doi.org 打开选中的 DOI 对应的论文'] },
+  slugify: { zh: ['生成网址别名', '将选中的标题转成小写的网址别名并复制'] },
+  'sum-numbers': { zh: ['数字求和', '显示选中内容里所有数字的合计、平均值与范围'] },
+  'wayback-machine': { zh: ['查看网页存档', '在互联网档案馆打开选中链接的最新存档'] }
+}
+const about = (ctx, { id, info, official }) => {
+  const other = (official && OFFICIAL[id]) || {}, [name, description] = other[ctx.lang] ?? [info.name, info.description]
+  return { ...info, name, description, icon: other.icon ?? info.icon }
+}
+/** What `when:` may name, in the words of `PluginContentType`. */
+const CONTENT = {
+  text: ['Text', '文字'], image: ['Screenshots', '截图'], url: ['Links', '网址'], email: ['Email addresses', '邮箱'], phone: ['Phone numbers', '电话'], path: ['File paths', '本地文件路径'],
+  color: ['Colors', '色值'], time: ['Timestamps', '时间戳'], math: ['Calculations', '算式'], urlencoded: ['URL-encoded text', 'URL 编码'], cron: ['Cron expressions', 'Cron 表达式'],
+  command: ['Shell commands', '终端命令'], code: ['Code or errors', '代码或报错'], word: ['Single words', '单个词'], json: ['JSON', 'JSON'], jwt: ['JWT', 'JWT'], base64: ['Base64', 'Base64']
+}
+
 const tags = (ctx, p) => html`<ul class="tags"><li>${runs(ctx, p.info)}</li>${p.info.permissions.map(x => html`<li class="warn">${permissionLabel(ctx, x)}</li>`)}</ul>`
 const by = (ctx, p) => p.official ? html`<span class="official">${icon('circle-check', 14)}${ctx.t('Official', '官方')}</span>` : html`@${p.owner}`
 
-export const pluginRow = (ctx, p) => html`<li class="plugin" data-group="${group(p)}" data-text="${[p.info.name, p.info.description, p.id, p.owner].join(' ').toLowerCase()}">
-  <span class="tile">${pluginIcon(p.info, 22)}</span>
+export function pluginRow(ctx, p) {
+  const info = about(ctx, p)
+  return html`<li class="plugin" data-group="${group(p)}" data-text="${[info.name, info.description, p.info.name, p.info.description, p.id, p.owner].join(' ').toLowerCase()}">
+  <span class="tile">${pluginIcon(info, 22)}</span>
   <div>
-    <h3><a href="${ctx.path(`/plugins/${p.id}`)}">${p.info.name}</a></h3>
-    <p>${p.info.description}</p>
+    <h3><a href="${ctx.path(`/plugins/${p.id}`)}">${info.name}</a></h3>
+    <p>${info.description}</p>
     <div class="meta">${by(ctx, p)}${tags(ctx, p)}</div>
   </div>
-  <a class="button quiet small get-it" href="popallinone://plugin?id=${p.id}" data-install="${p.id}" aria-label="${ctx.t(`Install ${p.info.name}`, `安装 ${p.info.name}`)}">${ctx.t('Install', '安装')}</a>
+  <a class="button quiet small get-it" href="popallinone://plugin?id=${p.id}" data-install="${p.id}" aria-label="${ctx.t(`Install ${info.name}`, `安装 ${info.name}`)}">${ctx.t('Install', '安装')}</a>
 </li>`
+}
 
 export function directory(ctx, plugins) {
   const { t } = ctx
@@ -158,16 +197,16 @@ const words = (ctx, text) => ctx.pick(text).split('`').map((part, i) => i % 2 ? 
 const abilities = (ctx, report) => html`<ul class="abilities">${report.capabilities.map(c => html`<li${c.risky ? raw(' class="risky"') : ''}>${icon(c.risky ? 'triangle-alert' : 'check', 16)}<span>${words(ctx, c)}</span></li>`)}</ul>`
 
 export function detail(ctx, p, history) {
-  const { t } = ctx
+  const { t } = ctx, info = about(ctx, p)
   const homepage = safeURL(p.info.homepage)
   const issue = `https://github.com/${ctx.repo}/issues/new?${new URLSearchParams({ template: 'plugin_report.yml', title: `[Plugin] ${p.id}`, plugin: p.id })}`
   return layout(ctx, {
-    title: p.info.name, description: p.info.description, page: 'plugin-page', index: !p.delisted_at,
+    title: info.name, description: info.description, page: 'plugin-page', index: !p.delisted_at,
     body: html`
     <p class="crumb"><a href="${ctx.path('/plugins')}">${t('Plugins', '插件商店')}</a></p>
     <div class="plugin-head">
-      <span class="tile large">${pluginIcon(p.info, 34)}</span>
-      <div><h1>${p.info.name}</h1><p class="lead">${p.info.description}</p></div>
+      <span class="tile large">${pluginIcon(info, 34)}</span>
+      <div><h1>${info.name}</h1><p class="lead">${info.description}</p></div>
       ${p.delisted_at ? '' : html`<p class="plugin-actions"><a class="button" href="popallinone://plugin?id=${p.id}" data-install="${p.id}">${t('Install', '安装')}</a><a href="/plugins/${p.id}.paio" download>${t('Download .paio', '下载 .paio 文件')}</a></p>`}
     </div>
     ${p.delisted_at ? html`<p class="notice bad">${t('This plugin was removed from the directory', '该插件已下架')}${t(': ', '：')}${p.delist_reason}</p>` : ''}
@@ -185,7 +224,7 @@ export function detail(ctx, p, history) {
           <dt>${t('Author', '作者')}</dt><dd>${p.official ? html`${by(ctx, p)}` : html`<a href="https://github.com/${p.owner}">@${p.owner}</a>`}</dd>
           <dt>${t('Version', '版本')}</dt><dd>${p.version}</dd>
           <dt>${t('Updated', '更新时间')}</dt><dd>${day(ctx, p.updated_at)}</dd>
-          <dt>${t('Works on', '适用内容')}</dt><dd>${p.info.when.join(', ')}</dd>
+          <dt>${t('Works on', '适用内容')}</dt><dd>${p.info.when.map(kind => CONTENT[kind] ? t(...CONTENT[kind]) : kind).join(t(', ', '、'))}</dd>
           ${p.info.apps?.length > 0 && html`<dt>${t('Only in', '仅限 App')}</dt><dd>${p.info.apps.join(', ')}</dd>`}
           <dt>${t('Downloads', '下载次数')}</dt><dd>${p.downloads}</dd>
           ${homepage && html`<dt>${t('Website', '主页')}</dt><dd><a href="${homepage}" rel="nofollow ugc noopener">${new URL(homepage).host}</a></dd>`}
@@ -460,7 +499,7 @@ export const feed = (ctx, plugins) => {
   return `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom"><title>${ctx.t('PopAllInOne plugins', 'PopAllInOne 插件')}</title><id>${ctx.origin}/plugins</id>
 <link href="${ctx.origin}${ctx.path('/plugins')}"/><link rel="self" href="${ctx.origin}${ctx.path('/plugins/feed.xml')}"/><updated>${new Date(recent[0]?.updated_at ?? 0).toISOString()}</updated>
-${recent.map(p => `<entry><title>${esc(p.info.name)} ${esc(p.version)}</title><id>${ctx.origin}/plugins/${p.id}#${p.version}</id><link href="${ctx.origin}${ctx.path(`/plugins/${p.id}`)}"/><updated>${new Date(p.updated_at).toISOString()}</updated><author><name>${esc(p.owner)}</name></author><summary>${esc(p.info.description)}</summary></entry>`).join('\n')}
+${recent.map(p => `<entry><title>${esc(about(ctx, p).name)} ${esc(p.version)}</title><id>${ctx.origin}/plugins/${p.id}#${p.version}</id><link href="${ctx.origin}${ctx.path(`/plugins/${p.id}`)}"/><updated>${new Date(p.updated_at).toISOString()}</updated><author><name>${esc(p.owner)}</name></author><summary>${esc(about(ctx, p).description)}</summary></entry>`).join('\n')}
 </feed>`
 }
 
@@ -482,5 +521,5 @@ export const llms = (ctx, plugins) => `# PopAllInOne
 - [Directory](${ctx.origin}/plugins), also as [JSON](${ctx.origin}/plugins.json) and [Atom](${ctx.origin}/plugins/feed.xml)
 - [Plugin guide](${ctx.origin}/plugins/guide.md): the complete \`.paio\` format with examples, in one Markdown file. Read it before writing a plugin. [In Chinese](${ctx.origin}/zh/plugins/guide.md)
 - [Submit a plugin](${ctx.origin}/plugins/submit)
-${plugins.map(p => `- [${p.info.name}](${ctx.origin}/plugins/${p.id}): ${p.info.description}`).join('\n')}
+${plugins.map(p => about(ctx, p)).map(p => `- [${p.name}](${ctx.origin}/plugins/${p.id}): ${p.description}`).join('\n')}
 `
