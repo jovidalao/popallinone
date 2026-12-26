@@ -111,8 +111,9 @@ public sealed class AppTests : IDisposable
         var panel = app.Opened<TranslationPanel>();
         app.On(() => panel.MoveTo(new(start.X - 100, start.Y - 5))); // the second line of the text is under the upper edge of its shadow
         Assert.True(app.On(() => panel.Frame).Contains(start));
-        Thread.Sleep(300); // what has not faded in yet is not there for the mouse
-        Assert.True(Floating.IsAt(app.On(() => panel.Frame).Middle()));
+        app.Until(() => panel.IsVisible && Floating.IsAt(panel.Frame.Middle()), "the surface of the panel to be clickable");
+        Mouse.MoveTo(start);
+        Target.Until(() => AppWindow.At(start).ProcessId == Other.ProcessId, "the shadow to pass input to the editor");
         Assert.False(Floating.IsAt(start));
         Mouse.Drag(start, Other.At("editor", 6, 1));
         var bar = app.Opened<BarWindow>();

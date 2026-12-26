@@ -115,7 +115,7 @@ public static class Pump
 /// Files of the repository that tests use.
 internal static class Repository
 {
-    public static string Root([CallerFilePath] string file = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
+    public static string Root([CallerFilePath] string file = "") => Environment.GetEnvironmentVariable("PAIO_TEST_ROOT") ?? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
 
     /// The real judge of plugins, or the test is skipped where it was not built yet.
     public static void UsePaio()

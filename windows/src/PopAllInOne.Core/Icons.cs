@@ -19,7 +19,7 @@ public static class Icons
         ["edit"] = "pencil",
         ["builtin.ask_ai"] = "sparkles", ["sparkles.rectangle.stack"] = "sparkles", ["sparkles.rectangle.stack.fill"] = "sparkles",
         ["wand.and.stars"] = "wand",
-        ["builtin.translate"] = "languages", ["character.bubble"] = "languages", ["translate"] = "languages",
+        ["builtin.translate"] = "languages", ["builtin.translate_image"] = "languages", ["character.bubble"] = "languages", ["translate"] = "languages",
         ["builtin.search"] = "search", ["magnifyingglass"] = "search",
         ["builtin.lookup"] = "book-open", ["character.book.closed"] = "book-open",
         ["builtin.speak"] = "volume", ["speaker.wave.2"] = "volume", ["speak"] = "volume",

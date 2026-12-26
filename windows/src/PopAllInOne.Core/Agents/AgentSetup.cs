@@ -37,7 +37,7 @@ public static class AgentRuleFile
     public static void Write(string? block, string path)
     {
         // People link such files to a folder of their own: the link stays, and the file behind it changes.
-        path = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        if (File.Exists(path)) path = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
         var utf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
         string old;
         try { old = File.Exists(path) ? utf8.GetString(File.ReadAllBytes(path)) : ""; } // a byte order mark stays the first character

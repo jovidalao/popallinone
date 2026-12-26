@@ -32,6 +32,9 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
     private bool isDeciding;
     private DateTime? refusedAt;
     private Task<bool>? question;
+    private long consentVersion;
+    private (bool Text, bool Images, bool Pinned)? lastScope;
+
 
     /// Agents may read the history until then. In memory only, so that nothing on the disk can grant it, and one answer for all of them: the name a caller gives proves nothing.
     public DateTime? HistoryAllowedUntil { get; private set; }
@@ -50,6 +53,8 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
 
     private void Follow()
     {
+        var scope = (Allows(AgentCapability.HistoryText), Allows(AgentCapability.HistoryImages), settings.Current.AgentStarredOnly);
+        if (lastScope != scope) { lastScope = scope; StopSharingHistory(); }
         if (!settings.Current.AgentAccessEnabled) { Stop(); return; }
         lock (gate)
         {
@@ -67,7 +72,7 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
 
     public void StopSharingHistory()
     {
-        lock (gate) { if (HistoryAllowedUntil is null) return; HistoryAllowedUntil = null; }
+        lock (gate) { consentVersion++; if (HistoryAllowedUntil is null) return; HistoryAllowedUntil = null; }
         Changed?.Invoke();
     }
 
@@ -108,7 +113,7 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
         if (tool.Capabilities.Contains(AgentCapability.HistoryText)) await RequireConsent(client);
         var id = request.Arguments.GetValueOrDefault("id") ?? "";
         var source = request.Arguments.GetValueOrDefault("source") ?? "";
-        return tool.Name switch
+        AgentReply reply = tool.Name switch
         {
             "history_search" => await Task.Run(() => Search(request.Arguments)),
             "history_get" => await Item(id),
@@ -121,6 +126,13 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
             "plugin_save" => await Save(source, client),
             _ => Delete(Installed(id), client)
         };
+        // A confirmation or image scan may have taken long enough for sharing to be revoked.
+        lock (gate)
+        {
+            if (!tool.Capabilities.Any(Allows) || tool.Capabilities.Contains(AgentCapability.HistoryText) && !(HistoryAllowedUntil > DateTime.Now))
+                throw Denied([.. tool.Capabilities]);
+        }
+        return reply;
     }
 
     // MARK: The user's yes for the history
@@ -135,11 +147,11 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
             if (HistoryAllowedUntil > DateTime.Now) return;
             // No second window right after a no, however often an agent tries.
             if (DateTime.Now - refusedAt < TimeSpan.FromMinutes(1)) throw refused;
-            asked = question ??= Ask();
+            asked = question ??= Ask(consentVersion);
         }
         if (!await asked) throw refused;
 
-        async Task<bool> Ask()
+        async Task<bool> Ask(long version)
         {
             await Task.Yield(); // out of the lock
             var scope = settings.Current.AgentStarredOnly ? L("your pinned items", "你置顶的记录") : L("the text and screenshots you turned on in Settings", "设置中已开放的文字和截图");
@@ -155,7 +167,8 @@ public sealed class AgentAccess(SettingsStore settings, History history, PluginS
                 lock (gate)
                 {
                     question = null;
-                    if (isAllowed && settings.Current.AgentAccessEnabled) HistoryAllowedUntil = DateTime.Now.AddHours(1); else refusedAt = DateTime.Now;
+                    isAllowed &= version == consentVersion && settings.Current.AgentAccessEnabled;
+                    if (isAllowed) HistoryAllowedUntil = DateTime.Now.AddHours(1); else refusedAt = DateTime.Now;
                 }
             }
             Changed?.Invoke();

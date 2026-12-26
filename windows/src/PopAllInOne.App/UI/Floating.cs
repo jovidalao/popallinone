@@ -238,21 +238,17 @@ internal class Floating : Window
         return by > 0 && all.Contains(p) && !Rectangle.Inflate(all, -by, -by).Contains(p);
     }
 
-    private static volatile bool isAnyShadePassed;
 
     /// On the thread of the input, before Windows looks for the window under the mouse: a press on a shadow goes to the app under it.
     public static void PassShade(Point p, bool isPress)
     {
-        if (!isPress && !isAnyShadePassed) return;
-        var any = false;
+        // Switch before button-down. A press can already have a target when its hook runs.
         foreach (var window in All.Values)
         {
             if (window.IsLeaving) continue;
             var isShade = window.IsShade(p);
             if (isShade != window.isShadePassed) window.AddStyle(WINDOW_EX_STYLE.WS_EX_TRANSPARENT, window.isShadePassed = isShade);
-            any |= isShade;
         }
-        isAnyShadePassed = any;
     }
     public static bool IsFramedAt(Point p) => AppWindow.At(p) is var window && Framed.ContainsKey(window.Handle);
 

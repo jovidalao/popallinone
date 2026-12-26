@@ -136,7 +136,13 @@ public sealed class WholeApp : IDisposable
             window.UpdateLayout();
             return window.IsAncestorOf(element) && element.IsVisible && FrameOf(window).Contains(BarView.OnScreen(element).Middle());
         }, $"the control {idOrName} to be on screen");
-        Thread.Sleep(100);
+        // Fluent animated scrolling can continue after layout. Wait until the actual hit is the button.
+        Until(() =>
+        {
+            var point = BarView.OnScreen(element).Middle();
+            var hit = window.InputHitTest(window.PointFromScreen(new(point.X, point.Y))) as DependencyObject;
+            return hit != null && (hit == element || element.IsAncestorOf(hit));
+        }, $"the pointer to reach {idOrName}");
         Mouse.Click(PlaceOf(element).Middle());
     }
 

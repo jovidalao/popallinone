@@ -81,7 +81,7 @@ internal sealed class SettingsWindow : FramedWindow
             Localize();
             var at = scroll.VerticalOffset;
             ShowList();
-            Show(Page);
+            Show(Page, (View as ServicesPage)?.Page);
             scroll.ScrollToVerticalOffset(at);
         }
         else View?.Refresh();
@@ -98,6 +98,10 @@ internal sealed class SettingsWindow : FramedWindow
             SettingsPage.Selection => new SelectionPage(app),
             SettingsPage.Brush => new BrushPage(app, this),
             SettingsPage.About => new AboutPage(app),
+            SettingsPage.Agents => new AgentsPage(app),
+            SettingsPage.Services => new ServicesPage(app, this, service ?? ServicePage.Ai),
+            SettingsPage.Shortcuts => new ShortcutsPage(app),
+            SettingsPage.History => new HistoryPage(app),
             SettingsPage.Actions => new ActionsPage(app),
             _ => new GeneralPage(app)
         };

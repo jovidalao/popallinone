@@ -46,6 +46,54 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
     }
 
     [Fact]
+    public void AllServiceCategoriesHaveTheirOwnSettings()
+    {
+        var window = Open(SettingsPage.Services);
+        foreach (var page in Enum.GetValues<ServicePage>())
+        {
+            app.On(() => window.Show(SettingsPage.Services, page));
+            app.Until(() => window.View is ServicesPage { ActualWidth: > 0 } service && service.Page == page, $"{page} settings");
+            var view = app.On(() => window.View!);
+            app.Draw($"service-{page}", view, Theme.Window);
+            foreach (var control in app.Controls(window))
+                Assert.True(app.On(() => WholeApp.NameOf(control)).Trim().Length > 0, $"{page}: unnamed {control.GetType().Name}");
+        }
+    }
+
+    [Fact]
+    public void RecordingAKeyReleasesTheOldOneAndRestoresItOnCancel()
+    {
+        var window = Open(SettingsPage.Shortcuts);
+        var action = ShortcutAction.SmartBrush;
+        var before = app.It.Settings.Shortcut(action);
+        app.Click(window, $"{action.Title()} · {before}");
+        app.Until(() => app.It.Shortcuts.IsSuspended, "recording");
+        Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_ESCAPE);
+        app.Until(() => !app.It.Shortcuts.IsSuspended, "shortcuts to resume");
+        Assert.Equal(before, app.It.Settings.Shortcut(action));
+    }
+
+    [Fact]
+    public async Task EnterNeverGrantsAccessToHistory()
+    {
+        var answer = ((IAgentHost)app.It).Ask("Allow access?", "test");
+        Assert.False(await answer); // off
+        try
+        {
+            app.On(() => app.It.Store.Change(s => { s.AgentAccessEnabled = true; s.AgentCapabilities = [AgentCapability.HistoryText.Raw()]; }));
+            var request = app.It.Agents.Answer(new("history_search", new Dictionary<string, string>(), "test"));
+            app.Framed<AgentQuestion>();
+            Hand.Press(0, Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY.VK_RETURN);
+            Assert.True((await request.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).IsError);
+            Assert.Null(app.It.Agents.HistoryAllowedUntil);
+        }
+        finally
+        {
+            app.On(() => app.It.Store.Change(s => { s.AgentAccessEnabled = false; s.AgentCapabilities = new Settings().AgentCapabilities; }));
+        }
+    }
+
+    [Fact]
     public void ASwitchChangesTheSettingAndFollowsIt()
     {
         var window = Open(SettingsPage.Selection);
