@@ -95,6 +95,7 @@ public sealed class History : IDisposable
         Trim();
         Touch();
         ReadPictures();
+        Task.Run(RewritePictures); // the ones that could not be changed last time
     }
 
     public void Apply(HistoryRetention retention, int maxItems, bool isEncrypted)
@@ -307,6 +308,7 @@ public sealed class History : IDisposable
         Trim();
         Touch();
         ReadPictures();
+        Task.Run(RewritePictures); // the ones that could not be changed last time
     }
 
     private void Edit(Predicate<Capture> which, Func<Capture, Capture> edit)

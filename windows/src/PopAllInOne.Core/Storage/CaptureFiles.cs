@@ -59,6 +59,9 @@ public static class CaptureFiles
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var next = path + ".new";
         using (var file = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None)) { file.Write(data); file.Flush(flushToDisk: true); }
-        File.Move(next, path, overwrite: true);
+        // Windows refuses while somebody reads the old file, and virus scanners and backups do that all the time.
+        for (var attempt = 0; ; attempt++)
+            try { File.Move(next, path, overwrite: true); return; }
+            catch (Exception e) when (attempt < 40 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(25); }
     }
 }

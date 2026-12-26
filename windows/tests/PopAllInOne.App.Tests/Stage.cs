@@ -1,0 +1,120 @@
+using System.Diagnostics;
+using System.Drawing;
+using Windows.Win32;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+
+[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)] // there is one mouse and one clipboard
+
+namespace PopAllInOne.App.Tests;
+
+/// A hand on the mouse, as Windows and every app see it.
+internal static class Mouse
+{
+    private const int Pause = 12;
+
+    public static void Drag(Point from, Point to)
+    {
+        MoveTo(from);
+        Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN);
+        for (var i = 1; i <= 8; i++) MoveTo(new(from.X + (to.X - from.X) * i / 8, from.Y + (to.Y - from.Y) * i / 8));
+        Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP);
+    }
+
+    public static void Click(Point p, int times = 1)
+    {
+        MoveTo(p);
+        for (var i = 0; i < times; i++) { Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN); Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP); }
+    }
+
+    public static void Scroll(int delta) => Send(new() { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_WHEEL, mouseData = (uint)delta });
+    public static void Button(MOUSE_EVENT_FLAGS button) => Send(new() { dwFlags = button });
+
+    public static void MoveTo(Point p)
+    {
+        var all = Screens.Desktop;
+        Send(new()
+        {
+            dx = (int)Math.Ceiling((p.X - all.X) * 65536.0 / all.Width), dy = (int)Math.Ceiling((p.Y - all.Y) * 65536.0 / all.Height),
+            dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_MOVE | MOUSE_EVENT_FLAGS.MOUSEEVENTF_ABSOLUTE | MOUSE_EVENT_FLAGS.MOUSEEVENTF_VIRTUALDESK
+        });
+    }
+
+    private static unsafe void Send(MOUSEINPUT mouse)
+    {
+        PInvoke.SendInput([new() { type = INPUT_TYPE.INPUT_MOUSE, Anonymous = new() { mi = mouse } }], sizeof(INPUT));
+        Thread.Sleep(Pause);
+    }
+}
+
+/// The part of the app that reads and writes selections, without its windows.
+internal sealed class Stage : IDisposable
+{
+    public InputThread Input { get; } = new();
+    public ClipboardStore Clipboard { get; }
+    public Automation Automation { get; } = new();
+    public SelectionReader Reader { get; }
+    public SelectionWriter Writer { get; }
+    public Settings Settings { get; } = new();
+    public List<Gesture> Gestures { get; } = [];
+
+    public Stage()
+    {
+        Clipboard = new(Input);
+        Reader = new(Input, Clipboard, Automation);
+        Writer = new(Clipboard, Automation, Reader);
+        Input.Gestures.Selected += g => { lock (Gestures) Gestures.Add(g); };
+        Input.WatchesMouse = true;
+        Input.Ask(() => 0).Wait();
+    }
+
+    public void Dispose() { Automation.Dispose(); Input.Dispose(); }
+
+    /// Does something with the mouse and reads what the last gesture selected, like the app does.
+    public async Task<Capture?> Select(Action mouse)
+    {
+        lock (Gestures) Gestures.Clear();
+        mouse();
+        await Input.Ask(() => 0);
+        Gesture? gesture;
+        lock (Gestures) gesture = Gestures.Count > 0 ? Gestures[^1] : null;
+        return gesture is null ? null : (await Reader.Read(gesture, Settings)).Capture;
+    }
+}
+
+/// The program in `tests/TargetApp`, or any other with a window.
+internal sealed class Target : IDisposable
+{
+    private readonly Process process;
+    private readonly Dictionary<string, Rectangle> parts = [];
+
+    public Target()
+    {
+        var places = Path.GetTempFileName();
+        File.Delete(places);
+        process = Process.Start(Path.Combine(AppContext.BaseDirectory, "TargetApp.exe"), [places]);
+        Until(() => File.Exists(places), "the target app to open");
+        foreach (var line in File.ReadAllLines(places).Select(l => l.Split(' '))) parts[line[0]] = new(int.Parse(line[1]), int.Parse(line[2]), int.Parse(line[3]), int.Parse(line[4]));
+        // A click brings it to the front, which Windows does not let a program do by itself.
+        Mouse.Click(new(this["mute"].Right - 5, this["mute"].Bottom - 5));
+        Until(() => AppWindow.Front.ProcessId == process.Id, "the target app to come to the front");
+    }
+
+    public Rectangle this[string part] => parts[part];
+    public int ProcessId => process.Id;
+
+    /// A place in the first line of a text box with letters of a fixed width.
+    public Point At(string part, int column, int line = 0) => new(this[part].X + 5 + (int)(column * 8.8 * Screens.ScaleAt(this[part].Location)), this[part].Y + 12 + line * 19);
+
+    public void Dispose()
+    {
+        process.Kill();
+        process.WaitForExit();
+        process.Dispose();
+    }
+
+    public static void Until(Func<bool> isDone, string what, int seconds = 20)
+    {
+        for (var watch = Stopwatch.StartNew(); !isDone(); Thread.Sleep(20))
+            if (watch.Elapsed.TotalSeconds > seconds) Assert.Fail("Waited in vain for " + what);
+    }
+}

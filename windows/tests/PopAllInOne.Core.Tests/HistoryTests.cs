@@ -108,6 +108,17 @@ public sealed class HistoryTests : IDisposable
         Assert.Single(Directory.GetFiles(box.Home, "history.unreadable-*"));
     }
 
+    [Fact]
+    public async Task AFileThatSomebodyReadsIsReplacedAMomentLater()
+    {
+        var path = Path.Combine(box.Home, "file");
+        CaptureFiles.WriteWhole(path, [1]);
+        Task write;
+        using (File.OpenRead(path)) { write = Task.Run(() => CaptureFiles.WriteWhole(path, [2]), TestContext.Current.CancellationToken); await Task.Delay(120, TestContext.Current.CancellationToken); }
+        await write;
+        Assert.Equal([2], File.ReadAllBytes(path));
+    }
+
     private sealed class LockedVault(ISecretVault inner) : ISecretVault
     {
         public bool IsLocked { get; set; } = true;

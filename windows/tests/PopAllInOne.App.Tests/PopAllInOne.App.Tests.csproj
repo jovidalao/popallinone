@@ -5,7 +5,9 @@
     <RootNamespace>PopAllInOne.App.Tests</RootNamespace>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>../../src/PopAllInOne.App/app.manifest</ApplicationManifest>
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="PopAllInOne.Loc" Static="true" />
@@ -18,5 +20,6 @@
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
     <ProjectReference Include="../../src/PopAllInOne.App/PopAllInOne.App.csproj" />
+    <ProjectReference Include="../TargetApp/TargetApp.csproj" />
   </ItemGroup>
 </Project>

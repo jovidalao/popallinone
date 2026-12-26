@@ -35,7 +35,8 @@ jobs:
         id: built
         with:
           path: macos/paio.exe
-          key: paio-${{ matrix.arch }}-${{ hashFiles('.github/workflows/windows.yml', 'macos/Package.*', 'macos/Sources/PopAllInOneAgentWire/**', 'macos/Sources/PopAllInOnePluginKit/**', 'macos/Sources/PopPluginTool/**') }}
+          # The 1 stands for the way it is built, below.
+          key: paio-1-${{ matrix.arch }}-${{ hashFiles('macos/Package.*', 'macos/Sources/PopAllInOneAgentWire/**', 'macos/Sources/PopAllInOnePluginKit/**', 'macos/Sources/PopPluginTool/**') }}
       - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         if: steps.built.outputs.cache-hit != 'true'
         with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE, build_arch: "${{ matrix.swift }}" }
@@ -73,6 +74,10 @@ jobs:
         with: { path: windows/artifacts/models, key: "models-${{ hashFiles('windows/src/PopAllInOne.Core/PopAllInOne.Core.csproj') }}" }
       - run: dotnet build PopAllInOne.slnx
       - run: dotnet run --no-build --project tests/PopAllInOne.Core.Tests
+      # A new Windows 11 asks about privacy first, over the whole screen.
+      - run: |
+          Get-Process | Where-Object MainWindowHandle -ne 0 | Format-Table Id, ProcessName, MainWindowTitle
+          Stop-Process -Name WWAHost, CloudExperienceHost*, UserOOBEBroker, msoobe -Force -ErrorAction SilentlyContinue
       - run: dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -diagnostics
         env: { SCREENSHOTS: "${{ runner.temp }}/screenshots" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

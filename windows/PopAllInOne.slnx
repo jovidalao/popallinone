@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/PopAllInOne.Core.Tests/PopAllInOne.Core.Tests.csproj" />
     <Project Path="tests/PopAllInOne.App.Tests/PopAllInOne.App.Tests.csproj" />
+    <Project Path="tests/TargetApp/TargetApp.csproj" />
   </Folder>
 </Solution>

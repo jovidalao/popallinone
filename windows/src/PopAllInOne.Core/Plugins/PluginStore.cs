@@ -124,11 +124,7 @@ public sealed class PluginStore
         Changed?.Invoke();
     }
 
-    private static void WriteFile(string path, string text)
-    {
-        File.WriteAllText(path + ".new", text);
-        File.Move(path + ".new", path, true);
-    }
+    private static void WriteFile(string path, string text) => CaptureFiles.WriteWhole(path, Encoding.UTF8.GetBytes(text));
 
     // MARK: Options
 
