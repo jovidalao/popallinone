@@ -8,4 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../PopAllInOne.Core/PopAllInOne.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Using Include="PopAllInOne.Loc" Static="true" />
+  </ItemGroup>
 </Project>

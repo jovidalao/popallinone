@@ -17,8 +17,41 @@ env:
   DOTNET_NOLOGO: 1
 
 jobs:
-  # The checker of plugins is the Mac app's own code (macos/Sources/PopAllInOnePluginKit), built for Windows.
+  # The one judge of plugins is the Mac app's own code (macos/Sources/PopAllInOnePluginKit), built for Windows as one file.
   paio:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, arch: x64, swift: amd64 }
+          - { os: windows-11-arm, arch: arm64, swift: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { working-directory: macos } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        with:
+          path: macos/paio.exe
+          key: paio-${{ matrix.arch }}-${{ hashFiles('.github/workflows/windows.yml', 'macos/Package.*', 'macos/Sources/PopAllInOneAgentWire/**', 'macos/Sources/PopAllInOnePluginKit/**', 'macos/Sources/PopPluginTool/**') }}
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        if: steps.built.outputs.cache-hit != 'true'
+        with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE, build_arch: "${{ matrix.swift }}" }
+      # The C++ library of the current Visual Studio asks for a newer Clang than the one in Swift, although it builds with it.
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          swift build -c release --product paio --static-swift-stdlib -Xswiftc -Osize -Xlinker /OPT:REF -Xlinker /OPT:ICF -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          Copy-Item .build/release/paio.exe paio.exe
+      - run: |
+          Get-Item paio.exe | Format-Table Name, Length
+          ./paio.exe check (Get-ChildItem ../Plugins/*.paio)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "paio-${{ matrix.arch }}", path: macos/paio.exe, retention-days: 7 }
+
+  app:
+    needs: paio
     strategy:
       fail-fast: false
       matrix:
@@ -27,45 +60,14 @@ jobs:
           - { os: windows-11-arm, arch: arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
-        with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE, build_arch: "${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}" }
-      # The C++ library of the current Visual Studio asks for a newer Clang than the one in Swift, although it builds with it.
-      - run: swift build -c release --product paio -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
-        working-directory: macos
-      - run: .build/release/paio.exe check (Get-ChildItem ../Plugins/*.paio)
-        working-directory: macos
-      - name: Without the Swift DLLs
-        continue-on-error: true
-        run: |
-          swift build -c release --product paio --static-swift-stdlib --scratch-path .static -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
-          Get-ChildItem .static/release/*.exe | Format-Table Name, Length
-          .static/release/paio.exe check ../Plugins/half-size.paio
-          $sdk = Split-Path (Split-Path (Get-Command swift).Source)
-          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Programs/Swift/Platforms" -Filter *Foundation*.lib -ErrorAction Continue | Format-Table FullName, Length
-        working-directory: macos
-      - name: What it needs beside it
-        run: |
-          Get-ChildItem .build/release/*.exe | Format-Table Name, Length
-          Get-ChildItem (Split-Path (Get-Command swift).Source) -ErrorAction Continue | Format-Table Name, Length
-          Get-ChildItem -Recurse "$env:LOCALAPPDATA/Programs/Swift/Runtimes" -Filter *.dll -ErrorAction Continue | Format-Table FullName, Length
-        working-directory: macos
-
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
     defaults: { run: { working-directory: windows } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { global-json-file: windows/global.json }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "paio-${{ matrix.arch }}", path: windows/artifacts/paio }
       - run: dotnet build PopAllInOne.slnx
       - run: dotnet run --no-build --project tests/PopAllInOne.Core.Tests
       - run: dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -diagnostics
