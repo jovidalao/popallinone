@@ -1,0 +1,59 @@
+using System.Security.Cryptography;
+
+namespace PopAllInOne;
+
+/// AES-256-GCM with a header that says what kind of file it is. The header is checked together with the rest.
+internal static class Sealed
+{
+    public static byte[] Seal(ReadOnlySpan<byte> plain, byte[] key, ReadOnlySpan<byte> header)
+    {
+        var sealedBytes = new byte[header.Length + 12 + plain.Length + 16];
+        var all = sealedBytes.AsSpan();
+        header.CopyTo(all);
+        var nonce = all.Slice(header.Length, 12);
+        RandomNumberGenerator.Fill(nonce);
+        using var aes = new AesGcm(key, 16);
+        aes.Encrypt(nonce, plain, all.Slice(header.Length + 12, plain.Length), all[^16..], header);
+        return sealedBytes;
+    }
+
+    /// Throws `CryptographicException` for another key, or when a single bit was changed.
+    public static byte[] Open(ReadOnlySpan<byte> all, byte[]? key, ReadOnlySpan<byte> header)
+    {
+        if (key is null || all.Length < header.Length + 28 || !all.StartsWith(header)) throw new CryptographicException();
+        var plain = new byte[all.Length - header.Length - 28];
+        using var aes = new AesGcm(key, 16);
+        aes.Decrypt(all.Slice(header.Length, 12), all.Slice(header.Length + 12, plain.Length), all[^16..], plain, header);
+        return plain;
+    }
+}
+
+/// The pictures of captures. Encrypted ones and plain PNGs are told apart by their first bytes.
+public static class CaptureFiles
+{
+    private static ReadOnlySpan<byte> Header => "PAIOIMG1"u8;
+
+    public static byte[] Read(string path)
+    {
+        var file = File.ReadAllBytes(path);
+        return file.AsSpan().StartsWith(Header) ? Sealed.Open(file, Secrets.HistoryKey(), Header) : file;
+    }
+
+    public static void Write(string path, byte[] png, byte[]? key) => WriteWhole(path, key is null ? png : Sealed.Seal(png, key, Header));
+
+    public static bool IsEncrypted(string path)
+    {
+        Span<byte> start = stackalloc byte[8];
+        try { using var file = File.OpenRead(path); return file.ReadAtLeast(start, 8, throwOnEndOfStream: false) == 8 && start.SequenceEqual(Header); }
+        catch (IOException) { return false; }
+    }
+
+    /// The file is never half written: after a crash there is the old one or the new one.
+    public static void WriteWhole(string path, byte[] data)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var next = path + ".new";
+        using (var file = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None)) { file.Write(data); file.Flush(flushToDisk: true); }
+        File.Move(next, path, overwrite: true);
+    }
+}

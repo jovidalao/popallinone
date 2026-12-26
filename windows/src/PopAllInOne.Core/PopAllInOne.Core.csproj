@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <EmbeddedResource Include="..\..\..\web\icons.json" LogicalName="icons.json" />
+    <EmbeddedResource Include="Actions\pinyin.txt" LogicalName="pinyin.txt" />
     <InternalsVisibleTo Include="PopAllInOne.Core.Tests" />
     <InternalsVisibleTo Include="PopAllInOne.App.Tests" />
     <InternalsVisibleTo Include="PopAllInOne" />

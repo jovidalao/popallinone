@@ -135,7 +135,7 @@ internal static partial class EntityRules
     [GeneratedRegex(@"\bflights?\b|航班|飞机|起飞|登机", RegexOptions.IgnoreCase)] private static partial Regex FlightWord();
     // From a place down to a number: a street alone, or a number alone, is not an address.
     [GeneratedRegex(@"(?:[\u4e00-\u9fa5]{2,8}(?:省|自治区))?(?:[\u4e00-\u9fa5]{2,8}市)?(?:[\u4e00-\u9fa5]{1,8}(?:区|县|镇|乡|新区))?[\u4e00-\u9fa5A-Za-z0-9]{1,14}(?:路|街|大道|大街|巷|弄|胡同|村)[\u4e00-\u9fa5A-Za-z0-9]{0,6}?\d{1,5}\s?(?:号|弄)(?:[\u4e00-\u9fa5A-Za-z0-9-]{0,20}(?:号楼|栋|座|楼|层|室|单元))?")] private static partial Regex ChineseAddress();
-    [GeneratedRegex(@"\b\d{1,5}\s+(?:[A-Z][A-Za-z.'-]*\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct|Place|Pl|Square|Sq|Parkway|Pkwy|Highway|Hwy|Terrace|Crescent|Close|Circle|Cir)\b\.?(?:,?\s+(?:Suite|Ste|Apt|Unit|Floor|#)\s?[\w-]+)?(?:,\s*[A-Z][A-Za-z .'-]{1,30}){0,2}(?:,?\s+[A-Z]{2,3})?(?:,?\s+\d{4,5}(?:-\d{4})?)?(?:,\s*[A-Z][A-Za-z ]{1,20})?")] private static partial Regex WesternAddress();
+    [GeneratedRegex(@"\b\d{1,5}\s+(?:[A-Z][A-Za-z.'-]*\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct|Place|Pl|Square|Sq|Parkway|Pkwy|Highway|Hwy|Terrace|Crescent|Close|Circle|Cir)\b\.?(?:,?\s+(?:Suite|Ste|Apt|Unit|Floor|#)\s?[\w-]+)?(?:,\s*[A-Z][A-Za-z.'-]+(?:\s[A-Z][A-Za-z.'-]+){0,3}){0,2}(?:,?\s+[A-Z]{2,3})?(?:,?\s+\d{4,5}(?:-\d{4})?)?(?:,\s*[A-Z][A-Za-z ]{1,20})?")] internal static partial Regex WesternAddress();
 }
 
 /// Dates and times as people write them. Offered as an event only for what can still be planned: a coming day with a clock time,

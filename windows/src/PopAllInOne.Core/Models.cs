@@ -23,6 +23,7 @@ public enum SuppressModifier { None, Option, Command, Control }
 
 public enum BrushMode { Smart, Screenshot, Text }
 
+[JsonConverter(typeof(LenientEnumConverter<PayloadKind>))]
 public enum PayloadKind { Text, Image }
 
 [Flags]
