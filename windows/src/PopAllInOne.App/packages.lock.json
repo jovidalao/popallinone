@@ -82,6 +82,12 @@
         "resolved": "0.16.11",
         "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
       },
+      "popagent": {
+        "type": "Project",
+        "dependencies": {
+          "PopAllInOne.Core": "[0.0.0-dev, )"
+        }
+      },
       "popallinone.core": {
         "type": "Project",
         "dependencies": {

@@ -16,6 +16,8 @@ internal sealed class InputThread : IDisposable
 
     /// Asked for every key that goes down while somebody wants keys (`WatchKeys`). True: the key is ours and no app sees it. The last argument: it is one of ours that is still held down.
     public Func<VIRTUAL_KEY, KeyModifiers, bool, bool> KeyPressed { get; set; } = (_, _, _) => false;
+    /// Told of every move of the mouse, and with `true` of a press or a turn of the wheel, before Windows looks which window it is for.
+    public Action<Point, bool> Moving { get; set; } = (_, _) => { };
     public event Action<int>? HotKeyPressed;
     /// When the user last pressed a mouse button, or a key while somebody wants keys. Counts like `Environment.TickCount64`.
     public long LastAction { get; private set; }
@@ -109,7 +111,9 @@ internal sealed class InputThread : IDisposable
         {
             var m = (MSLLHOOKSTRUCT*)data.Value;
             double now = Environment.TickCount64;
-            if ((uint)message.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN) LastAction = Environment.TickCount64;
+            var isPress = (uint)message.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN;
+            if (isPress) LastAction = Environment.TickCount64;
+            Moving(m->pt, isPress || (uint)message.Value is PInvoke.WM_MOUSEWHEEL or PInvoke.WM_MOUSEHWHEEL);
             switch ((uint)message.Value)
             {
                 case PInvoke.WM_MOUSEMOVE when Gestures.IsPressed: Gestures.Move(m->pt, Keys.Held); break;

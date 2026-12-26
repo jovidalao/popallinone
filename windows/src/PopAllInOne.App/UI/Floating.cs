@@ -26,6 +26,9 @@ internal class Floating : Window
     private bool takesFocus;
     private AppWindow before;
     private int slides;
+    /// The shadow around it, in units.
+    private double shade;
+    private bool isShadePassed;
 
     /// Where a window of this size belongs. Asked again whenever its size changes, until the user has moved it.
     public Func<Size, Rectangle>? Place { get; set; }
@@ -67,7 +70,8 @@ internal class Floating : Window
         AddStyle(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW | (takesFocus ? 0 : WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
         // On the monitor where it will be, so that it is laid out for that one.
         PInvoke.SetWindowPos(Native.Handle, default, near.X, near.Y, 0, 0, SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
-        var content = (UIElement)Content;
+        var content = (FrameworkElement)Content;
+        shade = content.Margin.Left;
         var moves = isAnimated && !Theme.IsStill;
         if (moves) content.Opacity = 0;
         Show();
@@ -87,7 +91,7 @@ internal class Floating : Window
         if (!takesFocus)
         {
             takesFocus = true;
-            PInvoke.SetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, PInvoke.GetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & ~(int)WINDOW_EX_STYLE.WS_EX_NOACTIVATE);
+            AddStyle(WINDOW_EX_STYLE.WS_EX_NOACTIVATE, false);
         }
         TakeFront();
     }
@@ -116,8 +120,11 @@ internal class Floating : Window
     /// What fades when it leaves.
     protected virtual UIElement Fading => (UIElement)Content;
 
-    private void AddStyle(WINDOW_EX_STYLE style) =>
-        PInvoke.SetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, PInvoke.GetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) | (int)style);
+    private void AddStyle(WINDOW_EX_STYLE style, bool isOn = true)
+    {
+        var now = PInvoke.GetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        PInvoke.SetWindowLong(Native.Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, isOn ? now | (int)style : now & ~(int)style);
+    }
 
     /// For the mouse it is not there.
     protected void LetClicksThrough() => AddStyle(WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
@@ -222,8 +229,31 @@ internal class Floating : Window
 
     public static IReadOnlyList<Floating> Showing => [.. All.Values.Where(w => !w.IsLeaving)];
 
-    /// On any thread.
-    public static bool IsAt(Point p) => AppWindow.At(p) is { IsOurs: true } window && !Framed.ContainsKey(window.Handle);
+    /// On any thread. A shadow belongs to what is under it.
+    public static bool IsAt(Point p) => AppWindow.At(p) is { IsOurs: true } window && !Framed.ContainsKey(window.Handle) && !(All.TryGetValue(window.Handle, out var popup) && popup.IsShade(p));
+
+    private bool IsShade(Point p)
+    {
+        var (all, by) = (Frame, (int)(shade * Scale));
+        return by > 0 && all.Contains(p) && !Rectangle.Inflate(all, -by, -by).Contains(p);
+    }
+
+    private static volatile bool isAnyShadePassed;
+
+    /// On the thread of the input, before Windows looks for the window under the mouse: a press on a shadow goes to the app under it.
+    public static void PassShade(Point p, bool isPress)
+    {
+        if (!isPress && !isAnyShadePassed) return;
+        var any = false;
+        foreach (var window in All.Values)
+        {
+            if (window.IsLeaving) continue;
+            var isShade = window.IsShade(p);
+            if (isShade != window.isShadePassed) window.AddStyle(WINDOW_EX_STYLE.WS_EX_TRANSPARENT, window.isShadePassed = isShade);
+            any |= isShade;
+        }
+        isAnyShadePassed = any;
+    }
     public static bool IsFramedAt(Point p) => AppWindow.At(p) is var window && Framed.ContainsKey(window.Handle);
 
     public static void Register(Window framed) => framed.SourceInitialized += (_, _) =>

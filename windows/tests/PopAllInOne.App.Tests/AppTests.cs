@@ -58,7 +58,7 @@ public sealed class AppTests : IDisposable
     public void TheBarGoesWhenTheUserGoesOn()
     {
         SelectQuickBrown();
-        Keys.Press(0, VK_RIGHT);
+        Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenBar is null, "the bar to go after a key");
         SelectQuickBrown();
         Mouse.Click(Other.At("editor", 2, 1));
@@ -72,7 +72,7 @@ public sealed class AppTests : IDisposable
         app.Click(bar, "more");
         var menu = app.Opened<Menu>();
         WholeApp.Shoot("menu", Rectangle.Union(app.On(() => menu.Frame), app.On(() => bar.Frame)));
-        Keys.Press(0, VK_ESCAPE);
+        Hand.Press(0, VK_ESCAPE);
         app.Until(() => !Menu.IsOpen, "the menu to close");
         Assert.NotNull(app.On(() => app.It.OpenBar));
         app.On(() => Theme.Use(AppearancePreset.Dark));
@@ -94,12 +94,27 @@ public sealed class AppTests : IDisposable
         var bar = app.Opened<BarWindow>();
         Assert.Equal("quick brown", app.On(() => bar.Capture.Text));
         WholeApp.Shoot("bar-keyboard", app.On(() => bar.Frame));
-        foreach (var letter in "cop") Keys.Press(0, (Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY)char.ToUpperInvariant(letter));
+        Hand.Type("cop");
         Thread.Sleep(300);
         WholeApp.Shoot("bar-search", app.On(() => bar.Frame));
-        Keys.Press(0, VK_RETURN);
+        Hand.Press(0, VK_RETURN);
         Target.Until(() => app.It.Clipboard.Text == "quick brown", "the text on the clipboard");
         Assert.Equal(Other.ProcessId, AppWindow.Front.ProcessId);
+    }
+
+    [Fact]
+    public void AShadowIsNotInTheWay()
+    {
+        app.On(() => app.It.TranslateTyped());
+        var panel = app.Opened<TranslationPanel>();
+        var start = Other.At("editor", 0, 1);
+        app.On(() => panel.MoveTo(new(start.X - 100, start.Y - 5))); // the second line of the text is under the upper edge of its shadow
+        Assert.True(app.On(() => panel.Frame).Contains(start));
+        Assert.True(Floating.IsAt(app.On(() => panel.Frame).Middle()));
+        Assert.False(Floating.IsAt(start));
+        Mouse.Drag(start, Other.At("editor", 6, 1));
+        var bar = app.Opened<BarWindow>();
+        Assert.Equal("Second", app.On(() => bar.Capture.Text));
     }
 
     // MARK: Panels
@@ -119,7 +134,7 @@ public sealed class AppTests : IDisposable
         app.Until(() => !Floating.Showing.OfType<TranslationPanel>().Any(), "the panel to go");
         app.On(() => app.It.ReopenTranslation());
         Assert.Contains("敏捷的棕色", app.TextIn(app.Opened<TranslationPanel>()));
-        Keys.Press(0, VK_ESCAPE);
+        Hand.Press(0, VK_ESCAPE);
         app.Until(() => !Floating.Showing.OfType<TranslationPanel>().Any() && app.It.Translation is null, "Esc to end it");
     }
 
@@ -152,10 +167,10 @@ public sealed class AppTests : IDisposable
         app.On(() => { _ = app.It.Run(ShortcutAction.AskQuestion); });
         var panel = app.Opened<QuestionPanel>();
         app.Until(() => panel.IsActive, "the question to have the keyboard");
-        foreach (var letter in "WHY") Keys.Press(0, (Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY)letter);
+        foreach (var letter in "WHY") Hand.Press(0, (Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY)letter);
         Thread.Sleep(300);
         WholeApp.Shoot("question", app.On(() => panel.Frame));
-        Keys.Press(0, VK_RETURN);
+        Hand.Press(0, VK_RETURN);
         var answer = app.Opened<AnswerPanel>();
         app.Until(() => app.It.Conversation?.Answer == "Because foxes are fast.", "the answer");
         Assert.Contains("why", app.Home.Body);
@@ -206,7 +221,7 @@ public sealed class AppTests : IDisposable
         Mouse.Drag(At(0.3, 0.8), At(0.7, 0.6));
         Thread.Sleep(300);
         WholeApp.Shoot("annotator", app.On(() => editor.Frame));
-        Keys.Press(0, VK_RETURN);
+        Hand.Press(0, VK_RETURN);
         app.Until(() => app.It.OpenAnnotator is null && app.It.OpenCard is not null, "the card to come back");
         Thread.Sleep(300);
         WholeApp.Shoot("card-annotated", app.On(() => app.It.OpenCard!.Frame));
@@ -256,7 +271,7 @@ public sealed class AppTests : IDisposable
         WholeApp.Shoot("brush-text");
         Assert.Equal("quick brown", app.On(() => bar.Capture.Text));
         Assert.True(app.It.IsBrushing);
-        Keys.Press(0, VK_ESCAPE);
+        Hand.Press(0, VK_ESCAPE);
         app.Until(() => !app.It.IsBrushing, "the brush to end");
         Assert.NotNull(app.On(() => app.It.OpenBar));
         Assert.Equal(Other.ProcessId, AppWindow.Front.ProcessId);
@@ -282,9 +297,9 @@ public sealed class AppTests : IDisposable
         Assert.InRange(size.Width, 195, 215);
         Assert.InRange(size.Height, 115, 135);
         var before = app.On(() => card.Capture.ImagePath);
-        Keys.Press(0, VK_RIGHT);
+        Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenCard!.Capture is { } now && now.Id == id && now.ImagePath != before, "the picture to follow the frame");
-        Keys.Press(KeyModifiers.Control, VK_C);
+        Hand.Press(KeyModifiers.Control, VK_C);
         app.Until(() => !app.It.IsBrushing, "the copy to end the brush");
         Assert.Contains(app.It.Clipboard.Take()!.Formats, f => f.Format == Windows.Win32.PInvoke.RegisterClipboardFormat("PNG"));
         Assert.Single(app.It.History.Items, i => i.Id == id);

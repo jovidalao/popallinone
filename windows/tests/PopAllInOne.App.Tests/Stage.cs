@@ -9,6 +9,18 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 namespace PopAllInOne.App.Tests;
 
 /// A hand on the mouse, as Windows and every app see it.
+/// The keys of a person. The app does not listen to those that it presses itself, and those carry a mark.
+internal static class Hand
+{
+    public static void Press(KeyModifiers with, VIRTUAL_KEY key) => Keys.Press(with, key, 0);
+
+    /// Letters, digits and spaces.
+    public static void Type(string text)
+    {
+        foreach (var letter in text) { Press(0, (VIRTUAL_KEY)char.ToUpperInvariant(letter)); Thread.Sleep(20); }
+    }
+}
+
 internal static class Mouse
 {
     private const int Pause = 12;
@@ -32,11 +44,6 @@ internal static class Mouse
     public static void Scroll(int delta) => Send(new() { dwFlags = MOUSE_EVENT_FLAGS.MOUSEEVENTF_WHEEL, mouseData = (uint)delta });
     public static void Button(MOUSE_EVENT_FLAGS button) => Send(new() { dwFlags = button });
 
-    /// Letters, digits and spaces, on the keyboard.
-    public static void Type(string text)
-    {
-        foreach (var letter in text) { Keys.Press(0, (VIRTUAL_KEY)char.ToUpperInvariant(letter)); Thread.Sleep(15); }
-    }
 
     public static void MoveTo(Point p)
     {

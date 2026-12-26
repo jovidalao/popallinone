@@ -55,6 +55,7 @@ internal sealed partial class Coordinator : IDisposable
 
         KeyTakers.Changed = isNeeded => Input.WatchKeys("windows", isNeeded);
         Input.KeyPressed = OnKey;
+        Input.Moving = Floating.PassShade;
         Input.Gestures.IsOnPopup = Floating.IsAt;
         Input.Gestures.IsOnOwnWindow = Floating.IsFramedAt;
         Input.Gestures.Suppress = () => Settings.SuppressModifier;

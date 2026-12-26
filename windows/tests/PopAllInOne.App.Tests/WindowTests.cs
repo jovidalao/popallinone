@@ -44,14 +44,14 @@ public sealed class WindowTests : IDisposable
         Assert.Contains("Invoice 2041", text);
         Assert.Contains("The meeting begins", text);
 
-        Mouse.Type("invoice");
+        Hand.Type("invoice");
         app.Until(() => !app.TextIn(panel).Contains("The meeting begins"), "the search");
         WholeApp.Shoot("history-search", app.On(() => panel.Frame));
-        Keys.Press(KeyModifiers.Control, VK_C);
+        Hand.Press(KeyModifiers.Control, VK_C);
         Target.Until(() => app.It.Clipboard.Text == "Invoice 2041 was paid\nThank you", "the text on the clipboard");
-        Keys.Press(0, VK_ESCAPE); // first the search, then the window
+        Hand.Press(0, VK_ESCAPE); // first the search, then the window
         app.Until(() => app.TextIn(panel).Contains("The meeting begins"), "Esc to clear the search");
-        Keys.Press(0, VK_ESCAPE);
+        Hand.Press(0, VK_ESCAPE);
         app.Until(() => app.It.OpenHistory is null, "Esc to close the history");
     }
 
@@ -65,13 +65,13 @@ public sealed class WindowTests : IDisposable
             app.It.ShowHistory();
         });
         var panel = app.Opened<HistoryPanel>();
-        Keys.Press(KeyModifiers.Control, VK_A);
+        Hand.Press(KeyModifiers.Control, VK_A);
         Thread.Sleep(200);
         WholeApp.Shoot("history-batch", app.On(() => panel.Frame));
-        Keys.Press(0, VK_DELETE);
+        Hand.Press(0, VK_DELETE);
         Thread.Sleep(200);
         Assert.Equal(4, app.On(() => app.It.History.Items.Count));
-        Keys.Press(0, VK_DELETE);
+        Hand.Press(0, VK_DELETE);
         app.Until(() => app.It.History.Items.Count == 0, "the items to go");
         WholeApp.Shoot("history-empty", app.On(() => panel.Frame));
     }
@@ -92,7 +92,7 @@ public sealed class WindowTests : IDisposable
         var text = app.TextIn(review);
         Assert.Contains("pop.text.split", text); // all of the source
         Assert.Contains("Unverified", text);
-        Keys.Press(0, VK_RETURN); // a stray Enter installs no code
+        Hand.Press(0, VK_RETURN); // a stray Enter installs no code
         Thread.Sleep(300);
         Assert.True(app.IsFramedOpen<PluginReviewWindow>());
         app.Click(review, "Install");
@@ -106,7 +106,7 @@ public sealed class WindowTests : IDisposable
         var options = app.Framed<PluginOptionsWindow>();
         WholeApp.Shoot("plugin-options", app.On(() => WholeApp.FrameOf(options)));
         Assert.False(app.On(() => ((System.Windows.Controls.Button)app.Find(options, "Save")).IsEnabled));
-        Mouse.Type("12345");
+        Hand.Type("12345");
         Thread.Sleep(200);
         app.Click(options, "Save");
         app.Until(() => Toast.Last == "3 words", "the script to say what it counted");

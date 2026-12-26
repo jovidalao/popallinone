@@ -62,6 +62,7 @@ public sealed class WholeApp : IDisposable
         On(() =>
         {
             It.Brush?.End();
+            It.CloseCards();
             foreach (var window in Floating.Showing) window.Leave();
             foreach (var window in app.Windows.OfType<FramedWindow>().ToList()) window.Close();
         });

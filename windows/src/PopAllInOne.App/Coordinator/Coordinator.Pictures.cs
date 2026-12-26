@@ -91,6 +91,13 @@ internal sealed partial class Coordinator
         Ui.Go(() => ShowCard());
     }
 
+    /// Puts all of them away. They stay in the history.
+    public void CloseCards()
+    {
+        while (stack.Current is { } item) { stack.Close(item.Id); History.Release(item.ImagePath!); }
+        Ui.Go(() => ShowCard());
+    }
+
     /// Another picture takes the place of this one everywhere: on cards, on the desktop and in the history. Nothing of the old one stays.
     private void ReplacePicture(Guid id, string? oldPath, string newPath, Size size, string? code, Pixels picture, Rectangle? anchor = null)
     {

@@ -16,10 +16,10 @@ internal static class Keys
 
     public static bool IsDown(VIRTUAL_KEY key) => PInvoke.GetAsyncKeyState((int)key) < 0;
 
-    public static void Press(KeyModifiers with, VIRTUAL_KEY key)
+    public static void Press(KeyModifiers with, VIRTUAL_KEY key, nuint mark = Mark)
     {
         var held = Modifiers.Where(m => with.HasFlag(m.Modifier)).Select(m => m.Key).ToList();
-        Send([.. held.Select(k => (k, false)), (key, false), (key, true), .. Enumerable.Reverse(held).Select(k => (k, true))]);
+        Send([.. held.Select(k => (k, false)), (key, false), (key, true), .. Enumerable.Reverse(held).Select(k => (k, true))], mark);
     }
 
     /// A program opens its menu, and Windows the start menu, when Alt or Win was pressed and let go with nothing in between. They do not see that a shortcut of ours was in between.
@@ -33,7 +33,7 @@ internal static class Keys
         return true;
     }
 
-    private static unsafe void Send((VIRTUAL_KEY Key, bool IsUp)[] keys)
+    private static unsafe void Send((VIRTUAL_KEY Key, bool IsUp)[] keys, nuint mark = Mark)
     {
         var inputs = keys.Select(k => new INPUT
         {
@@ -42,7 +42,7 @@ internal static class Keys
             {
                 ki = new()
                 {
-                    wVk = k.Key, wScan = (ushort)PInvoke.MapVirtualKey((uint)k.Key, MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC), dwExtraInfo = Mark,
+                    wVk = k.Key, wScan = (ushort)PInvoke.MapVirtualKey((uint)k.Key, MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC), dwExtraInfo = mark,
                     dwFlags = (k.IsUp ? KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP : 0) | (k.Key is VK_INSERT or VK_DELETE or VK_LWIN or >= VK_PRIOR and <= VK_DOWN ? KEYBD_EVENT_FLAGS.KEYEVENTF_EXTENDEDKEY : 0)
                 }
             }

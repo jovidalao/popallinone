@@ -212,12 +212,19 @@
         "resolved": "0.16.11",
         "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
       },
+      "popagent": {
+        "type": "Project",
+        "dependencies": {
+          "PopAllInOne.Core": "[0.0.0-dev, )"
+        }
+      },
       "PopAllInOne": {
         "type": "Project",
         "dependencies": {
           "Markdig": "[1.8.0, )",
           "Microsoft.Web.WebView2": "[1.0.4443.33, )",
-          "PopAllInOne.Core": "[0.0.0-dev, )"
+          "PopAllInOne.Core": "[0.0.0-dev, )",
+          "popagent": "[0.0.0-dev, )"
         }
       },
       "popallinone.core": {
