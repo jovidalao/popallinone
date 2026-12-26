@@ -61,21 +61,29 @@ public sealed class RenderingTests(WholeApp app)
         using var server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
         var uri = new Uri($"http://{server.LocalEndpoint}/post");
-        var reading = app.On(() => PageReader.Read(uri));
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(45));
-        var accepted = server.AcceptTcpClientAsync(limit.Token).AsTask();
-        if (await Task.WhenAny(reading, accepted) == reading) await reading;
-        using (var client = await accepted)
+        async Task Respond()
         {
+            using var client = await server.AcceptTcpClientAsync(limit.Token);
             var stream = client.GetStream();
             using var reader = new StreamReader(stream);
-            Assert.StartsWith("GET /post ", await reader.ReadLineAsync(limit.Token));
+            // Chromium can open a spare connection, then close it without issuing a request.
+            if (await reader.ReadLineAsync(limit.Token) is not { } request) return;
+            Assert.StartsWith("GET /post ", request);
             while (await reader.ReadLineAsync(limit.Token) is { Length: > 0 }) { }
             var response = $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {Encoding.UTF8.GetByteCount(html)}\r\nConnection: close\r\n\r\n{html}";
             await stream.WriteAsync(Encoding.UTF8.GetBytes(response), limit.Token);
         }
-        var article = await reading.WaitAsync(limit.Token);
+        // Service requests concurrently so a speculative connection cannot block navigation.
+        var serving = Task.WhenAll(Respond(), Respond(), Respond());
+        WebArticle article;
+        try { article = await app.On(() => PageReader.Read(uri)).WaitAsync(limit.Token); }
+        finally
+        {
+            await limit.CancelAsync();
+            try { await serving; } catch (OperationCanceledException) when (serving.IsCanceled) { }
+        }
         Assert.Equal(uri.AbsoluteUri, article.Url);
         Assert.Contains(@"\frac{-b}{2a}", article.Markdown);
         Assert.Contains("```swift\nlet a = 1\n```", article.Markdown);

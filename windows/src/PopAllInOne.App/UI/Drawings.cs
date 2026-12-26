@@ -22,8 +22,10 @@ internal static class Drawings
 
     // MARK: Text
 
+    // Measure and draw the entire string. Ellipsizing while measuring hides overflow from
+    // PictureTranslation, which would otherwise widen the box or choose a smaller size.
     private static FormattedText Text(string text, double size, double width, bool isBold, Brush ink) => new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-        new(Ui.Font, FontStyles.Normal, isBold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, ink, 1) { MaxTextWidth = Math.Clamp(width, 1, 100_000) };
+        new(Ui.Font, FontStyles.Normal, isBold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, ink, 1) { MaxTextWidth = Math.Clamp(width, 1, 100_000), Trimming = TextTrimming.None };
 
     /// For `Lettering.Measure`.
     public static (double Width, double Height) Measure(string text, double size, double width, bool isBold)
@@ -85,7 +87,6 @@ internal static class Drawings
             var text = Text(piece.Text, piece.Size, piece.Box.Width, false, Frozen(Color.FromRgb(piece.Ink.R, piece.Ink.G, piece.Ink.B)));
             text.TextAlignment = piece.Side switch { PictureTranslation.Side.Middle => TextAlignment.Center, PictureTranslation.Side.Right => TextAlignment.Right, _ => TextAlignment.Left };
             text.MaxTextHeight = Math.Max(piece.Box.Height, piece.Size);
-            text.Trimming = TextTrimming.CharacterEllipsis;
             d.DrawText(text, new(piece.Box.X, piece.Box.Y));
         }
     });

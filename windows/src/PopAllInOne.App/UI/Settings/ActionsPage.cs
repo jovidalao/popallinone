@@ -122,7 +122,7 @@ internal sealed class ActionsPage : SettingsView
 
     private static string? KindOf(ActionCategory category) => category switch
     {
-        ActionCategory.AiPrompt => L("AI Prompt", "快捷指令"), ActionCategory.Plugin => L("Plugin", "插件"), ActionCategory.ScriptPlugin => L("Script Plugin", "脚本插件"), _ => null
+        ActionCategory.AiPrompt => L("AI Prompt", "AI 提示词"), ActionCategory.Plugin => L("Plugin", "插件"), ActionCategory.ScriptPlugin => L("Script Plugin", "脚本插件"), _ => null
     };
 
     private List<MenuEntry> MenuFor(ActionItem item, ActionFolder? folder, ActionFolder? inside) => folder is not null

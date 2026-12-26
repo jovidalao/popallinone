@@ -26,6 +26,10 @@ internal static class PageReader
         {
             throw new PopException(L("Clipping articles needs Microsoft Edge WebView2, which is missing on this PC. Install it from Microsoft's website, then try again.", "收藏正文需要 Microsoft Edge WebView2，这台电脑上没有。请从微软官网安装后再试。"), inner: e);
         }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or UnauthorizedAccessException or IOException)
+        {
+            throw new PopException(L("Could not start WebView2 to clip this page. Try again from your Windows desktop.", "无法启动 WebView2 抓取正文，请在 Windows 桌面上重试。"), inner: e);
+        }
         try { return await Load(browser, link); }
         finally { browser.Close(); }
     }
@@ -67,7 +71,9 @@ internal static class PageReader
             if (isGone || problem is not null && best is null && !isLoaded) throw new PopException(problem!);
             if (!isLoaded && clock.Elapsed.TotalSeconds < 4) continue; // some pages go on loading for ever
             WebArticle? article;
-            try { article = await Extract(page).WaitAsync(Patience - clock.Elapsed); }
+            var remaining = Patience - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero) break;
+            try { article = await Extract(page).WaitAsync(remaining); }
             catch (TimeoutException) { break; }
             if (article is null) continue;
             if (article.TextLength > (best?.TextLength ?? -1)) best = article;
