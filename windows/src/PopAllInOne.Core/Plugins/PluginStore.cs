@@ -115,7 +115,7 @@ public sealed class PluginStore
         try
         {
             if ((Find(id) ?? Unreadable.FirstOrDefault(u => u.Plugin?.Id == id)?.Plugin) is { } plugin) Forget(plugin);
-            File.Delete(FileOf(id));
+            if (File.Exists(FileOf(id))) File.Delete(FileOf(id));
             var rest = new Dictionary<string, string>(approved);
             if (rest.Remove(id)) WriteFile(ApprovedFile, Json.Write(approved = rest));
             await Reload();

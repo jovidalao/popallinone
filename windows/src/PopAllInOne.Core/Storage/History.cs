@@ -110,7 +110,7 @@ public sealed class History : IDisposable
             (this.retention, this.maxItems, this.isEncrypted) = (retention, maxItems, isEncrypted);
         }
         if (!hasChanged) return;
-        if (!retention.IsKeptOnDisk()) { lock (writing) File.Delete(FilePath); }
+        if (!retention.IsKeptOnDisk()) { lock (writing) DeleteFile(); }
         else Touch();
         Trim();
         if (isRewrite) Task.Run(RewritePictures);
@@ -163,7 +163,13 @@ public sealed class History : IDisposable
     private void Forget()
     {
         items.Clear(); cards.Clear(); imageTexts.Clear(); pinned.Clear();
-        File.Delete(FilePath);
+        DeleteFile();
+    }
+
+    private void DeleteFile()
+    {
+        try { if (File.Exists(FilePath)) File.Delete(FilePath); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     // MARK: Saving

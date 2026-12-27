@@ -200,6 +200,17 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void LoadingSessionHistoryInANonExistentFolderDoesNotFail()
+    {
+        var fresh = Path.Combine(box.Home, "brand-new-home");
+        Assert.False(Directory.Exists(fresh));
+        using var history = new History(fresh);
+        history.Load(HistoryRetention.Session, 50, true);
+        history.Apply(HistoryRetention.Session, 50, true);
+        Assert.Empty(history.Items);
+    }
+
+    [Fact]
     public async Task SearchReadsScreenshotsAndForgetsWhatWasRedacted()
     {
         var history = Open(read: png => png.Length == Png.Length ? "—\nInvoice 4820\nTotal 12" : "");

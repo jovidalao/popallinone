@@ -27,6 +27,21 @@ foreach ($key in @($scheme, $plugin)) {
     if ((Get-Item "$key\shell\open\command").GetValue("") -ne ('"' + $app + '" "%1"')) { throw "Missing handler $key" }
 }
 if ((Get-Item "$classes\.paio").GetValue("") -ne "PopAllInOne.Plugin") { throw "Missing association" }
+# First-launch check: a completely missing POPALLINONE_HOME directory must start cleanly and show the welcome guide.
+$coldHome = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+$savedHome = $env:POPALLINONE_HOME
+$env:POPALLINONE_HOME = $coldHome
+$cold = Start-Process -FilePath $app -PassThru
+try {
+    for ($i = 0; $i -lt 40 -and !$cold.MainWindowHandle -and !$cold.HasExited; $i++) { Start-Sleep -Milliseconds 250; $cold.Refresh() }
+    if ($cold.HasExited -or !$cold.MainWindowHandle) { throw "First launch with a non-existent POPALLINONE_HOME did not open the welcome guide" }
+    if (Test-Path (Join-Path $coldHome "errors.log")) { throw ("First launch logged an error: " + (Get-Content (Join-Path $coldHome "errors.log") -Raw)) }
+    Write-Host "First launch on brand-new home directory OK"
+} finally {
+    if (!$cold.HasExited) { $cold.Kill(); $cold.WaitForExit() }
+    $env:POPALLINONE_HOME = $savedHome
+    Remove-Item -Recurse -Force $coldHome -ErrorAction SilentlyContinue
+}
 $main = Start-Process -FilePath $app -ArgumentList '--quiet' -PassThru
 try {
     Start-Sleep 3

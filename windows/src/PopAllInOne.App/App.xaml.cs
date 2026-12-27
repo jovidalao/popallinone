@@ -30,7 +30,14 @@ public partial class App : Application
         instance.Listen(asked => Dispatcher.BeginInvoke(() => { if (ready) coordinator.OpenFromOutside(asked); else pending.Enqueue(asked); }));
         Ui.Go(async () =>
         {
-            await coordinator.Start();
+            try { await coordinator.Start(); }
+            catch (Exception error)
+            {
+                Trace.Note(error);
+                MessageBox.Show(L($"PopAllInOne could not start: {error.Message}", $"PopAllInOne 启动失败：{error.Message}"), "PopAllInOne", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+                return;
+            }
             ready = true;
             if (!store.Current.HasCompletedOnboarding && e.Args.Length == 0) coordinator.ShowGuide();
             if (e.Args.Length > 0) coordinator.OpenFromOutside(e.Args);
