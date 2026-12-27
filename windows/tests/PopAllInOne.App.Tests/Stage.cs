@@ -112,6 +112,7 @@ internal sealed class Target : IDisposable
 {
     private readonly Process process;
     private readonly Dictionary<string, Rectangle> parts = [];
+    private AppWindow window;
 
     public Target()
     {
@@ -125,21 +126,16 @@ internal sealed class Target : IDisposable
             // ContentRendered can precede the end of Windows 11's opening animation.
             // A moving frame is correctly rejected as a window drag by GestureWatch.
             var point = new Point(this["mute"].Right - 5, this["mute"].Bottom - 5);
-            AppWindow source = default;
-            Until(() => (source = AppWindow.Shown().FirstOrDefault(w => w.ProcessId == process.Id)).Exists, "the target window to appear");
-            Until(() =>
-            {
-                if (!source.IsFront) source.Activate();
-                return source.IsFront && AppWindow.At(point).ProcessId == process.Id;
-            }, "the target to cover its input area");
+            Until(() => (window = AppWindow.Shown().FirstOrDefault(w => w.ProcessId == process.Id)).Exists, "the target window to appear");
+            EnsureFront(point);
             Mouse.Click(point);
-            var last = source.Frame;
+            var last = window.Frame;
             var stable = Stopwatch.StartNew();
             Until(() =>
             {
-                if (!source.IsFront) source.Activate();
-                var current = source.Frame;
-                if (!source.IsFront || current != last) { stable.Restart(); last = current; }
+                if (!window.IsFront) window.Activate();
+                var current = window.Frame;
+                if (!window.IsFront || current != last) { stable.Restart(); last = current; }
                 return stable.ElapsedMilliseconds >= 200 && AppWindow.At(At("editor", 4)).ProcessId == process.Id;
             }, "the foreground target to stop moving");
         }
@@ -148,6 +144,16 @@ internal sealed class Target : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    /// Brings the target window back in front if a Windows 11 background surface (such as Widgets or WSL prompt) stole focus.
+    public void EnsureFront(Point at)
+    {
+        Until(() =>
+        {
+            if (!window.IsFront) window.Activate();
+            return window.IsFront && AppWindow.At(at).ProcessId == process.Id;
+        }, "the target to cover its input area");
     }
 
     public Rectangle this[string part] => parts[part];

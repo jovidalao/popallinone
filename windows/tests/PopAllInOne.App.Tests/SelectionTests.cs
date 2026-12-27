@@ -29,7 +29,8 @@ public sealed class SelectionTests : IDisposable
     {
         PutSomethingOnTheClipboard();
         var version = stage.Clipboard.Version;
-        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 15)));
+        target.EnsureFront(target.At("editor", 4));
+        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 15), rest: 60));
         Assert.Equal("quick brown", capture?.Text);
         Assert.Equal(("targetapp.exe", "TargetApp", true, CaptureSource.MouseSelection), (capture!.AppId, capture.AppName, capture.IsEditable, capture.Source));
         Assert.True(target["editor"].Contains(capture.Anchor.Middle()), $"{capture.Anchor} in {target["editor"]}");
@@ -45,7 +46,8 @@ public sealed class SelectionTests : IDisposable
     [Fact]
     public async Task AnotherSelectionIsNeverOverwritten()
     {
-        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 15)));
+        target.EnsureFront(target.At("editor", 4));
+        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 15), rest: 60));
         Assert.NotNull(capture);
         Keys.Press(KeyModifiers.Shift, VK_RIGHT);
         Thread.Sleep(100);
@@ -67,7 +69,8 @@ public sealed class SelectionTests : IDisposable
     [Fact]
     public async Task CutDeletesOnlyWhatWasSelected()
     {
-        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 10)));
+        target.EnsureFront(target.At("editor", 4));
+        var capture = await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 10), rest: 60));
         Assert.Equal("quick ", capture?.Text);
         Assert.Null(await stage.Writer.Delete(capture!));
         Thread.Sleep(100);

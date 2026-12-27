@@ -45,9 +45,9 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
     private Capture? ReadNow(AppWindow window, RunningApp app, Gesture? gesture, bool mayCopy, Func<bool> isWanted)
     {
         IUIAutomationElement? focus = null;
-        for (var attempt = 0; attempt < 2 && isWanted(); attempt++)
+        for (var attempt = 0; attempt < 3 && isWanted(); attempt++)
         {
-            if (attempt > 0) Thread.Sleep(50);
+            if (attempt > 0) Thread.Sleep(attempt == 1 ? 50 : 70);
             focus = automation.Focused;
             if (Automation.IsPassword(focus)) return null;
             var (start, end) = gesture is { } g ? (automation.At(g.Down), automation.At(g.Up)) : (null, null);
