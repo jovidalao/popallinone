@@ -160,7 +160,11 @@ internal sealed class Target : IDisposable
     public int ProcessId => process.Id;
 
     /// A place in the first line of a text box with letters of a fixed width.
-    public Point At(string part, int column, int line = 0) => new(this[part].X + 5 + (int)(column * 8.8 * Screens.ScaleAt(this[part].Location)), this[part].Y + 12 + line * 19);
+    public Point At(string part, int column, int line = 0)
+    {
+        var (place, scale) = (this[part].Location, Screens.ScaleAt(this[part].Location));
+        return new(place.X + (int)((5 + column * 8.8) * scale), place.Y + (int)((12 + line * 19) * scale));
+    }
 
     public void Close() { process.Kill(); process.WaitForExit(); }
 

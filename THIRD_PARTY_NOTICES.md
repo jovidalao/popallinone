@@ -15,6 +15,7 @@ PopAllInOne is licensed under [GPL-3.0](LICENSE). It includes the following work
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4443.33), © Microsoft | Embedded browser and web clipping | Microsoft WebView2 SDK license and notices in the Windows package |
 | [Markdig](https://github.com/xoofx/markdig) 1.8.0 | Markdown rendering | [BSD-2-Clause](windows/licenses/Markdig.txt) |
 | [Jint](https://github.com/sebastienros/jint) 4.18.2 and [Acornima](https://github.com/adams85/acornima) 1.9.1 | JavaScript plugins | [BSD-2-Clause](windows/licenses/Jint.txt), [BSD-3-Clause](windows/licenses/Acornima.txt) |
+| [Visual C++ runtime](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files) 14.53, © Microsoft | Runs ONNX Runtime and the plugin checker | Distributable code under the Microsoft Visual Studio license terms, unchanged and signed by Microsoft |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.32.0, © Microsoft | Local model inference | MIT and bundled third-party notices |
 | PaddlePaddle PP-OCRv6 small [detection](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx) and [recognition](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) models and character dictionary | Offline OCR | [Apache-2.0](windows/licenses/Apache-2.0.txt) |
 | [ZXing.Net](https://github.com/micjahn/ZXing.Net) 0.16.11 | Detects QR codes and barcodes | [Apache-2.0](windows/licenses/Apache-2.0.txt) |

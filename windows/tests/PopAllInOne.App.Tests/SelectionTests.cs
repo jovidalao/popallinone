@@ -137,7 +137,8 @@ public sealed class SelectionTests : IDisposable
     [Fact]
     public async Task MovingTheWindowSelectsNothing()
     {
-        Assert.Null(await stage.Select(() => Mouse.Drag(new(300, 52), new(360, 82))));
+        var scale = Screens.ScaleAt(target["editor"].Location);
+        Assert.Null(await stage.Select(() => Mouse.Drag(new((int)(300 * scale), (int)(52 * scale)), new((int)(360 * scale), (int)(82 * scale)))));
         Assert.Empty(stage.Gestures);
     }
 

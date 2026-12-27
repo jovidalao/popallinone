@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -44,6 +45,38 @@ def verify_arch(file):
             raise SystemExit(f"Wrong architecture for {rid}: {file}")
 
 
+# A new Windows lacks the Visual C++ runtime that paio.exe and onnxruntime.dll need, and GitHub's machines have it.
+# Microsoft's own package for app-local use. Keep it at least as new as the Visual Studio that builds either of them.
+CRT = "https://download.visualstudio.microsoft.com/download/pr/445e601d-e571-4267-8470-4d36c88c1105/{0}/Microsoft.VC.14.53.CRT.Redist.{1}.base.vsix"
+CRT_HASH = {"x64": "c8e576595e76c04bbba7ebe3e37a8312ae16ec1280c368a8c0df650ed110366a",
+            "arm64": "68ee0625526cc10fd84e6839a4cc321f703ced7a830d54083d4385a6ac6f7bd0"}[args.arch]
+
+
+def add_runtime(folder):
+    """Put every Visual C++ runtime file that a program in the folder names next to it, or stop."""
+    vsix = artifacts / "vcruntime" / (CRT_HASH + ".vsix")
+    if not vsix.is_file():
+        vsix.parent.mkdir(parents=True, exist_ok=True)
+        partial = vsix.with_suffix(".part")
+        urllib.request.urlretrieve(CRT.format(CRT_HASH, {"x64": "X64", "arm64": "ARM64"}[args.arch]), partial)
+        partial.replace(vsix)
+    if hashlib.sha256(vsix.read_bytes()).hexdigest() != CRT_HASH:
+        raise SystemExit(f"Wrong checksum, delete it and try again: {vsix}")
+    with zipfile.ZipFile(vsix) as archive:
+        files = {Path(name).name.lower(): name for name in archive.namelist() if f"/{args.arch}/Microsoft.VC145.CRT/" in name}
+        while True:  # the runtime files need each other
+            present = {file.name.lower() for file in folder.iterdir()}
+            needed = {name.decode().lower() for file in folder.iterdir() if file.suffix.lower() in {".dll", ".exe"}
+                      for name in re.findall(rb"(?i)\b(?:msvcp|vcruntime|concrt|vccorlib|vcomp)140\w*\.dll", file.read_bytes())} - present
+            if not needed:
+                return
+            for name in sorted(needed):
+                if name not in files:
+                    raise SystemExit("A program needs a runtime file that is not in the package: " + name)
+                (folder / name).write_bytes(archive.read(files[name]))
+                verify_arch(folder / name)
+
+
 def run(*cmd):
     subprocess.run(cmd, check=True)
 
@@ -66,6 +99,7 @@ if folder.exists():
 run("dotnet", "publish", project, "-m:1", "-c", "Release", "-r", rid, "--self-contained", "true", "-o", folder,
     "-p:NuGetLockFilePath=obj/pack.lock.json", "-p:DebugType=None", "-p:DebugSymbols=false", "-p:Version=" + version)
 shutil.copy2(paio, folder / "paio.exe")
+add_runtime(folder)
 for file in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "onnxruntime.dll", "WebView2Loader.dll", "coreclr.dll"]:
     verify_arch(folder / file)
 for file in ["PopAllInOne.dll", "popagent.dll", "Plugin.ico", "models/det.onnx", "models/rec.onnx",
@@ -110,7 +144,7 @@ with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
     with zipfile.ZipFile(next(out.glob("*Portable.zip"))) as portable:
         if portable.testzip() is not None:
             raise SystemExit("Damaged portable archive")
-        for item in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "models/det.onnx", "models/rec.onnx"]:
+        for item in ["PopAllInOne.exe", "popagent.exe", "paio.exe", "msvcp140.dll", "vcruntime140.dll", "models/det.onnx", "models/rec.onnx"]:
             if not any(f.endswith("/" + item) or f == item for f in portable.namelist()):
                 raise SystemExit("Portable archive lacks " + item)
     feed = json.loads((out / ("releases." + rid + ".json")).read_text(encoding="utf-8-sig"))

@@ -33,8 +33,8 @@ $savedHome = $env:POPALLINONE_HOME
 $env:POPALLINONE_HOME = $coldHome
 $cold = Start-Process -FilePath $app -PassThru
 try {
-    for ($i = 0; $i -lt 40 -and !$cold.MainWindowHandle -and !$cold.HasExited; $i++) { Start-Sleep -Milliseconds 250; $cold.Refresh() }
-    if ($cold.HasExited -or !$cold.MainWindowHandle) { throw "First launch with a non-existent POPALLINONE_HOME did not open the welcome guide" }
+    for ($i = 0; $i -lt 40 -and $cold.MainWindowHandle -eq [IntPtr]::Zero -and !$cold.HasExited; $i++) { Start-Sleep -Milliseconds 250; $cold.Refresh() }
+    if ($cold.HasExited -or $cold.MainWindowHandle -eq [IntPtr]::Zero) { throw "First launch with a non-existent POPALLINONE_HOME did not open the welcome guide" }
     if (Test-Path (Join-Path $coldHome "errors.log")) { throw ("First launch logged an error: " + (Get-Content (Join-Path $coldHome "errors.log") -Raw)) }
     Write-Host "First launch on brand-new home directory OK"
 } finally {
@@ -51,8 +51,8 @@ try {
     & "$folder\popagent.exe" plugin_check "source=@$PSScriptRoot\..\..\Plugins\slugify.paio"
     if ($LASTEXITCODE) { throw "The packaged Swift judge could not read a plugin" }
     Invoke-Checked $app 'popallinone://settings?tab=plugins'
-    for ($i = 0; $i -lt 40 -and !$main.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 250; $main.Refresh() }
-    if (!$main.MainWindowHandle -or $main.HasExited) { throw "Second launch did not open settings in the original process" }
+    for ($i = 0; $i -lt 40 -and $main.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $main.Refresh() }
+    if ($main.MainWindowHandle -eq [IntPtr]::Zero -or $main.HasExited) { throw "Second launch did not open settings in the original process" }
     Write-Host "Running $Arch packaged app, helpers and single instance OK"
     $main.Kill()
     $main.WaitForExit()

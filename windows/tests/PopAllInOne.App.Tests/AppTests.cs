@@ -44,12 +44,13 @@ public sealed class AppTests : IDisposable
     public void ASelectionBringsTheBarAndItsButtonsWork()
     {
         var bar = SelectQuickBrown();
-        var (frame, line) = (app.On(() => bar.Frame), new Rectangle(Other.At("editor", 4), new(97, 19)));
+        var scale = Screens.ScaleAt(Other.At("editor", 4));
+        var (frame, line) = (app.On(() => bar.Frame), new Rectangle(Other.At("editor", 4), new((int)(97 * scale), (int)(19 * scale))));
         WholeApp.Shoot("bar");
         Assert.Equal("quick brown", app.On(() => bar.Capture.Text));
         Target.Until(() => app.It.Input.LastExternalApp?.Id == "targetapp.exe", "the foreground hook to remember TargetApp");
         Assert.False(Rectangle.Inflate(frame, -10, -10).IntersectsWith(line), $"the bar at {frame} covers the selection at {line}");
-        Assert.True(Math.Abs(frame.Middle().X - line.Middle().X) < 400 && Math.Abs(frame.Middle().Y - line.Middle().Y) < 90, $"the bar at {frame} is far from {line}");
+        Assert.True(Math.Abs(frame.Middle().X - line.Middle().X) < 400 * scale && Math.Abs(frame.Middle().Y - line.Middle().Y) < 90 * scale, $"the bar at {frame} is far from {line}");
         Assert.Equal(Other.ProcessId, AppWindow.Front.ProcessId); // the other app keeps the front
 
         app.Click(bar, "builtin.copy");
