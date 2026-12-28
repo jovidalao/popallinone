@@ -1106,6 +1106,10 @@ public final class AppCoordinator: ObservableObject {
                     return
                 }
                 self.dismissSelectionPanel()
+                if option == .openSettings {
+                    SettingsWindowController.shared.open()
+                    return
+                }
                 let summon = self.settings.shortcutDisplay(for: .keyboardSummon)
                 if option == .pause15Minutes {
                     self.settings.pauseSelection(minutes: 15)
@@ -2188,8 +2192,10 @@ public final class AppCoordinator: ObservableObject {
 
         // Nothing clearly matched: the slot simply holds the user's next action, so the bar looks the same every time.
         // (Usage habits and AI guesses no longer fill it; the AI button already names its content-picked operation.)
+        // When that next action is a seldom needed one, the slot stays empty instead of moving on to an even rarer one.
         if smartSlotAction == nil,
-           let nextInUserOrder = primaryEligible.dropFirst(stableCoreCount).first(where: { !placedIDs.contains($0.id) }) {
+           let nextInUserOrder = primaryEligible.dropFirst(stableCoreCount).first(where: { !placedIDs.contains($0.id) }),
+           payload.primaryKind != .text || !ActionDescriptor.neverFillsSmartSlot.contains(nextInUserOrder.id) {
             smartSlotAction = nextInUserOrder
             placedIDs.insert(nextInUserOrder.id)
         }
@@ -2212,11 +2218,13 @@ public final class AppCoordinator: ObservableObject {
             orderedResult.append(action)
             placedIDs.insert(action.id)
         }
+        let slotIsEmpty = smartSlotAction == nil && orderedResult.count > stableCoreActions.count
+        if slotIsEmpty { orderedResult[stableCoreActions.count].startsOverflow = true }
         if let aiAction {
             // Last visible button: after everything when it all fits, else right before what folds into •••.
             let fitsWithoutOverflow = orderedResult.count + 1 <= s.maxPrimaryActions
             let lastVisibleIndex = max(0, s.maxPrimaryActions - 2) // `primarySplit` shows maxPrimary − 1 before •••
-            orderedResult.insert(aiAction, at: fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
+            orderedResult.insert(aiAction, at: slotIsEmpty ? stableCoreActions.count : fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
         }
 
         // The AI button names what it will do. Carried in `children` so the click (mouse or number key) runs exactly what the label says.

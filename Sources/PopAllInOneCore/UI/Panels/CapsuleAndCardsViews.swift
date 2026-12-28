@@ -334,6 +334,7 @@ public enum CapsuleQuietOption: Equatable {
     case resetPlace
     /// Every app gets the place the user gave the bar here.
     case usePlaceEverywhere
+    case openSettings
 }
 
 public struct CapsuleActionBarView: View {
@@ -374,9 +375,9 @@ public struct CapsuleActionBarView: View {
     static let barInset: CGFloat = 3
     static let buttonRadius: CGFloat = 10
     /// One fixed size, icon-only buttons (names show as a hover tooltip; smart-slot buttons keep their label).
-    static let buttonHeight: CGFloat = 32
-    static let iconSize: CGFloat = 15
-    static let buttonHPadding: CGFloat = 9
+    static let buttonHeight: CGFloat = 30
+    static let iconSize: CGFloat = 17
+    static let buttonHPadding: CGFloat = 7
     static var buttonShape: RoundedRectangle { RoundedRectangle(cornerRadius: buttonRadius, style: .continuous) }
 
     public init(
@@ -521,8 +522,8 @@ public struct CapsuleActionBarView: View {
                 }
             }
 
-            // Keep ••• when nothing overflows too: pause / per-app quieting live there and must stay reachable.
-            if !overflowActions.isEmpty || (disableSourceAppTitle != nil && onDisableForSourceApp != nil) {
+            // Keep ••• when nothing overflows too: pause / per-app quieting / settings live there and must stay reachable.
+            if !overflowActions.isEmpty || onDisableForSourceApp != nil {
                 OverflowCapsuleButton(
                     appearance: appearance,
                     onMoved: onMoved,
@@ -590,6 +591,12 @@ public struct CapsuleActionBarView: View {
                             }
                             entries.append(.init(title: L("Disable Auto-Popup in \"\(appTitle)\"", "在「\(appTitle)」中停用自动弹出"), symbol: "hand.raised.slash") {
                                 onQuiet(.disableHere)
+                            })
+                        }
+                        if let onQuiet = onDisableForSourceApp {
+                            if !entries.isEmpty { entries.append(.separator) }
+                            entries.append(.init(title: L("PopAllInOne Settings…", "PopAllInOne 设置…"), symbol: "gearshape") {
+                                onQuiet(.openSettings)
                             })
                         }
                         NativeFloatingMenuHelper.shared.presentEntries(entries)
