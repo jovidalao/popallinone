@@ -177,6 +177,16 @@ enum SVGTransform {
     }
 }
 
+/// PopAllInOne addition: what an icon is called and found by.
+public struct KubaiLineInfo: Decodable, Sendable {
+    public let name: String
+    public let category: String
+    /// English search words.
+    public let tags: [String]
+
+    public static func all() -> [KubaiLineInfo] { LineCatalog.infos() }
+}
+
 /// PopAllInOne change: upstream decodes all 1450 icons on first use (165 ms, 48 MB kept for the app's lifetime).
 /// Here line.json stays memory-mapped, and an icon is decoded the first time it is drawn (~0.1 ms).
 enum LineCatalog {
@@ -188,6 +198,9 @@ enum LineCatalog {
         }
         return data
     }()
+
+    /// PopAllInOne addition, for searching: every icon without its drawing. Takes a moment, so call it off the main thread.
+    static func infos() -> [KubaiLineInfo] { (try? JSONDecoder().decode([KubaiLineInfo].self, from: json)) ?? [] }
 
     /// Where each icon's object sits in `json`: `[{"name":"a",…},{"name":"b",…}]`, minified, `name` always first.
     private static let ranges: [String: Range<Int>] = json.withUnsafeBytes { bytes in

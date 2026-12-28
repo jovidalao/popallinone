@@ -3,14 +3,18 @@ id: send-to-muse
 name: 发送到 Muse
 description: 打开本机的 Muse 应用，并将选中的文字或截图粘贴到输入框中（内容会通过剪贴板发送到 Muse）
 author: jovi
-version: 1.0.1
-icon: app:com.meta.endo
+version: 1.0.2
 when: text, image
 option.app: text "应用名称" Muse
 option.new_chat: choice "新建对话再粘贴" 否 = no | 是 = yes
 option.auto_send: choice "粘贴后自动发送" 否 = no | 是 = yes
 permissions: full
 output: none
+
+--- icon
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 11.2C3.9 9.5 5.1 7.9 6.2 6.8C7 6 7.4 6.2 7.2 7.3L5.8 16.4C5.6 17.8 6.3 17.9 7 16.6L11.3 8.3C11.9 7.1 12.6 7.1 12.5 8.3L11.6 16.5C11.5 17.8 12.1 17.9 12.8 16.7L16.3 10.4C16.9 9.3 17.4 9.3 17.3 10.4L16.9 16.4C16.8 17.9 17.7 18 18.6 16.8L21 13.2"/>
+</svg>
 
 --- shell
 setopt pipefail

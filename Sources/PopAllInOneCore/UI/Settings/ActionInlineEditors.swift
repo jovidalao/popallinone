@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Inline editors that open under the「AI 动作」and「收藏」rows of 动作栏. They bind to the same settings as the
+// What `ActionItemEditor` adds for「AI 动作」and「收藏」in 动作栏. They bind to the same settings as the
 // 服务商 tab, so either place shows the same state; adding services and keys stays there, one link away.
 
 /// The default a row's chip shows: the AI route the capsule would use now, or the 收藏 target.
@@ -77,7 +77,7 @@ private struct EditorGroupLabel: View {
 }
 
 /// Footer shared by both editors: what lives elsewhere, and the link there.
-private struct EditorFooter: View {
+struct EditorFooter: View {
     @Environment(\.colorScheme) private var scheme
     let note: String
     let link: String
@@ -98,7 +98,7 @@ private struct EditorFooter: View {
     }
 }
 
-private struct EditorHeaderRow<Control: View>: View {
+struct EditorHeaderRow<Control: View>: View {
     @Environment(\.colorScheme) private var scheme
     let title: String
     var detail: String?

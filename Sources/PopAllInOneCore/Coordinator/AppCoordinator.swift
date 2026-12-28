@@ -1803,6 +1803,9 @@ public final class AppCoordinator: ObservableObject {
                 hasSubmenu: true
             ))
         }
+        if !s.actionIcons.isEmpty {
+            for i in list.indices { if let icon = s.actionIcons[list[i].id] { list[i].icon = ActionIcon.parse(icon) } }
+        }
         return sortActionsByUserOrder(list, using: s)
     }
 
@@ -2258,7 +2261,7 @@ public final class AppCoordinator: ObservableObject {
         // The AI button names what it will do. Carried in `children` so the click (mouse or number key) runs exactly what the label says.
         if let suggested = aiMenu.suggested, let i = orderedResult.firstIndex(where: { $0.id == "builtin.ask_ai" }) {
             orderedResult[i].title = suggested.title
-            orderedResult[i].icon = suggested.icon
+            if s.actionIcons["builtin.ask_ai"] == nil { orderedResult[i].icon = suggested.icon }
             orderedResult[i].children = [suggested]
         }
         return orderedResult

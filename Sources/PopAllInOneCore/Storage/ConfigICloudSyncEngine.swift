@@ -229,6 +229,8 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
     public var actionOrder: [String]
     public var disabledActionIDs: [String]
     public var actionFolders: [ActionFolder]
+    /// Nil from a Mac with an older version: it says nothing about icons, so it must not clear them.
+    public var actionIcons: [String: String]?
 
     public init(from data: AppSettings.PersistedData) {
         self.maxPrimaryActions = data.maxPrimaryActions
@@ -237,6 +239,7 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
         self.actionOrder = data.actionOrder
         self.disabledActionIDs = Array(Set(data.disabledActionIDs)).sorted()
         self.actionFolders = data.actionFolders
+        self.actionIcons = data.actionIcons
     }
 
     public static func mergeThreeWay(base: Self?, local: Self, remote: Self, preferRemoteOnConflict: Bool) -> Self {
@@ -266,7 +269,8 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
             smartDetection: sd,
             actionOrder: ThreeWayMerge.mergeScalar(base: base?.actionOrder, local: local.actionOrder, remote: remote.actionOrder, preferRemoteOnConflict: preferRemoteOnConflict),
             disabledActionIDs: ThreeWayMerge.mergeSortedSet(base: base?.disabledActionIDs, local: local.disabledActionIDs, remote: remote.disabledActionIDs),
-            actionFolders: ThreeWayMerge.mergeIdentifiableArray(base: base?.actionFolders, local: local.actionFolders, remote: remote.actionFolders, preferRemoteOnConflict: preferRemoteOnConflict)
+            actionFolders: ThreeWayMerge.mergeIdentifiableArray(base: base?.actionFolders, local: local.actionFolders, remote: remote.actionFolders, preferRemoteOnConflict: preferRemoteOnConflict),
+            actionIcons: remote.actionIcons.map { ThreeWayMerge.mergeDictionary(base: base?.actionIcons, local: local.actionIcons ?? [:], remote: $0, preferRemoteOnConflict: preferRemoteOnConflict) } ?? local.actionIcons
         )
     }
 
@@ -276,7 +280,8 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
         smartDetection: SmartDetectionPreferences,
         actionOrder: [String],
         disabledActionIDs: [String],
-        actionFolders: [ActionFolder]
+        actionFolders: [ActionFolder],
+        actionIcons: [String: String]?
     ) {
         self.maxPrimaryActions = maxPrimaryActions
         self.showsWordCountBadge = showsWordCountBadge
@@ -284,6 +289,7 @@ public struct SyncedActionsAndSmartConfig: ThreeWaySyncMergeable, @unchecked Sen
         self.actionOrder = actionOrder
         self.disabledActionIDs = disabledActionIDs
         self.actionFolders = actionFolders
+        self.actionIcons = actionIcons
     }
 }
 
@@ -2500,6 +2506,7 @@ extension AppSettings {
                 self.disabledActionIDs = Set(act.disabledActionIDs)
                 var seenFolders: Set<String> = []
                 self.actionFolders = act.actionFolders.filter { seenFolders.insert($0.id).inserted }
+                if let icons = act.actionIcons { self.actionIcons = icons }
             }
             if let pref = pulled.preferences {
                 self.appearancePreset = pref.appearancePreset

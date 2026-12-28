@@ -51,6 +51,8 @@ public final class AppSettings: ObservableObject {
 
         public var actionOrder: [String] = []
         public var disabledActionIDs: [String] = []
+        /// Icons the user picked for built-in actions and plugins, written as in a plugin file (`kubai:send`). Prompts and folders keep theirs in their own entry.
+        public var actionIcons: [String: String] = [:]
         public var localActionUsageCounts: [String: Int] = [:]
 
         // Service Providers (All Editable & Extensible)
@@ -187,6 +189,7 @@ public final class AppSettings: ObservableObject {
 
             actionOrder = (try? c.decodeIfPresent([String].self, forKey: .actionOrder)) ?? d.actionOrder
             disabledActionIDs = (try? c.decodeIfPresent([String].self, forKey: .disabledActionIDs)) ?? d.disabledActionIDs
+            actionIcons = (try? c.decodeIfPresent([String: String].self, forKey: .actionIcons)) ?? d.actionIcons
             localActionUsageCounts = (try? c.decodeIfPresent([String: Int].self, forKey: .localActionUsageCounts)) ?? d.localActionUsageCounts
 
             ocrProviders = (try? c.decodeIfPresent([OCRProviderConfig].self, forKey: .ocrProviders)) ?? d.ocrProviders
@@ -373,6 +376,7 @@ public final class AppSettings: ObservableObject {
 
     @Published public var actionOrder: [String] { didSet { save() } }
     @Published public var disabledActionIDs: Set<String> { didSet { save() } }
+    @Published public var actionIcons: [String: String] { didSet { save() } }
     /// Not @Published: bumped on every action click and shown by no view, so it must not redraw every open window.
     public var localActionUsageCounts: [String: Int] { didSet { save() } }
 
@@ -542,6 +546,7 @@ public final class AppSettings: ObservableObject {
         }
         self.actionOrder = loadedOrder
         self.disabledActionIDs = Set(loaded.disabledActionIDs)
+        self.actionIcons = loaded.actionIcons
         self.localActionUsageCounts = loaded.localActionUsageCounts
 
         var loadedOCR = loaded.ocrProviders.isEmpty ? OCRProviderConfig.defaultProviders : loaded.ocrProviders
@@ -763,6 +768,7 @@ public final class AppSettings: ObservableObject {
         snapshot.smartDetection = smartDetection
         snapshot.actionOrder = actionOrder
         snapshot.disabledActionIDs = Array(disabledActionIDs).sorted()
+        snapshot.actionIcons = actionIcons
         snapshot.localActionUsageCounts = localActionUsageCounts
         snapshot.ocrProviders = ocrProviders
         snapshot.activeOCRProviderID = activeOCRProviderID
@@ -1165,6 +1171,7 @@ public final class AppSettings: ObservableObject {
         self.smartDetection = importedDetection
         self.actionOrder = dedupedActionOrder
         self.disabledActionIDs = Set(loaded.disabledActionIDs)
+        self.actionIcons = loaded.actionIcons
         self.ocrProviders = sanitizedOCR
         self.activeOCRProviderID = activeOCR
         self.translationProviders = TranslationProviderConfig.addingAppleEngine(to: sanitizedTrans)
