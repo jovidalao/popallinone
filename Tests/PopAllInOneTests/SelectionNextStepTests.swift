@@ -192,10 +192,22 @@ final class SelectionNextStepTests: XCTestCase {
 
     func testReadingSpeedKeepsTheVoicePaceAsItsBase() {
         let rates = TTSServicePlayer.speeds.map { TTSServicePlayer.systemRate(base: 0.5, speed: $0) }
-        XCTAssertEqual(rates.first, 0.5)
+        XCTAssertEqual(TTSServicePlayer.systemRate(base: 0.5, speed: 1), 0.5)
+        XCTAssertEqual(TTSServicePlayer.systemRate(base: 0.3, speed: 1), 0.3, accuracy: 0.0001)
         XCTAssertEqual(rates, rates.sorted())
         XCTAssertEqual(Set(rates).count, rates.count)
         XCTAssertLessThanOrEqual(TTSServicePlayer.systemRate(base: 0.75, speed: 2), 0.75)
+    }
+
+    func testReadingMovesBySentences() {
+        let text = "One two three four. Five six.\n\nSeven eight nine ten."
+        func start(_ step: Int, _ position: Int) -> Int? { TTSServicePlayer.sentenceStart(step, from: position, in: text) }
+        XCTAssertEqual([start(1, 0), start(1, 25), start(1, 31)], [20, 31, nil], "over the blank line, and nothing after the last")
+        XCTAssertEqual([start(-1, 14), start(-1, 25), start(-1, 0)], [0, 0, 0], "first the start of this sentence, right after it the one before")
+        XCTAssertEqual(start(-1, text.utf16.count), 31, "from the end, the last sentence once more")
+        XCTAssertEqual(TTSServicePlayer.sentenceStart(1, from: 2, in: "今天下午三点开会。请带上报告。"), 9)
+        let family = "Hello,  big world 👨‍👩‍👧 again!"
+        XCTAssertEqual([0, 14, 24, family.utf16.count].map { TTSServicePlayer.wordStart(at: $0, in: family) }.prefix(3), [0, 12, 18], "never inside a word or an emoji")
     }
 
     // MARK: Annotating

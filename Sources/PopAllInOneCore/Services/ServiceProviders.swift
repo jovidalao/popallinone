@@ -2217,10 +2217,18 @@ public final class TTSServicePlayer: ObservableObject {
     @Published public private(set) var activeProviderID: String?
     @Published public private(set) var isLoading: Bool = false
     @Published public private(set) var isPaused: Bool = false
+    /// Read to the end and waiting to be heard again, see `waitsAtEnd`.
+    @Published public private(set) var hasEnded: Bool = false
     /// 1 is the pace set for the voice in Settings. Kept for the next text: people who listen fast always do.
     @Published public private(set) var speed: Double = TTSServicePlayer.speeds.first { $0 == UserDefaults.standard.double(forKey: "speech.speed") } ?? 1
 
-    public static let speeds: [Double] = [1, 1.25, 1.5, 2]
+    /// The system voice that reads, and the natural ones for this language, best first. An online service has its own.
+    @Published public private(set) var voice: AVSpeechSynthesisVoice?
+    public private(set) var voices: [AVSpeechSynthesisVoice] = []
+    /// With a strip up, the reading stays at its end until `stop`, so that it can be heard again.
+    private var waitsAtEnd = false
+
+    public static let speeds: [Double] = [0.75, 1, 1.25, 1.5, 2]
 
     private let synthesizer = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
@@ -2228,22 +2236,23 @@ public final class TTSServicePlayer: ObservableObject {
     /// Distinguishes this reading from an earlier one whose callbacks and task are still winding down.
     private var readingID = UUID()
     private var readingText = ""
-    /// What the system voice still has to read (from the last restart on), and how far into it the voice is.
-    private var utterance: (text: String, voice: AVSpeechSynthesisVoice?, baseRate: Double)?
-    private var spokenOffset = 0
+    /// For a system voice: its pace from Settings, and the place in `readingText` (UTF-16) it is at. An utterance can neither
+    /// move nor change, so a pause, another place, pace or voice all end it, and the next one starts at `position`.
+    private var basePace: Double?
+    private var position = 0
+    private var utterance: (id: ObjectIdentifier, start: Int)?
     private lazy var delegateBridge = PlaybackDelegateBridge { [weak self] finished in
         Task { @MainActor [weak self] in
-            // A new speed cancels one utterance and goes on with the next: only the end of the current one is the end.
-            guard let self, finished == self.currentUtterance || finished == self.audioPlayer.map(ObjectIdentifier.init) else { return }
-            self.stop()
+            // Only the end of the current utterance is the end, not that of one the next has replaced.
+            guard let self, finished == self.utterance?.id || finished == self.audioPlayer.map(ObjectIdentifier.init) else { return }
+            self.finish()
         }
-    } onWord: { [weak self] utterance, location in
+    } onWord: { [weak self] id, location in
         Task { @MainActor [weak self] in
-            guard let self, self.currentUtterance == utterance else { return }
-            self.spokenOffset = location
+            guard let self, let utterance = self.utterance, utterance.id == id else { return }
+            self.position = utterance.start + location
         }
     }
-    private var currentUtterance: ObjectIdentifier?
 
     private init() {
         synthesizer.delegate = delegateBridge
@@ -2252,16 +2261,49 @@ public final class TTSServicePlayer: ObservableObject {
     /// Not `synthesizer.isSpeaking`: that turns true only some milliseconds after `speak`.
     public var isPlaying: Bool { activeProviderID != nil }
 
+    /// Whether `skip` knows sentences. Recorded speech does not say where they are.
+    public var knowsSentences: Bool { basePace != nil }
+
+    /// How much is read, from 0 to 1.
+    public var progress: Double {
+        if hasEnded { return 1 }
+        if let audioPlayer { return audioPlayer.currentTime / max(audioPlayer.duration, 0.1) }
+        return Double(position) / Double(max(readingText.utf16.count, 1))
+    }
+
     public func togglePause() {
         guard isPlaying, !isLoading else { return }
-        isPaused.toggle()
-        if let audioPlayer {
-            if isPaused { audioPlayer.pause() } else { audioPlayer.play() }
-        } else if isPaused {
-            synthesizer.pauseSpeaking(at: .immediate)
-        } else {
-            synthesizer.continueSpeaking()
+        guard isPaused else {
+            isPaused = true
+            return hush()
         }
+        if hasEnded { position = 0 }
+        play()
+    }
+
+    /// A sentence back or forward, or five seconds of recorded speech.
+    public func skip(_ step: Int) {
+        guard isPlaying, !isLoading else { return }
+        if let audioPlayer {
+            let time = (hasEnded ? audioPlayer.duration : audioPlayer.currentTime) + Double(step) * 5
+            guard time < audioPlayer.duration else { return finish() }
+            audioPlayer.currentTime = max(0, time)
+        } else {
+            guard let start = Self.sentenceStart(step, from: position, in: readingText) else { return finish() }
+            position = start
+        }
+        play()
+    }
+
+    public func seek(to part: Double) {
+        guard isPlaying, !isLoading else { return }
+        guard part < 1 else { return finish() }
+        if let audioPlayer {
+            audioPlayer.currentTime = max(0, part) * audioPlayer.duration
+        } else {
+            position = Self.wordStart(at: Int(max(0, part) * Double(readingText.utf16.count)), in: readingText)
+        }
+        play()
     }
 
     public func setSpeed(_ newSpeed: Double) {
@@ -2269,46 +2311,103 @@ public final class TTSServicePlayer: ObservableObject {
         speed = newSpeed
         UserDefaults.standard.set(newSpeed, forKey: "speech.speed")
         audioPlayer?.rate = Float(newSpeed)
-        // A voice keeps the pace it started with, so it starts again at the word it is on.
-        guard let rest = utterance, synthesizer.isSpeaking else { return }
-        let text = rest.text as NSString
-        utterance?.text = text.substring(from: min(spokenOffset, text.length))
-        synthesizer.stopSpeaking(at: .immediate)
-        isPaused = false
-        speakUtterance()
+        if knowsSentences, !isPaused { play() }
     }
 
-    private func speakUtterance() {
-        guard let utterance else { return }
-        let next = AVSpeechUtterance(string: utterance.text)
-        next.rate = Self.systemRate(base: utterance.baseRate, speed: speed)
-        next.voice = utterance.voice
-        spokenOffset = 0
-        currentUtterance = ObjectIdentifier(next)
+    /// Kept for this language: what the strip reads next uses it too, over the voice in Settings.
+    public func setVoice(_ identifier: String) {
+        guard identifier != voice?.identifier, let chosen = AVSpeechSynthesisVoice(identifier: identifier) else { return }
+        voice = chosen
+        Self.ownVoices[Locale.Language(identifier: chosen.language).languageCode?.identifier ?? ""] = identifier
+        if !isPaused { play() }
+    }
+
+    /// By language code. A voice chosen in Settings clears them.
+    static var ownVoices: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "speech.voices") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "speech.voices") }
+    }
+
+    /// Reads on from where it is.
+    private func play() {
+        isPaused = false
+        hasEnded = false
+        if let audioPlayer {
+            audioPlayer.play()
+            return
+        }
+        guard let basePace else { return }
+        let next = AVSpeechUtterance(string: (readingText as NSString).substring(from: position))
+        next.rate = Self.systemRate(base: basePace, speed: speed)
+        next.voice = voice
+        hush()
+        utterance = (ObjectIdentifier(next), position)
         synthesizer.speak(next)
     }
 
-    /// The system's scale is not linear. Measured with an English and a Chinese voice: these steps make 0.5 read 1.25, 1.5 and 2 times as fast.
+    private func hush() {
+        utterance = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        audioPlayer?.pause()
+    }
+
+    private func finish() {
+        guard waitsAtEnd else { return stop() }
+        hush()
+        audioPlayer?.currentTime = 0
+        position = readingText.utf16.count
+        isPaused = true
+        hasEnded = true
+    }
+
+    /// Where the sentence before or after `position` starts. A step back leads to the start of this one first, unless the voice
+    /// is still in its first words. Nil after the last.
+    static func sentenceStart(_ step: Int, from position: Int, in text: String) -> Int? {
+        let sentences = NLTokenizer(unit: .sentence), words = NLTokenizer(unit: .word)
+        sentences.string = text
+        words.string = text
+        let starts = sentences.tokens(for: text.startIndex..<text.endIndex)
+            .filter { text[$0].contains { !$0.isWhitespace } }.map { $0.lowerBound.utf16Offset(in: text) }
+        guard let current = starts.lastIndex(where: { $0 <= position }) else { return starts.first }
+        if step > 0 { return current + 1 < starts.count ? starts[current + 1] : nil }
+        let said = words.tokens(for: String.Index(utf16Offset: starts[current], in: text)..<String.Index(utf16Offset: position, in: text)).count
+        return said > 2 || current == 0 ? starts[current] : starts[current - 1]
+    }
+
+    static func wordStart(at offset: Int, in text: String) -> Int {
+        let words = NLTokenizer(unit: .word)
+        words.string = text
+        let whole = (text as NSString).rangeOfComposedCharacterSequence(at: min(offset, text.utf16.count - 1)).location
+        return words.tokenRange(at: String.Index(utf16Offset: whole, in: text)).lowerBound.utf16Offset(in: text)
+    }
+
+    /// `base` is the rate from Settings. How fast each rate reads, 0.5 being 1, was measured with an English and a Chinese voice:
+    /// the system's scale is far steeper above 0.5 than below.
     static func systemRate(base: Double, speed: Double) -> Float {
-        let step = speed >= 2 ? 0.18 : speed >= 1.5 ? 0.09 : speed >= 1.25 ? 0.043 : 0
-        return Float(max(0.25, min(0.75, base + step)))
+        let rates = [0, 0.25, 0.5, 0.59, 0.75], paces = [0.56, 0.77, 1, 1.5, 2.49]
+        func look(_ x: Double, up from: [Double], in to: [Double]) -> Double {
+            let i = from.indices.dropFirst().first { x <= from[$0] } ?? from.count - 1
+            return to[i - 1] + (min(max(x, from[i - 1]), from[i]) - from[i - 1]) / (from[i] - from[i - 1]) * (to[i] - to[i - 1])
+        }
+        return Float(look(look(base, up: rates, in: paces) * speed, up: paces, in: rates))
     }
 
     public func stop() {
         activeTask?.cancel()
         activeTask = nil
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        hush()
         audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
-        utterance = nil
-        currentUtterance = nil
+        basePace = nil
+        voice = nil
+        voices = []
         readingID = UUID()
+        waitsAtEnd = false
         activeProviderID = nil
         isLoading = false
         isPaused = false
+        hasEnded = false
     }
 
     /// A voice only speaks its own language: left to the system default, an English voice reads Chinese as silence.
@@ -2325,15 +2424,17 @@ public final class TTSServicePlayer: ObservableObject {
         return best.map { $0.quality.rawValue > standard.quality.rawValue ? $0 : standard } ?? standard
     }
 
-    public func speak(text: String, provider: TTSProviderConfig, onError: ((String) -> Void)? = nil) {
+    /// `withStrip`: controls are up for it. A sample in Settings has none and always uses the voice that is set there.
+    public func speak(text: String, provider: TTSProviderConfig, withStrip: Bool = false, onError: ((String) -> Void)? = nil) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if isPlaying {
-            let isSame = activeProviderID == provider.id && readingText == cleaned
+            let isSame = activeProviderID == provider.id && readingText == cleaned && !hasEnded
             stop()
             if isSame { return }
         }
         guard !cleaned.isEmpty else { return }
         readingText = cleaned
+        waitsAtEnd = withStrip
 
         let reportError: (String) -> Void = { msg in
             if let onError {
@@ -2345,11 +2446,20 @@ public final class TTSServicePlayer: ObservableObject {
 
         switch provider.kind {
         case .systemVoice:
+            let language = TranslationServiceRouter.likelyLanguage(of: cleaned).languageCode?.identifier ?? ""
             let chosen = provider.voiceIdentifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: provider.voiceIdentifier)
-            utterance = (cleaned, Self.systemVoice(for: cleaned, chosen: chosen), provider.speechRate)
+            let own = withStrip ? Self.ownVoices[language].flatMap(AVSpeechSynthesisVoice.init(identifier:)) : nil
+            voice = own ?? Self.systemVoice(for: cleaned, chosen: chosen)
+            // Robots, bells and the like stay in Settings.
+            let robotic = ["com.apple.eloquence.", "com.apple.speech.synthesis.voice."]
+            voices = AVSpeechSynthesisVoice.speechVoices().filter { candidate in
+                candidate.identifier == voice?.identifier || Locale.Language(identifier: candidate.language).languageCode?.identifier == language
+                    && !robotic.contains { candidate.identifier.hasPrefix($0) }
+            }.sorted { ($1.quality.rawValue, $0.language, $0.name) < ($0.quality.rawValue, $1.language, $1.name) }
+            basePace = provider.speechRate
+            position = 0
             activeProviderID = provider.id
-            isLoading = false
-            speakUtterance()
+            play()
 
         case .openAICompatible:
             if let reason = provider.unconfiguredReason {
@@ -2424,6 +2534,13 @@ public final class TTSServicePlayer: ObservableObject {
                 }
             }
         }
+    }
+}
+
+extension AVSpeechSynthesisVoice {
+    var title: String {
+        let tag = quality == .premium ? L(" · Premium", " · 优质") : quality == .enhanced ? L(" · Enhanced", " · 增强") : ""
+        return "\(name) (\(language)\(tag))"
     }
 }
 
