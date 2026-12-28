@@ -55,7 +55,10 @@ extension PluginDefinition {
     public var answersPrompts: Bool { command != nil || providesAI }
 
     /// AI takes a while; any other script that runs this long is stuck.
-    package var timeoutSeconds: TimeInterval { TimeInterval(timeout ?? (answersPrompts || permissions.contains(.ai) ? 300 : 30)) }
+    package var timeoutSeconds: TimeInterval {
+        if outputHandling == .badge { return 3 } // the bar is about to be used, or already gone
+        return TimeInterval(timeout ?? (answersPrompts || permissions.contains(.ai) ? 300 : 30))
+    }
 }
 
 /// What a plugin does with a selection, worked out without running anything.
@@ -119,9 +122,11 @@ extension PluginRunner {
         let work = fm.temporaryDirectory.appendingPathComponent("Pop_\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: work) }
+        // A badge sees every selection, so it keeps none: a later version with network access could send them all.
+        let data = plugin.outputHandling == .badge ? work : run.dataFolder
         // A link left here by an earlier version without a sandbox would open what it points to.
-        if (try? fm.destinationOfSymbolicLink(atPath: run.dataFolder.path)) != nil { try fm.removeItem(at: run.dataFolder) }
-        try fm.createDirectory(at: run.dataFolder, withIntermediateDirectories: true)
+        if (try? fm.destinationOfSymbolicLink(atPath: data.path)) != nil { try fm.removeItem(at: data) }
+        try fm.createDirectory(at: data, withIntermediateDirectories: true)
 
         func file(_ name: String, _ content: Data) throws -> String {
             let url = work.appendingPathComponent(name)
@@ -151,7 +156,7 @@ extension PluginRunner {
         } else {
             return Output()
         }
-        let launch = try PluginSandbox.wrap(words, plugin: plugin, program: program, work: work, data: run.dataFolder)
+        let launch = try PluginSandbox.wrap(words, plugin: plugin, program: program, work: work, data: data)
         let requests = program == nil ? try PluginRequests(plugin: plugin, host: run.host, work: work) : nil
         defer { requests?.close() }
 
@@ -170,7 +175,7 @@ extension PluginRunner {
             "NO_COLOR": "1",
             "TERM": "dumb"
         ]
-        var exports = [("POP_DATA", run.dataFolder.path)]
+        var exports = [("POP_DATA", data.path)]
         if program == nil {
             exports += [
                 ("POP_TEXT", run.text), ("POP_IMAGE_PATH", imagePath ?? ""), ("POP_OUTPUT_IMAGE", outputImage.path),

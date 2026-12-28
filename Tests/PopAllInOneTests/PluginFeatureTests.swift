@@ -123,6 +123,24 @@ final class PluginFeatureTests: XCTestCase {
         XCTAssertNoThrow(try parse("command: claude {prompt}\noutput: terminal\npermissions: full"))
     }
 
+    func testABadgeGetsTheTextAndNothingElse() throws {
+        let script = "--- shell\nwc -w"
+        let plugin = try parse("output: badge\nmatch: \\d\napps: com.apple.Safari\noption.a: text \"A\" x\noption.b: text optional \"B\"", script)
+        XCTAssertEqual(plugin.outputHandling, .badge)
+        XCTAssertEqual(try PluginParser.parse(PluginSerializer.serialize(plugin)).outputHandling, .badge)
+        XCTAssertTrue(plugin.capabilities.contains { $0.isRisky && $0.iconKey == "eye" }, "The install window says that it runs by itself")
+        for fields in [
+            "permissions: network", "permissions: localhost:1", "permissions: ~/Notes", "permissions: page", "permissions: full", "ask: text \"Q\"", "timeout: 60",
+            "when: image", "when: url, image", "option.a: text \"A\"", "option.a: secret optional \"Key\"", "provides: ai"
+        ] {
+            XCTAssertThrowsError(try parse("output: badge\n\(fields)", script), fields)
+            XCTAssertThrowsError(try parse("\(fields)\noutput: badge", script), fields)
+        }
+        XCTAssertThrowsError(try parse("output: badge"), "A prompt is never sent without a click")
+        XCTAssertThrowsError(try parse("output: badge\ncommand: ollama run x"))
+        XCTAssertThrowsError(try parse("output: badge", "--- open\nhttps://a.com/{text}"))
+    }
+
     func testPublishingRulesForPlaceholders() {
         XCTAssertEqual(errors("option.site: text \"Site\" jira.example.com", "--- open\nhttps://{option.site}/browse/{text}"), [])
         XCTAssertEqual(errors("ask: text \"Q\"", "--- open\nhttps://{ask}.example.com/{text}").count, 1, "What is typed must not pick the server")

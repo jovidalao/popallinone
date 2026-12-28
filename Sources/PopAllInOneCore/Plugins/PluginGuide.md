@@ -9,6 +9,7 @@ One plugin is one plain-text file ending in `.paio`: no build step, no archive, 
 - Add a new AI, reached in any way you can script, to every place where PopAllInOne lets you pick one
 - Run a shell, Python, AppleScript or JavaScript script in a sandbox. The script can ask the user's AI, open pages and say what it is doing
 - Show the result, replace the selection, copy it, hand it to AI, or open it as a picture
+- Show a short fact about the selection at the end of the bar, without a click
 - Have its own icon, its own settings, and a question to ask before it runs
 
 This guide is for PopAllInOne 1.3.0 and later.
@@ -506,6 +507,7 @@ Values stay on this Mac. They are not part of the file, are not exported with it
 | `panel` | A panel that shows Markdown, filled while the script prints. The default for `ai` and `provides: ai` | Scripts, `ai` |
 | `replace` | Replaces the selection. If it changed in the meantime, a script's result is copied instead | Scripts, `ai` without `app` |
 | `copy` | Copies the result | Scripts |
+| `badge` | Runs by itself with every selection and shows its first line at the end of the bar, see [below](#show-something-on-the-bar) | Scripts |
 | `ai` | Sends the result to the user's AI. Print the complete prompt. Good for collecting something first, such as the text of a page | Scripts |
 | `image` | Opens the PNG or JPEG you wrote to `$POP_OUTPUT_IMAGE` as a screenshot card, up to 40 MB | Scripts |
 | `none` | Nothing | Scripts |
@@ -528,6 +530,32 @@ output: image
 width=$(sips -g pixelWidth "$POP_IMAGE_PATH" | awk '/pixelWidth/ { print $2 }')
 sips -s format png --resampleWidth $((width / 2)) "$POP_IMAGE_PATH" --out "$POP_OUTPUT_IMAGE" >/dev/null
 ```
+
+### Show Something on the Bar
+
+With `output: badge` a plugin has no button. Its script runs by itself whenever text is selected, and the first line it prints appears at the end of the bar, like the word count. A click copies everything it printed. This needs a PopAllInOne newer than 1.3.0.
+
+```paio
+paio 1
+id: reading-time
+name: Reading Time
+description: Show how long the selected text takes to read
+author: Your Name
+version: 1.0.0
+icon: kubai:clock
+output: badge
+
+--- shell
+words=$(wc -w)
+(( words < 100 )) || print "$(( (words + 100) / 200 )) min read"
+```
+
+- **It gets the text and nothing else.** It sees every selection, passwords too, so `permissions`, `ask`, `timeout` and `secret` options are refused, and `$POP_DATA` is emptied after every run. Other options need a default value or `optional`.
+- **It is stopped** after 3 seconds, or as soon as the bar closes. The bar does not wait for it.
+- **Print nothing when there is nothing to say**, and nothing is shown. If the script fails, nothing is shown either; use Test to see why.
+- **Keep the first line short.** After 24 characters it ends in "…". Put details on the lines below, for the copy.
+- `when`, `match`, `editable` and `apps` decide when it runs, as for a button, but it works only with text. Text recognized with Screen Brush has no badges.
+- The bar has room for two. Plugins for a specific kind of text come first.
 
 ### Sandbox and Permissions
 
@@ -615,7 +643,7 @@ In a link, every value is percent-encoded. An option may also be the host name, 
 | `POP_OPTION_MODEL` | The value of `option.model`, and the same for every other option |
 | `POP_ASK` | The answer to `ask` |
 | `POP_OUTPUT_IMAGE` | Where to write a picture for `output: image` |
-| `POP_DATA` | A folder that is kept between runs and deleted with the plugin |
+| `POP_DATA` | A folder that is kept between runs and deleted with the plugin. With `output: badge` it is emptied after every run |
 | `TMPDIR` | A folder that is deleted after the run |
 | `POP_APP` | The name of the app the selection came from |
 | `POP_APP_ID` | Its bundle ID |

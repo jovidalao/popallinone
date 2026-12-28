@@ -21,6 +21,8 @@ public enum PluginOutputHandling: String, Codable, CaseIterable, Identifiable {
     /// `ai`: what the script prints is the prompt for the default AI. `image`: the script writes a picture to
     /// `$POP_OUTPUT_IMAGE`. `terminal`: the program of an `ai` plugin runs in a Terminal window.
     case ai, image, terminal
+    /// Runs by itself with every selection it is made for, and shows its first line at the end of the bar.
+    case badge
 
     public var id: String { rawValue }
 
@@ -34,6 +36,7 @@ public enum PluginOutputHandling: String, Codable, CaseIterable, Identifiable {
         case .ai: return L("Send Output to Default AI", "把输出交给默认 AI")
         case .image: return L("Show the Image It Creates", "显示生成的图片")
         case .terminal: return L("Open in Terminal", "在终端中打开")
+        case .badge: return L("Show at the End of the Bar", "在动作栏末尾显示")
         }
     }
 
@@ -47,6 +50,7 @@ public enum PluginOutputHandling: String, Codable, CaseIterable, Identifiable {
         case .ai: return L("Default AI", "交给 AI")
         case .image: return L("Image", "生成图片")
         case .terminal: return L("Terminal", "终端")
+        case .badge: return L("Badge", "角标")
         }
     }
 }
@@ -252,7 +256,7 @@ public struct PluginDefinition: Codable, Identifiable, Equatable {
             if appBundleID != nil { return [.panel] }
             return command == nil ? [.panel, .replace] : [.panel, .replace, .terminal]
         case .shell, .python, .appleScript, .javaScript:
-            return providesAI ? [.panel, .replace] : [.toast, .panel, .replace, .copy, .ai, .image, .none]
+            return providesAI ? [.panel, .replace] : [.toast, .panel, .replace, .copy, .badge, .ai, .image, .none]
         }
     }
 
@@ -673,6 +677,15 @@ public enum PluginParser {
             // A Terminal window runs outside the sandbox, so only the permission that says so may open one.
             guard output != .terminal || plugin.hasFullAccess else {
                 throw fail("`output: terminal` needs `permissions: full`, because Terminal runs outside the sandbox", "output: terminal 需要 permissions: full，因为终端不受沙盒限制")
+            }
+            // It sees every selection without a click, passwords too: it gets the text and nothing else, and there is nobody to ask.
+            guard output == .badge else { return }
+            for name in ["permissions", "ask", "timeout"] where fields[name] != nil {
+                throw fail("`output: badge` runs by itself with every selection, so it cannot have `\(name)`; remove it", "output: badge 会在每次选中文字时自动运行，不能使用 \(name)，请移除")
+            }
+            guard plugin.supportedKinds == [.text] else { throw fail("`output: badge` works only with text; remove `image` from `when`", "output: badge 只适用于文字，请从 when 中移除 image") }
+            guard !plugin.options.contains(where: { $0.isRequired || $0.kind == .secret }) else {
+                throw fail("With `output: badge`, every option needs a default value or `optional`, and none can be `secret`", "使用 output: badge 时，选项必须有默认值或写明 optional，并且不能是 secret")
             }
         }
         if case .openURL(let template) = execution { check("body") { try checkLink(template, of: plugin) } }
