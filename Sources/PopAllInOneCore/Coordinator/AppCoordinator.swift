@@ -70,6 +70,8 @@ public final class AppCoordinator: ObservableObject {
     private var activeExtractionTask: Task<Void, Never>?
     private var activeSmartAnalysisTask: Task<Void, Never>?
     private var activeAIRecognitionTask: Task<Void, Never>?
+    /// Plugins that write at the end of the bar. They end with it.
+    private var badgeRuns: [Task<Void, Never>] = []
     private let extractionEpochBox = AtomicEpochBox()
     private var presentationEpoch: UInt64 = 0
     private var ocrExtractGenerationID: UInt64 = 0
@@ -1153,6 +1155,12 @@ public final class AppCoordinator: ObservableObject {
                 guard let self, let panel, self.presentationEpoch == ownEpoch else { return }
                 self.keepDraggedBar(panel, from: start, payload: payload, visible: visible, place: place)
             },
+            onCopyBadge: { badge in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(badge.output, forType: .string)
+                let shown = badge.output.count > 120 ? badge.output.prefix(120) + "…" : badge.output
+                ToastHUDController.shared.show(message: L("Copied: \(shown)", "已复制：\(shown)"))
+            },
             onClose: { [weak self] in
                 guard let self, self.presentationEpoch == ownEpoch else { return }
                 self.dismissSelectionPanel()
@@ -1193,6 +1201,36 @@ public final class AppCoordinator: ObservableObject {
         self.selectionPanel = panel
         if isSelection { keepBarClear(panel, payload: payload, visible: visible, place: place, watch: watch) }
         startAIRecognition(payload: payload, analysis: analysis, shown: matchingActions)
+        runBadges(for: payload, analysis: analysis, on: panel, visible: visible)
+    }
+
+    // MARK: - Badges of Plugins
+
+    /// The plugins that say something about this selection by themselves. Two at most, so the bar stays short; one made for
+    /// this kind of text comes before one for any text.
+    func badgePlugins(for payload: CapturePayload, analysis: SmartContentAnalysis) -> [PluginDefinition] {
+        // The bar of a recognised text is in a card, which has no room for them.
+        guard payload.primaryKind == .text, payload.source != .brushOCR else { return [] }
+        let fitting = pluginStore.plugins.filter {
+            $0.outputHandling == .badge && !settings.disabledActionIDs.contains($0.actionID) && (payload.isEditable || !$0.requiresEditable)
+                && $0.belongs(inApp: payload.sourceBundleID) && $0.matches(payload.text, analysis: analysis)
+        }
+        return Array((fitting.filter(\.isContentSpecific) + fitting.filter { !$0.isContentSpecific }).prefix(2))
+    }
+
+    /// The bar never waits for them, and one that fails says nothing: the user did not ask. Its test in Settings shows why.
+    private func runBadges(for payload: CapturePayload, analysis: SmartContentAnalysis, on panel: NSPanel, visible: CGRect) {
+        let chosen = badgePlugins(for: payload, analysis: analysis), state = capsuleKeyNavState
+        badgeRuns = chosen.map { plugin in
+            let inputs = pluginStore.inputs(for: plugin)
+            return Task { [weak self, weak panel] in
+                guard let output = try? await PluginRunner.run(plugin, payload: payload, inputs: inputs), !Task.isCancelled,
+                      let self, let panel, let badge = PluginBadge(plugin, output: output.text) else { return }
+                // At the edge of the screen the bar has to move to make room, which it never does under the pointer.
+                guard panel.frame.maxX + badge.width <= visible.maxX || !self.isBarInUse(panel) else { return }
+                state.badges = chosen.compactMap { one in one.id == plugin.id ? badge : state.badges.first { $0.id == one.actionID } }
+            }
+        }
     }
 
     // MARK: - Place of the Bar
@@ -1714,6 +1752,8 @@ public final class AppCoordinator: ObservableObject {
         barSlide.cancel()
         activeAIRecognitionTask?.cancel()
         activeAIRecognitionTask = nil
+        badgeRuns.forEach { $0.cancel() }
+        badgeRuns = []
         removeCapsuleKeyboardMonitor()
         lookupPanel?.orderOut(nil)
         lookupPanel = nil
@@ -1790,7 +1830,7 @@ public final class AppCoordinator: ObservableObject {
                 supportedKinds: Set(prompt.supportedKinds)
             ))
         }
-        for plugin in pluginStore.plugins {
+        for plugin in pluginStore.plugins where plugin.outputHandling != .badge { // it has no button
             list.append(plugin.toActionDescriptor())
         }
         for folder in s.actionFolders {
@@ -3764,7 +3804,7 @@ public final class AppCoordinator: ObservableObject {
     private func handlePluginOutput(_ result: PluginRunner.Output, of plugin: PluginDefinition, payload: CapturePayload) async {
         let output = result.text, pluginName = plugin.name
         switch plugin.outputHandling {
-        case .none, .terminal:
+        case .none, .terminal, .badge: // a badge has no button that could lead here
             succeed(payload, L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成"))
         case .copy:
             let pb = NSPasteboard.general

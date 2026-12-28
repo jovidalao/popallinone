@@ -285,7 +285,9 @@ struct PluginWorkshopTab: View {
                             settings.defaultPluginAI = isDefault ? "" : plugin.id
                         }
                     }
-                    Button(L("Icon and Order…", "图标与顺序…")) { controller.editAction(plugin.actionID) }
+                    if plugin.outputHandling != .badge {
+                        Button(L("Icon and Order…", "图标与顺序…")) { controller.editAction(plugin.actionID) }
+                    }
                     Button(L("Show in Finder", "在访达中显示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([pluginStore.fileURL(for: plugin.id)])
                     }
@@ -919,7 +921,7 @@ private struct PluginSourceSheet: View {
             )
             // Everything works, and then the button never shows up: say it here.
             let isShown = plugin.matches(sample.text, analysis: isText ? SmartContentDetector.analyze(text: testInputText, preferences: AppSettings.shared.smartDetection) : nil)
-            let note = isShown ? "" : "\n\n" + L("The button does not show for this text, because of `when` or `match`.", "由于 when 或 match 的限制，选中这段文字时不会显示该按钮。")
+            let note = isShown ? "" : "\n\n" + L("The plugin does not show up for this text, because of `when` or `match`.", "由于 when 或 match 的限制，选中这段文字时不会出现该插件。")
             var prompt = ""
             switch try PluginRunner.preview(plugin, text: sample.text ?? "", inputs: inputs, imagePath: imageURL?.path) {
             case .opens(let url):
