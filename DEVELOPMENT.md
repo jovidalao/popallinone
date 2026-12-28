@@ -139,7 +139,7 @@ PopAllInOne/
 │           ├── Panels/BarPlacement.swift            # Where the Action Bar comes up: user placement, avoiding an app's own selection popup
 │           ├── Panels/TranslationPopoverView.swift  # Inline translation popover (language pair, editable original, other engines below) + the strip of Translate and Replace
 │           ├── Panels/AskQuestionPanel.swift        # What goes to an AI, editable before it is sent
-│           ├── Panels/SpeechStrip.swift             # Pause, speed and stop while something is read aloud
+│           ├── Panels/SpeechStrip.swift             # Sentence back/forward, pause, position, speed, voice and stop while something is read aloud
 │           ├── Panels/ImageAnnotationEditor.swift   # Annotating and redacting a screenshot, in a window of its own
 │           ├── Panels/PinnedImageWindow.swift       # Floating always-on-top reference image window (drag, scroll-zoom, ghost opacity)
 │           ├── Panels/CaptureHistoryView.swift      # Standalone History panel (`⌥H`): search (including image OCR text), filters, batch actions

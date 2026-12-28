@@ -4063,10 +4063,10 @@ public final class AppCoordinator: ObservableObject {
 
     // MARK: - Reading Aloud
 
-    /// Reads `text` and keeps a small strip with pause, speed and stop up while it does. The same text again stops it.
+    /// Reads `text` and keeps a small strip with the controls up while it does. The same text again stops it.
     public func speak(_ text: String, near payload: CapturePayload) {
         let player = TTSServicePlayer.shared
-        player.speak(text: text, provider: settings.activeTTSProvider)
+        player.speak(text: text, provider: settings.activeTTSProvider, withStrip: true)
         guard player.isPlaying else { return } // stopped, or it could not start and said why
         let panel = FloatingTransientPanel(contentRect: .zero)
         panel.isMovableByWindowBackground = true
