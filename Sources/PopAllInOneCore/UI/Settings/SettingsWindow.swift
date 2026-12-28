@@ -120,6 +120,24 @@ public final class SettingsWindowController: ObservableObject {
     }
 }
 
+extension NSScreen {
+    /// Whether the pointer is over a full-screen space. macOS has no public call for that, but Finder's layer of desktop
+    /// icons is on every desktop and never there.
+    /// ponytail: Finder told to draw no desktop looks the same; the caller must also check for windows of its own.
+    public static var isPointerOverFullScreenSpace: Bool {
+        guard let point = CGEvent(source: nil)?.location else { return false }
+        return isFullScreenSpace(at: point, windows: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+    }
+
+    static func isFullScreenSpace(at point: CGPoint, windows: [[String: Any]]) -> Bool {
+        !windows.isEmpty && !windows.contains { entry in
+            guard entry[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.desktopIconWindow)),
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary else { return false }
+            return CGRect(dictionaryRepresentation: bounds)?.contains(point) == true
+        }
+    }
+}
+
 extension NSWindow {
     /// Standard titled windows (Settings, onboarding, plugin review) need a Dock icon and ⌘Tab entry
     /// so they can be found again once buried behind other apps; panels and popovers must not flash one.
