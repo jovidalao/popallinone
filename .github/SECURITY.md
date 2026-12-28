@@ -24,4 +24,4 @@ A plugin in the directory that behaves badly is also a security problem. Report 
 
 ## How the plugin directory is protected
 
-Each file is checked automatically, read by a person and then signed. The signing key lives in a container with no network access that accepts only one request: sign this text, after running the checks again. The app verifies the signature itself, so the website cannot hand out a changed file. Details are in [PLUGIN_REVIEW.md](PLUGIN_REVIEW.md).
+Each file is checked automatically, read by a person and then signed. The signing key lives in a container with no network access that accepts only one request: sign this text, after running the checks again. The app verifies the signature itself, so the website cannot hand out a changed file. Details are in [PLUGIN_REVIEW.md](../docs/PLUGIN_REVIEW.md).
