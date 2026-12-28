@@ -533,7 +533,7 @@ sips -s format png --resampleWidth $((width / 2)) "$POP_IMAGE_PATH" --out "$POP_
 
 ### Show Something on the Bar
 
-With `output: badge` a plugin has no button. Its script runs by itself whenever text is selected, and the first line it prints appears at the end of the bar, like the word count. A click copies everything it printed. This needs a PopAllInOne newer than 1.3.0.
+With `output: badge` a plugin has no button. Its script runs by itself whenever text is selected, and the first line it prints appears at the end of the bar, like the word count. A click copies everything it printed. This needs PopAllInOne 26.12.1 or later, so say so with `minAppVersion`.
 
 ```paio
 paio 1
@@ -542,6 +542,7 @@ name: Reading Time
 description: Show how long the selected text takes to read
 author: Your Name
 version: 1.0.0
+minAppVersion: 26.12.1
 icon: kubai:clock
 output: badge
 

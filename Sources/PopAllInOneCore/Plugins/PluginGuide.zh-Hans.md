@@ -533,7 +533,7 @@ sips -s format png --resampleWidth $((width / 2)) "$POP_IMAGE_PATH" --out "$POP_
 
 ### 在动作栏上显示信息
 
-写了 `output: badge` 的插件没有按钮。选中文字时脚本自动运行，打印的第一行显示在动作栏末尾，和字数统计一样。点一下会复制它打印的全部内容。需要高于 1.3.0 的 PopAllInOne。
+写了 `output: badge` 的插件没有按钮。选中文字时脚本自动运行，打印的第一行显示在动作栏末尾，和字数统计一样。点一下会复制它打印的全部内容。需要 PopAllInOne 26.12.1 或更高版本，请用 `minAppVersion` 写明。
 
 ```paio
 paio 1
@@ -542,6 +542,7 @@ name: 阅读时间
 description: 显示读完所选文字大约需要多久
 author: 你的名字
 version: 1.0.0
+minAppVersion: 26.12.1
 icon: kubai:clock
 output: badge
 
