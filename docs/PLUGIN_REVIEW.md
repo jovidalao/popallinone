@@ -61,7 +61,9 @@ Keep one offline copy of the key. Never put it in the repository, in CI or in a 
 
 ## Official plugins
 
-They live in [`Plugins/`](../Plugins) and are published by `web/deploy.sh`, which runs `publish.js` with the same checks and the same signer. To change one, edit the file, raise its version and deploy. A file has its name and description in one language; the website has the other in `OFFICIAL` (`web/views.js`). `send-to-muse` is the only one with full access, because it pastes into another app, so try it by hand after every change. One that uses fields the released app does not know carries `minAppVersion` and must wait for that release.
+They live in [`Plugins/`](../Plugins) and are published by `web/deploy.sh`, which runs `publish.js` with the same checks and the same signer. To change one, edit the file, raise its version and deploy. A file has its name and description in one language; the website has the other in `OFFICIAL` (`web/views.js`). One that uses fields the released app does not know carries `minAppVersion` and must wait for that release.
+
+Two plugins need full access for macOS automation. Test each by hand after changes. `send-to-muse` pastes into Muse. `bob-translate` uses [Bob's scripting interface](https://bobtranslate.com/guide/integration/applescript.html) to send text or a screenshot. Check both inputs in Bob 1.5 or later, with the clipboard and original selection unchanged.
 
 ## By hand
 

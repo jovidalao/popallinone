@@ -147,7 +147,7 @@ public final class NativeFloatingMenuHelper: NSObject {
             if let image = entry.image {
                 mi.image = image
             } else if let symbol = entry.symbol,
-               let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) {
+               let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) ?? ActionIcon.parse(symbol).menuImage {
                 img.isTemplate = true
                 mi.image = img
             }
@@ -543,19 +543,18 @@ public struct CapsuleActionBarView: View {
                         }
                         let enabledNotes = noteTargets.filter(\.isEnabled)
                         for item in overflowActions {
-                            let sym: String?
-                            if case .sfSymbol(let s) = item.icon { sym = s } else { sym = nil }
+                            let sym = item.icon.registryKey, image = item.icon.menuImage
                             if item.category == .folder {
-                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym, image: image) {
                                     DispatchQueue.main.async { presentFolderMenu(item) }
                                 })
                             } else if item.category == .textTransformMenu {
-                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym, image: image) {
                                     DispatchQueue.main.async { presentTextTransformMenu() }
                                 })
                             } else if item.category == .noteMenu && enabledNotes.count > 1 {
                                 let defaultName = activeNoteTargetName ?? enabledNotes.first?.displayName ?? L("Notes", "笔记")
-                                entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym) {
+                                entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym, image: image) {
                                     onTriggerAction(item)
                                 })
                                 for target in enabledNotes where target.displayName != defaultName {
@@ -564,7 +563,7 @@ public struct CapsuleActionBarView: View {
                                     })
                                 }
                             } else {
-                                entries.append(.init(title: item.title, symbol: sym, image: item.icon.menuImage) {
+                                entries.append(.init(title: item.title, symbol: sym, image: image) {
                                     onTriggerAction(item)
                                 })
                             }
@@ -744,9 +743,7 @@ public struct CapsuleActionBarView: View {
     private func presentFolderMenu(_ folder: ActionDescriptor) {
         pulse.press(folder.id)
         NativeFloatingMenuHelper.shared.presentEntries(folder.children.map { child in
-            let sym: String?
-            if case .sfSymbol(let s) = child.icon { sym = s } else { sym = nil }
-            return .init(title: child.title, symbol: sym, image: child.icon.menuImage) { onTriggerAction(child) }
+            .init(title: child.title, symbol: child.icon.registryKey, image: child.icon.menuImage) { onTriggerAction(child) }
         })
     }
 
@@ -965,12 +962,9 @@ private struct CapsuleActionButton: View {
 
 @ViewBuilder
 private func actionIconView(action: ActionDescriptor, size: CGFloat, color: Color) -> some View {
-    switch action.icon {
-    case .sfSymbol(let sym):
-        let key = action.id.hasPrefix("builtin.") || action.id.hasPrefix("special.") ? action.id : sym
+    switch action.drawnIcon {
+    case .sfSymbol(let key), .kubai(let key):
         PopIconView(key, size: size, color: color, bold: true)
-    case .kubai(let kubaiName):
-        PopIconView(kubaiName, size: size, color: color, bold: true)
     case .textBadge(let text):
         Text(text)
             .font(.system(size: size - 1, weight: .bold, design: .rounded))

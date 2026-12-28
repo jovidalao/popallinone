@@ -1,8 +1,8 @@
 import XCTest
 @testable import PopAllInOneCore
 
-/// Every plugin in `Plugins/` passes the publishing checks, and every script runs in the real sandbox. The exception is
-/// Send to Muse: it types into another app, so it has full access and is tried by hand.
+/// Check all files for publishing. Scripts run in the sandbox, with a stand-in for Bob.
+/// Send to Muse types into another app and is tried by hand.
 final class OfficialPluginTests: XCTestCase {
     /// The scripts answer in the language of the Mac.
     private static let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
@@ -29,8 +29,52 @@ final class OfficialPluginTests: XCTestCase {
             let plugin = try PluginPackageIO.parse(Data(contentsOf: file))
             XCTAssertEqual(PluginLinter.issues(in: plugin.rawSource), [], file.lastPathComponent)
             XCTAssertEqual("\(plugin.id).paio", file.lastPathComponent)
-            XCTAssertEqual(plugin.declaredPermissions, plugin.id == "send-to-muse" ? ["full"] : [], "official plugins run without extra permissions")
+            let automatesApp = ["send-to-muse", "bob-translate"].contains(plugin.id)
+            XCTAssertEqual(plugin.declaredPermissions, automatesApp ? ["full"] : [], file.lastPathComponent)
             XCTAssertNotEqual(plugin.execution.actionName, "python", "macOS does not include Python")
+            let icon = plugin.actionIcon
+            if case .svg(let svg) = icon { XCTAssertFalse(PluginIcon.hasOwnColors(svg), file.lastPathComponent) } else {
+                guard case .kubai = icon else { XCTFail("\(file.lastPathComponent): official plugins use line icons, as the guide asks"); continue }
+            }
+        }
+    }
+
+    func testBobSendsOnlyTheSelectedContent() async throws {
+        var bob = try plugin("bob-translate")
+        XCTAssertEqual(bob.supportedKinds, [.text, .image])
+        XCTAssertEqual(bob.outputHandling, .none)
+        guard case .javaScript(let script) = bob.execution else { return XCTFail("Expected JXA") }
+        // Keep real Apple events blocked. Capture the request at the boundary with Bob.
+        bob.permissions = []
+        bob.execution = .javaScript(script: script.replacingOccurrences(of: "Application(", with: "mockApplication(") + """
+
+        function mockApplication(id) {
+          if (id !== "com.hezongyidev.Bob") throw Error("Unexpected target")
+          return { request(json) {
+            $.NSFileHandle.fileHandleWithStandardOutput.writeData($(json).dataUsingEncoding($.NSUTF8StringEncoding))
+            return '{}'
+          }}
+        }
+        """)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var run = PluginRun(dataFolder: folder)
+        run.text = "  你好 👋\n\"quoted\" \\ $(date) & {text}  "
+        for image in [nil, Data([0x89, 0x50, 0x4e, 0x47, 0, 255])] {
+            run.image = image
+            let output = try await PluginRunner.run(bob, run)
+            let body = image.map { ["action": "translateImage", "imageBase64": $0.base64EncodedString()] }
+                ?? ["action": "translateText", "text": run.text]
+            let request = try JSONSerialization.jsonObject(with: Data(output.text.utf8)) as? NSDictionary
+            XCTAssertEqual(request, ["path": "translate", "body": body])
+        }
+        run.image = nil
+        run.text = " \n "
+        do {
+            _ = try await PluginRunner.run(bob, run)
+            XCTFail("An empty selection should never reach Bob")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, Self.zh ? "请先选择文字或圈选截图。" : "Select text or capture an image first.")
         }
     }
 

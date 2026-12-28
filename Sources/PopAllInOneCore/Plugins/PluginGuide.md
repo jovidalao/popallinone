@@ -226,7 +226,7 @@ name: Ask My Shortcut
 description: Hand the prompt to one of your shortcuts and show what it returns
 author: Your Name
 version: 1.0.0
-icon: app:com.apple.shortcuts
+icon: kubai:zap
 provides: ai
 option.shortcut: text "Name of the shortcut"
 permissions: full
@@ -388,6 +388,14 @@ To only send one prompt to the user's AI, use [`--- ai`](#ask-ai), or a script w
 
 ### Icons
 
+All buttons of the bar are line icons in one color. A plugin should look as if it had always been there:
+
+1. **Use `kubai:` whenever a name fits.** Show what the plugin does, not whose plugin it is: `kubai:languages` for a translator, `kubai:send` for sending text to another app.
+2. **Draw your own only if nothing fits**, for example when people know the service by its symbol. Reduce it to one simple shape of lines, on a 24 × 24 grid: `stroke-width="2"`, round caps and joins, `stroke="currentColor"`, `fill="none"`, everything between 2 and 22. No background, no letters, no second color.
+3. **Avoid `app:`, `symbol:` and letters.** The icon of an app is a colored tile that stands out from the rest of the bar, and is missing on a Mac without that app. SF Symbols and letters have other line widths.
+
+Check it at the size of the bar, about 17 points: if it is hard to make out, remove details. Users can pick another icon for any button in Settings > Action Bar.
+
 | Write | You get |
 | --- | --- |
 | `icon: kubai:search` | A built-in line icon, see below |
@@ -408,7 +416,7 @@ version: 1.0.0
 output: copy
 
 --- icon
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M4 10v4h4l6 4V6l-6 4z"/>
   <path d="M18 9a4 4 0 0 1 0 6"/>
 </svg>
@@ -419,9 +427,9 @@ print -r -- "${(U)POP_TEXT}"
 
 Rules for the drawing:
 
-- At most 8 KB, one `<svg>` with a `viewBox`. A 24 × 24 grid with 1.5 to 2 wide lines matches the built-in icons.
+- At most 8 KB, one `<svg>` with a `viewBox`.
 - Shapes only: `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `g`, `title`. No text, pictures, gradients, `style`, scripts or links.
-- With `currentColor` or black, the icon takes the color of the bar in light and dark mode. With other colors, it is drawn as it is.
+- With `currentColor` or black, the icon takes the color of the bar in light and dark mode. With other colors, it is drawn as it is, which does not suit the bar.
 - When exporting from a design tool, choose presentation attributes instead of CSS and turn text into outlines.
 
 ### When the Button Appears

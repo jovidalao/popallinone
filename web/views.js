@@ -116,6 +116,7 @@ const OFFICIAL = {
   'send-to-muse': { icon: 'kubai:send', en: ['Send to Muse', 'Opens the Muse app and pastes the selected text or screenshot into its input box (by way of the clipboard)'] },
   'action-items': { zh: ['提取待办事项', '让 AI 从文字或截图中列出谁要在什么时候做什么'] },
   'apple-maps': { zh: ['在 Apple 地图中打开', '在 Apple 地图中查找选中的地点或地址'] },
+  'bob-translate': { icon: 'kubai:languages', en: ['Translate with Bob', 'Sends the selected text or screenshot to Bob 1.5 or later on your Mac. Bob uses your configured services and shows the translation.'] },
   'change-tone': { zh: ['调整语气', '让 AI 按指定的语气改写选中的文字'] },
   'clean-link': { zh: ['清理链接', '复制选中的链接，并去掉其中的跟踪参数'] },
   'commit-message': { zh: ['撰写提交说明', '让 AI 根据选中的 diff 写出 Git 提交说明'] },

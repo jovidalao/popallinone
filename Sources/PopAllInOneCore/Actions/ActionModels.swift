@@ -153,6 +153,11 @@ public struct ActionDescriptor: Identifiable, Equatable {
     public var swatchColorHex: String?
     /// Member actions of a `.folder` descriptor, already filtered for the current payload.
     public var children: [ActionDescriptor] = []
+    /// Built-in actions are drawn by ID, unless the user picked an icon.
+    var drawnIcon: ActionIcon {
+        guard case .sfSymbol = icon, id.hasPrefix("builtin.") || id.hasPrefix("special.") else { return icon }
+        return .sfSymbol(id)
+    }
     /// This action and everything after it stay in `•••`, even when the bar has room (the smart slot is empty).
     public var startsOverflow = false
 

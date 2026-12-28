@@ -33,6 +33,13 @@ enum PopSVGIcon {
 }
 
 extension ActionIcon {
+    /// The built-in line icon this is drawn with, if it is one.
+    var lineName: String? {
+        guard let registryKey else { return nil }
+        let mapping = PopIconRegistry.resolve(key: registryKey)
+        return mapping.preferSFSymbol ? nil : mapping.kubaiLine.rawValue
+    }
+
     @MainActor private static var menuImages: [String: NSImage] = [:]
 
     /// For native menus, which cannot hold a SwiftUI icon. Nil for SF Symbols and letters: menus draw the first by name.

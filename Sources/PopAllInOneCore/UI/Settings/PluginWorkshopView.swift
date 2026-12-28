@@ -285,7 +285,7 @@ struct PluginWorkshopTab: View {
                             settings.defaultPluginAI = isDefault ? "" : plugin.id
                         }
                     }
-                    Button(L("Reorder on Action Bar", "调整动作栏顺序")) { controller.selectedTab = SettingsWindowController.actionsTab }
+                    Button(L("Icon and Order…", "图标与顺序…")) { controller.editAction(plugin.actionID) }
                     Button(L("Show in Finder", "在访达中显示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([pluginStore.fileURL(for: plugin.id)])
                     }
@@ -412,6 +412,7 @@ extension PluginStore {
         if isDefaultAI { settings.defaultPluginAI = "" }
         settings.disabledActionIDs.remove(plugin.actionID)
         settings.actionOrder.removeAll { $0 == plugin.actionID }
+        settings.actionIcons[plugin.actionID] = nil
         ToastHUDController.shared.show(message: L("Deleted \"\(plugin.name)\"", "已删除「\(plugin.name)」"))
     }
 }
