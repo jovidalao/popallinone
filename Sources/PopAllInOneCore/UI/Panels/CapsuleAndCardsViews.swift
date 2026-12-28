@@ -370,6 +370,7 @@ public struct CapsuleActionBarView: View {
     public let onMoved: ((CGRect) -> Void)?
     /// Asked when the menu opens: whose place the bar has here, nil for the usual one.
     public let placeKey: () -> String?
+    private let pulse: BarPulse
 
     /// Window-like corners instead of a pill: outer radius = button radius + inset, so both curves stay concentric.
     static let barInset: CGFloat = 3
@@ -407,8 +408,10 @@ public struct CapsuleActionBarView: View {
         sourceWebsite: @escaping () -> CapsuleKeyboardNavState.Website? = { nil },
         isMultilineText: Bool = true,
         onMoved: ((CGRect) -> Void)? = nil,
-        placeKey: @escaping () -> String? = { nil }
+        placeKey: @escaping () -> String? = { nil },
+        pulse: BarPulse? = nil
     ) {
+        self.pulse = pulse ?? BarPulse()
         self.onMoved = onMoved
         self.placeKey = placeKey
         self.sourceWebsite = sourceWebsite
@@ -502,6 +505,7 @@ public struct CapsuleActionBarView: View {
                         isFocused: isFocused,
                         tooltip: L("Text Transform: case, script conversion, line joins & formatting", "文本变换：大小写、简繁、合并断行与排版")
                     ) {
+                        pulse.press(action.id)
                         presentTextTransformMenu()
                     }
 
@@ -526,8 +530,10 @@ public struct CapsuleActionBarView: View {
             if !overflowActions.isEmpty || onDisableForSourceApp != nil {
                 OverflowCapsuleButton(
                     appearance: appearance,
+                    pulse: pulse,
                     onMoved: onMoved,
                     onTap: {
+                        pulse.press(BarPulse.more)
                         var entries: [NativeFloatingMenuHelper.MenuEntry] = []
                         if let statsSummary, let onCopyWordCountStats {
                             entries.append(.init(title: statsSummary, symbol: "number") {
@@ -603,6 +609,7 @@ public struct CapsuleActionBarView: View {
                     }
                 )
                 .popHoverTip(onMoved == nil ? L("More Actions", "更多动作") : L("More Actions · Drag to move the bar", "更多动作 · 按住可拖动位置"), appearance: appearance, above: tooltipPlacement == .top)
+                .pulses(BarPulse.more, in: pulse)
             }
 
             if let wordCountBadge, !wordCountBadge.isEmpty {
@@ -612,6 +619,8 @@ public struct CapsuleActionBarView: View {
                     .padding(.horizontal, 2)
 
                 Button {
+                    pulse.press(BarPulse.count)
+                    pulse.play(staysOpen: true)
                     onCopyWordCountStats?()
                 } label: {
                     Text(wordCountBadge)
@@ -626,6 +635,7 @@ public struct CapsuleActionBarView: View {
                 .accessibilityLabel(L("Word Count: \(wordCountBadge)", "字数统计：\(wordCountBadge)"))
                 .accessibilityHint(L("Click to copy detailed word count report", "点击复制详细字数报告"))
                 .popHoverTip(L("Copy Detailed Word Count", "复制详细字数统计"), appearance: appearance, above: tooltipPlacement == .top)
+                .pulses(BarPulse.count, in: pulse)
             }
         }
 
@@ -634,9 +644,13 @@ public struct CapsuleActionBarView: View {
                 barContent
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
+                    .overlay(BarPulseLayer(pulse: pulse, radius: Self.buttonRadius).allowsHitTesting(false))
+                    .coordinateSpace(.named(BarPulse.space))
             } else {
                 barContent
                     .padding(Self.barInset)
+                    .overlay(BarPulseLayer(pulse: pulse, radius: Self.buttonRadius + Self.barInset).allowsHitTesting(false))
+                    .coordinateSpace(.named(BarPulse.space))
                     .popNativeSurface(preset: appearance, shape: .roundedCard(Self.buttonRadius + Self.barInset), hoverAim: true)
             }
         }
@@ -654,9 +668,11 @@ public struct CapsuleActionBarView: View {
             appearance: appearance,
             keyHint: keyHint,
             isKeyboardFocused: isFocused,
+            pulse: pulse,
             onTap: onTap
         )
         .popHoverTip(tooltip, appearance: appearance, above: tooltipPlacement == .top)
+        .pulses(action.id, in: pulse)
     }
 
     @ViewBuilder
@@ -672,7 +688,7 @@ public struct CapsuleActionBarView: View {
                 onTriggerAction(action)
             }
         } else {
-            CapsuleActionButton(action: action, appearance: appearance, keyHint: keyHint, isKeyboardFocused: isFocused) {
+            CapsuleActionButton(action: action, appearance: appearance, keyHint: keyHint, isKeyboardFocused: isFocused, pulse: pulse) {
                 ChannelHoverMenu.shared.hide()
                 onTriggerAction(action)
             }
@@ -685,12 +701,15 @@ public struct CapsuleActionBarView: View {
             }
             .overlay {
                 ChannelHoverAnchor { anchor in
+                    pulse.press(action.id)
                     ChannelHoverMenu.shared.show(entries, from: anchor, appearance: appearance)
                 }
             }
             .accessibilityAction(named: L("Show More Options", "显示更多选项")) {
+                pulse.press(action.id)
                 NativeFloatingMenuHelper.shared.presentEntries(entries)
             }
+            .pulses(action.id, in: pulse)
         }
     }
 
@@ -723,6 +742,7 @@ public struct CapsuleActionBarView: View {
     }
 
     private func presentFolderMenu(_ folder: ActionDescriptor) {
+        pulse.press(folder.id)
         NativeFloatingMenuHelper.shared.presentEntries(folder.children.map { child in
             let sym: String?
             if case .sfSymbol(let s) = child.icon { sym = s } else { sym = nil }
@@ -760,6 +780,7 @@ func textTransformMenuEntries(isMultiline: Bool, onPick: @escaping (TextTransfor
 
 private struct OverflowCapsuleButton: View {
     let appearance: AppearancePreset
+    @ObservedObject var pulse: BarPulse
     var onMoved: ((CGRect) -> Void)?
     let onTap: () -> Void
     @State private var isHovered = false
@@ -768,6 +789,7 @@ private struct OverflowCapsuleButton: View {
         let fg = popForegroundColor(for: appearance)
         Button(action: onTap) {
             PopIconView("ellipsis", size: CapsuleActionBarView.iconSize, color: fg, bold: true)
+                .makesRoomForTick(BarPulse.more, in: pulse)
                 .frame(height: CapsuleActionBarView.buttonHeight)
                 .padding(.horizontal, CapsuleActionBarView.buttonHPadding)
                 .background(CapsuleActionBarView.buttonShape.fill(isHovered ? Color.primary.opacity(0.12) : Color.clear))
@@ -869,6 +891,7 @@ private struct CapsuleActionButton: View {
     let appearance: AppearancePreset
     let keyHint: String?
     let isKeyboardFocused: Bool
+    @ObservedObject var pulse: BarPulse
     let onTap: () -> Void
 
     @State private var isHovered = false
@@ -878,15 +901,18 @@ private struct CapsuleActionButton: View {
 
         Button(action: onTap) {
             HStack(spacing: 5) {
-                if let swatchHex = action.swatchColorHex, let nsColor = NSColor.fromHex(swatchHex) {
-                    Circle()
-                        .fill(Color(nsColor: nsColor))
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
-                } else {
-                    actionIconView(action: action, size: CapsuleActionBarView.iconSize, color: fg)
+                Group {
+                    if let swatchHex = action.swatchColorHex, let nsColor = NSColor.fromHex(swatchHex) {
+                        Circle()
+                            .fill(Color(nsColor: nsColor))
+                            .frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
+                    } else {
+                        actionIconView(action: action, size: CapsuleActionBarView.iconSize, color: fg)
+                    }
                 }
+                .makesRoomForTick(action.id, in: pulse)
 
                 if action.isContextualSpecial || action.category == .aiMenu {
                     Text(action.title)
@@ -1057,7 +1083,10 @@ public struct SelectionAndOCRPopupView: View {
                         results: keyboardNavState.filteredActions,
                         highlighted: keyboardNavState.filterIndex,
                         settings: settings,
-                        onPick: onTriggerAction
+                        onPick: {
+                            keyboardNavState.pulse.press(BarPulse.more)
+                            onTriggerAction($0)
+                        }
                     )
                 } else {
                     Text(L("1–9 Direct · ←→ Navigate · Type letters or / to search all actions", "1–9 直达 · ←→ 选择 · 输入字母、拼音或 / 搜索全部动作"))
@@ -1102,7 +1131,8 @@ public struct SelectionAndOCRPopupView: View {
             sourceWebsite: { [keyboardNavState] in keyboardNavState.sourceWebsite },
             isMultilineText: (payload.text ?? "").contains("\n"),
             onMoved: isSelection ? onMoved : nil,
-            placeKey: { [keyboardNavState, settings] in settings.barPlacement(for: keyboardNavState.places).key }
+            placeKey: { [keyboardNavState, settings] in settings.barPlacement(for: keyboardNavState.places).key },
+            pulse: keyboardNavState.pulse
         )
     }
 
@@ -1309,6 +1339,9 @@ public final class CapsuleKeyboardNavState: ObservableObject {
     public var sourceApp: String?
     /// Where the selection is, for the place of the bar: the website before its browser.
     var places: [String] { [sourceWebsite.map { AppRule.websitePrefix + $0.host }, sourceApp].compactMap { $0 } }
+
+    /// Answers to the buttons of this bar.
+    let pulse = BarPulse()
 
     public init(highlightedIndex: Int? = nil) {
         self.highlightedIndex = highlightedIndex
