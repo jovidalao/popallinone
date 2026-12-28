@@ -37,10 +37,12 @@ The project uses Swift Package Manager (`Package.swift`) targeting `macOS 14.0+`
 ```text
 PopAllInOne/
 ├── Package.swift                  # SwiftPM manifest: PopAllInOneCore, PopAllInOne app, paio CLI, popagent MCP/CLI, VisionHelper, tests
-├── PLAN.md                        # Product specification and interaction baseline
 ├── DEVELOPMENT.md                 # This architecture and engineering handoff guide
 ├── AGENTS.md                      # Hard engineering constraints for coding agents
-├── PLUGIN_REVIEW.md               # Maintainer guide for reviewing, signing, and publishing plugins
+├── docs/
+│   ├── PLAN.md                    # Product specification and interaction baseline
+│   └── PLUGIN_REVIEW.md           # Maintainer guide for reviewing, signing, and publishing plugins
+├── .github/                       # CI and release workflows, issue forms, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY
 ├── README.md                      # Primary English README
 ├── README.zh-CN.md                # Simplified Chinese README
 ├── Scripts/

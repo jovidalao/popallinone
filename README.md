@@ -105,7 +105,7 @@ You need Xcode 26 or later and an Apple Development certificate, which you can c
 ./Scripts/bundle_app.sh && open dist/PopAllInOne.app
 ```
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md). See also the [architecture](DEVELOPMENT.md), the [rules for coding agents](AGENTS.md), [what the product promises](PLAN.md), [how plugins are reviewed](PLUGIN_REVIEW.md), [the website](web/README.md) and [how to report a security problem](SECURITY.md).
+Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md). See also the [architecture](DEVELOPMENT.md), the [rules for coding agents](AGENTS.md), [what the product promises](docs/PLAN.md), [how plugins are reviewed](docs/PLUGIN_REVIEW.md), [the website](web/README.md) and [how to report a security problem](.github/SECURITY.md).
 
 ## Thanks
 

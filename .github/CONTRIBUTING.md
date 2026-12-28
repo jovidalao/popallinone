@@ -30,13 +30,13 @@ swift build --product paio && cd web && npm run dev
 
 ## Before you open a pull request
 
-1. Read [AGENTS.md](AGENTS.md). Those rules exist because each one broke once. [DEVELOPMENT.md](DEVELOPMENT.md) explains the reasons.
+1. Read [AGENTS.md](../AGENTS.md). Those rules exist because each one broke once. [DEVELOPMENT.md](../DEVELOPMENT.md) explains the reasons.
 2. Put every user-facing text in both languages: `L("English", "简体中文")`. English is the main text.
 3. `swift test` passes with no warnings. For the website, `node --test` passes in `web/`.
 4. Add a test for behavior that could break.
 5. Add a line to `CHANGELOG.md` and `CHANGELOG.zh-CN.md` if users will notice the change.
 
-By contributing you agree that your work is licensed under [GPL-3.0](LICENSE).
+By contributing you agree that your work is licensed under [GPL-3.0](../LICENSE).
 
 ## Releasing (maintainer)
 
