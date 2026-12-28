@@ -28,6 +28,7 @@ final class PopAllInOneAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDe
         setupStatusItem()
         observeActiveExternalApplication()
         observeStandardWindows()
+        observeMenus()
 
         let coordinator = AppCoordinator.shared
         coordinator.onOpenSettingsTab = { tab, pluginDraft in
@@ -286,8 +287,33 @@ final class PopAllInOneAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDe
         }
     }
 
+    /// macOS keeps the menus of an app with a Dock icon off the full-screen spaces of other apps, though our panels show
+    /// there: with Settings open anywhere, ••• on the bar seemed dead. So the Dock icon goes while such a menu is open.
+    /// Seen here, not where menus are opened: this covers SwiftUI's menus and submenus too.
+    private func observeMenus() {
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                // Never on a desktop: the menu shows there anyway, and the switch sometimes closes it.
+                guard NSApp.activationPolicy() == .regular, !NSApp.isActive, NSScreen.isPointerOverFullScreenSpace,
+                      !NSApp.windows.contains(where: { $0.keepsDockIconVisible && $0.isOnActiveSpace && $0.screen?.frame.contains(NSEvent.mouseLocation) == true })
+                else { return }
+                Self.isMenuOverFullScreen = true
+                Self.syncDockIcon()
+            }
+        })
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard Self.isMenuOverFullScreen else { return }
+                Self.isMenuOverFullScreen = false
+                Self.syncDockIcon()
+            }
+        })
+    }
+
+    private static var isMenuOverFullScreen = false
+
     private static func syncDockIcon() {
-        let policy: NSApplication.ActivationPolicy = NSApp.windows.contains(where: \.keepsDockIconVisible) ? .regular : .accessory
+        let policy: NSApplication.ActivationPolicy = !isMenuOverFullScreen && NSApp.windows.contains(where: \.keepsDockIconVisible) ? .regular : .accessory
         if policy == .regular {
             (NSApp.delegate as? PopAllInOneAppDelegate)?.setupMainMenu()
         }

@@ -1823,6 +1823,19 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertFalse(borderless.keepsDockIconVisible)
     }
 
+    func testFullScreenSpaceIsTheScreenWithoutDesktopIcons() {
+        func window(_ layer: Int, _ frame: CGRect) -> [String: Any] {
+            [kCGWindowLayer as String: layer, kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let left = CGRect(x: 0, y: 0, width: 1512, height: 982), right = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        let icons = Int(CGWindowLevelForKey(.desktopIconWindow)), wallpaper = Int(CGWindowLevelForKey(.desktopWindow))
+        // The left display shows a full-screen app (it has a backdrop, but no icons), the right one a desktop.
+        let list = [window(0, left), window(wallpaper, left), window(0, right), window(icons, right)]
+        XCTAssertTrue(NSScreen.isFullScreenSpace(at: CGPoint(x: 700, y: 400), windows: list))
+        XCTAssertFalse(NSScreen.isFullScreenSpace(at: CGPoint(x: 2000, y: 400), windows: list))
+        XCTAssertFalse(NSScreen.isFullScreenSpace(at: .zero, windows: []), "No answer from macOS must not count as full screen")
+    }
+
     func testBrushWindowPickKeepsFrontToBackNormalWindowsInViewCoordinates() {
         let h = AXService.primaryScreenHeight()
         let screenFrame = CGRect(x: 0, y: 0, width: 1440, height: h)
