@@ -325,7 +325,7 @@ Local AI agents talk to PopAllInOne through `Contents/MacOS/popagent` (`popagent
 
 ### 3.11 Releases
 
-- The version is the newest entry in `CHANGELOG.md` and the build number is the commit count; nothing else to edit. `release.yml` refuses a tag that is not on `main` or has no changelog entry.
+- The version is the newest entry in `CHANGELOG.md`, written year.month.number (`26.12.1`, no leading zeros), and the build number is the commit count; nothing else to edit. A plugin keeps its own three-part version (`1.0.0`). `release.yml` refuses a tag that is not on `main` or has no changelog entry.
 - Local builds use the hardened runtime and `Resources/PopAllInOne.entitlements` as well, so anything it blocks shows up before a release. `apple-events` is the only entitlement in that file (Apple Notes and AppleScript actions).
 - **iCloud Keychain needs a provisioning profile.** `bundle_app.sh` adds `keychain-access-groups` and the two identifiers it depends on only together with a profile that fits the app, the certificate and the Mac. Never add them to `PopAllInOne.entitlements`: macOS does not start an app that claims them without a profile. Local builds take any fitting profile Xcode has installed (a wildcard one will do); releases take `Resources/DeveloperID.provisionprofile`. Without a profile the app works, and the sync key is copied by hand.
 - A Developer ID build has a different designated requirement from an Apple Development build. Switching between them on one Mac asks for Accessibility and Screen Recording again. This is expected.

@@ -1,4 +1,4 @@
-# Push a tag such as v1.3.0 to build, sign, notarize and publish that version. The steps are in CONTRIBUTING.md.
+# Push a tag such as v26.12.1 to build, sign, notarize and publish that version. The steps are in .github/CONTRIBUTING.md.
 name: Release
 
 on:

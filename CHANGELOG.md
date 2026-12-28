@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to PopAllInOne. Versions follow [Semantic Versioning](https://semver.org/).
+All notable changes to PopAllInOne. After 1.3.0, a version is its year, its month and its number within that month: 26.12.1 is the first release of December 2026.
 
 ## 1.3.0
 
