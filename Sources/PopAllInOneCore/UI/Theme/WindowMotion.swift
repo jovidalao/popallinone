@@ -4,7 +4,8 @@ import AppKit
 extension CALayer {
     /// Lets the layer come up (or go) by itself: the render server plays it, so it stays smooth while the main thread
     /// builds the next view, and it only starts once that view is ready. One that is running is taken over where it is.
-    func playFade(appearing: Bool, from away: CATransform3D) {
+    /// `delay`: until then it stays as it is.
+    func playFade(appearing: Bool, from away: CATransform3D, after delay: Double = 0) {
         let now = animation(forKey: Self.fadeKey) == nil ? nil : presentation()
         let fade = CABasicAnimation(keyPath: "opacity"), move = CABasicAnimation(keyPath: "transform")
         fade.fromValue = now?.opacity ?? (appearing ? 0 : 1)
@@ -17,8 +18,9 @@ extension CALayer {
         both.timingFunction = appearing ? CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1) : CAMediaTimingFunction(name: .easeOut)
         if !appearing { // the layer itself is untouched, so it has to stay away until its window is gone
             both.isRemovedOnCompletion = false
-            both.fillMode = .forwards
+            both.fillMode = .both
         }
+        if delay > 0 { both.beginTime = convertTime(CACurrentMediaTime(), from: nil) + delay }
         add(both, forKey: Self.fadeKey)
     }
 
@@ -28,8 +30,9 @@ extension CALayer {
 /// A floating window that grows a little out of the place the pointer is at, and fades when it closes.
 ///
 /// For everybody else it is closed at once: `isVisible` is false, clicks go through, and the keyboard is back with the
-/// app underneath, which writing into a selection relies on. Only its picture stays for `leaveDuration`. AppKit's own
-/// `.utilityWindow` fade does the same, but shown again halfway it first fades out and then pops up.
+/// app underneath, which writing into a selection relies on. Only its picture stays for `leaveDuration`, or for longer
+/// when it still has something to show (`keepPicture`). AppKit's own `.utilityWindow` fade does the same, but shown again
+/// halfway it first fades out and then pops up.
 /// `animationBehavior = .none` turns all of it off.
 class FadingPanel: NSPanel {
     /// Closed, but its picture is still on the screen: screenshots have to leave it out.
@@ -37,6 +40,8 @@ class FadingPanel: NSPanel {
     private var releasesContent = false
     private var ignoredMouse = false
     private var leaving = 0
+    private var pictureStays = 0.0
+    private var fadeBegins: CFTimeInterval = 0
 
     override var isVisible: Bool { super.isVisible && !isLeaving }
 
@@ -51,7 +56,9 @@ class FadingPanel: NSPanel {
     override func orderOut(_ sender: Any?) {
         guard !isLeaving else { return }
         leaving += 1
-        guard isVisible, isAnimated else {
+        let stays = pictureStays
+        pictureStays = 0
+        guard isVisible, isAnimated || stays > 0 else {
             super.orderOut(sender)
             // Deferred: closing often runs inside an action of the very view that is let go.
             DispatchQueue.main.async { [self, leaving] in if leaving == self.leaving, !isVisible { releaseContent() } }
@@ -64,9 +71,23 @@ class FadingPanel: NSPanel {
             super.orderOut(sender)
             super.orderFrontRegardless()
         }
-        play(appearing: false)
+        fade(after: stays)
+    }
+
+    /// From now on, the picture of this closed panel stays that long before it fades. False when that has begun already.
+    @discardableResult
+    func keepPicture(for time: Double) -> Bool {
+        guard isLeaving, CACurrentMediaTime() < fadeBegins else { return false }
+        fade(after: time)
+        return true
+    }
+
+    private func fade(after delay: Double) {
+        leaving += 1
+        fadeBegins = CACurrentMediaTime() + delay
+        if isAnimated { play(appearing: false, after: delay) }
         // Not the animation's own end: that never comes while the display sleeps.
-        DispatchQueue.main.asyncAfter(deadline: .now() + PopMotion.leaveDuration) { [self, leaving] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + (isAnimated ? PopMotion.leaveDuration : 0)) { [self, leaving] in
             if isLeaving, leaving == self.leaving { leave() }
         }
     }
@@ -80,8 +101,10 @@ class FadingPanel: NSPanel {
     }
 
     /// Closes it and then drops its view: a hidden SwiftUI tree goes on observing and rendering.
-    func orderOutReleasingContent() {
+    /// `delay`: how long its picture stays before it fades.
+    func orderOutReleasingContent(after delay: Double = 0) {
         releasesContent = true
+        pictureStays = delay
         orderOut(nil)
     }
 
@@ -114,13 +137,14 @@ class FadingPanel: NSPanel {
         let isNew = !isVisible
         stay()
         releasesContent = false
+        pictureStays = 0
         if isNew, isAnimated { play(appearing: true) }
         order()
     }
 
     private var isAnimated: Bool { animationBehavior != .none && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    private func play(appearing: Bool) {
+    private func play(appearing: Bool, after delay: Double = 0) {
         guard !hasShadow else { // the shadow is the window server's, and only the window's alpha takes it along
             if appearing, !super.isVisible { alphaValue = 0 }
             NSAnimationContext.runAnimationGroup {
@@ -135,7 +159,7 @@ class FadingPanel: NSPanel {
         let pointer = NSEvent.mouseLocation, size = frame.size
         let x = min(max(pointer.x - frame.minX, 0), size.width) - layer.position.x, y = min(max(pointer.y - frame.minY, 0), size.height) - layer.position.y
         let scale = max(0.94, 1 - 16 / max(size.width, size.height, 1)) // the far edge moves 16 pt at most, however large it is
-        layer.playFade(appearing: appearing, from: CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1), -x, -y, 0))
+        layer.playFade(appearing: appearing, from: CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1), -x, -y, 0), after: delay)
     }
 }
 
