@@ -5,11 +5,26 @@ import PopAllInOneCore
 @main
 struct PopAllInOneMain {
     static func main() {
+        if let running = otherCopy() {
+            FileHandle.standardError.write(Data("PopAllInOne is already running (pid \(running.processIdentifier)).\n".utf8))
+            // Like launching the running app again: it opens Settings. Not for a bare debug binary started from a shell.
+            if Bundle.main.bundleIdentifier != nil, let url = running.bundleURL { NSWorkspace.shared.open(url) }
+            return
+        }
         let app = NSApplication.shared
         let delegate = PopAllInOneAppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         app.run()
+    }
+
+    /// Two copies both answer every selection, and each takes the other's bar for a popup of the app and moves away from it.
+    /// Found by the name of the executable: macOS lets copies in different folders run side by side, and a debug binary has
+    /// no bundle identifier.
+    private static func otherCopy() -> NSRunningApplication? {
+        NSWorkspace.shared.runningApplications.first {
+            $0.processIdentifier != getpid() && !$0.isTerminated && $0.executableURL?.lastPathComponent == "PopAllInOne"
+        }
     }
 }
 
