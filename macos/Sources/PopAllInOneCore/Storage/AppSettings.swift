@@ -43,8 +43,11 @@ public final class AppSettings: ObservableObject {
 
         public var appearancePreset: AppearancePreset = .system
         public var appLanguage: AppLanguage = .system
-        public var maxPrimaryActions: Int = 5
+        /// Copy, Translate, Search, the Smart slot, AI and •••.
+        public var maxPrimaryActions: Int = 6
         public var hasMigratedToCompactSmartBarV2: Bool = true
+        /// A 5 saved without this is the default from before Search was on the bar, not a choice. The Windows app reads it too.
+        public var hasSearchOnBar: Bool = true
         /// Hidden by default. Renamed from `showWordCountBadge` so earlier saved `true` values fall back to off.
         public var showsWordCountBadge: Bool = false
         public var smartDetection: SmartDetectionPreferences = SmartDetectionPreferences()
@@ -184,10 +187,13 @@ public final class AppSettings: ObservableObject {
                 maxPrimaryActions = decodedMaxPrimary
             }
             hasMigratedToCompactSmartBarV2 = true
+            let hadSearchOnBar = (try? c.decodeIfPresent(Bool.self, forKey: .hasSearchOnBar)) ?? false
+            hasSearchOnBar = true
             showsWordCountBadge = (try? c.decodeIfPresent(Bool.self, forKey: .showsWordCountBadge)) ?? d.showsWordCountBadge
             smartDetection = (try? c.decodeIfPresent(SmartDetectionPreferences.self, forKey: .smartDetection)) ?? d.smartDetection
 
             actionOrder = (try? c.decodeIfPresent([String].self, forKey: .actionOrder)) ?? d.actionOrder
+            if !hadSearchOnBar, maxPrimaryActions == 5, actionOrder.isEmpty { maxPrimaryActions = 6 }
             disabledActionIDs = (try? c.decodeIfPresent([String].self, forKey: .disabledActionIDs)) ?? d.disabledActionIDs
             actionIcons = (try? c.decodeIfPresent([String: String].self, forKey: .actionIcons)) ?? d.actionIcons
             localActionUsageCounts = (try? c.decodeIfPresent([String: Int].self, forKey: .localActionUsageCounts)) ?? d.localActionUsageCounts

@@ -227,9 +227,9 @@ final class TranslationFlowTests: XCTestCase {
 
     func testTranslateImageDoesNotPushAButtonOffTheCard() {
         let card = CapturePayload(source: .brushLasso, imageURL: URL(fileURLWithPath: "/tmp/x.png"), anchorRectOnScreen: .zero, screenFrame: .zero)
-        let shown = ActionDescriptor.primarySplit(AppCoordinator.shared.buildOrderedActions(for: card, using: threeEngines()), maxPrimaryCount: 5)
-        XCTAssertEqual(shown.primary.map(\.id), ["builtin.save_to_note", "builtin.copy_image", "builtin.extract_ocr", "builtin.ask_ai"])
-        XCTAssertEqual(shown.overflow.first?.id, "builtin.translate_image")
+        let shown = ActionDescriptor.primarySplit(AppCoordinator.shared.buildOrderedActions(for: card, using: threeEngines()), maxPrimaryCount: 6)
+        XCTAssertEqual(shown.primary.map(\.id), ["builtin.save_to_note", "builtin.copy_image", "builtin.extract_ocr", "builtin.translate_image", "builtin.ask_ai"])
+        XCTAssertEqual(shown.overflow.first?.id, "builtin.pin_image")
     }
 
     /// Lines as recognition gives them: `x`, `y` (from the top), width and height in a picture of 1000 × 1000.

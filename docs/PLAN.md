@@ -20,7 +20,7 @@
   5. **Tiered AI Execution Routes**:
      - **Isolated Pure Q&A**: Direct SSE APIs (host-bound Keychain secrets), local Ollama / magpie gateway, and `claude -p --restricted --tools ""` running in an empty temp directory (with single-image `Read` isolation for vision requests).
      - **Read-Only / External App Routes (explicitly badged in UI)**: `codex exec -s read-only --ephemeral --skip-git-repo-check --ignore-user-config`, desktop AI apps (`ChatGPT`, `Claude`, `Cursor`, custom web AI), and interactive terminal sessions (`Ghostty`, `Terminal`, `iTerm2`, `Warp`).
-  6. **Three-Part Action Bar Layout**: Pinned user actions in fixed order on the left, 1 local **Smart slot** in the middle (ranked instantaneously from content semantics, source app habits, and editability with zero blocking network calls), the **AI button** (Explain) pinned on the right, and `•••` overflow. Native one-click capture and full-page web clipping to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
+  6. **Three-Part Action Bar Layout**: Pinned user actions in fixed order on the left (Copy, Translate and Search by default), 1 local **Smart slot** in the middle (ranked instantaneously from content semantics, source app habits, and editability with zero blocking network calls), the **AI button** (Explain) pinned on the right, and `•••` overflow. Native one-click capture and full-page web clipping to **Apple Notes, Obsidian, Notion, Logseq, Bear, and Local Markdown**.
 
 ---
 

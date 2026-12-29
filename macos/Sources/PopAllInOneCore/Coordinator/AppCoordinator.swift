@@ -1852,7 +1852,7 @@ public final class AppCoordinator: ObservableObject {
     /// 3-Principle Local Smart Contextual Action Bar Builder (100% On-Device, Zero AI Latency on Selection!):
     /// 1) High-frequency core buttons (like Copy) keep rock-solid stable positions (`0 ..< stableCoreCount`).
     /// 2) Reserves 1 dedicated Smart Slot right after the stable core buttons for the single highest-value contextual action.
-    /// 3) Controls the primary bar to 4-5 buttons by default (`settings.maxPrimaryActions == 5`) while strictly respecting `actionOrder`.
+    /// 3) Controls the primary bar to 5-6 buttons by default (`settings.maxPrimaryActions == 6`) while strictly respecting `actionOrder`.
     /// Unified smart-slot precedence: deterministic local semantics (incl. plugin `regex:`) > AI recognition (`aiPicks`)
     /// > soft local heuristics > the user's usage habits > the user's order. `aiPicks` arrive after the capsule is shown.
     public func buildOrderedActions(
@@ -2233,9 +2233,9 @@ public final class AppCoordinator: ObservableObject {
             .map(\.element)
 
         // Enforce the 3 Design Principles:
-        // - `maxPrimary` (default 5) means `visibleActionSlots = maxPrimary - 1` (4 action slots + 1 `•••` = 5 primary items).
-        // - First `stableCoreCount = visibleActionSlots - 1` (3 slots) are LOCKED to the user's top custom-ordered actions (Copy stays at Slot 0!).
-        // - Slot `stableCoreCount` (the 4th action slot) is the dedicated Smart Contextual Slot!
+        // - `maxPrimary` (default 6) means `visibleActionSlots = maxPrimary - 1` (5 action slots + 1 `•••` = 6 primary items).
+        // - First `stableCoreCount = visibleActionSlots - 1` (4 slots, AI included) are LOCKED to the user's top custom-ordered actions (Copy stays at Slot 0!).
+        // - The slot between them and AI is the dedicated Smart Contextual Slot!
         // AI always sits last on the bar, right before •••, so it never shifts the buttons to its left.
         let aiAction = primaryEligible.first { $0.id == "builtin.ask_ai" }
         primaryEligible.removeAll { $0.id == "builtin.ask_ai" }

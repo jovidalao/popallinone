@@ -1533,8 +1533,8 @@ final class PopAllInOneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let s = AppSettings(customDirectory: tempDir)
 
-        // Principle 3: Default primary bar size is 5 (4 action buttons + 1 overflow `•••` = 5 primary items)
-        XCTAssertEqual(s.maxPrimaryActions, 5)
+        // Principle 3: Default primary bar size is 6 (5 action buttons + 1 overflow `•••` = 6 primary items)
+        XCTAssertEqual(s.maxPrimaryActions, 6)
 
         func makePayload(_ text: String, bundleID: String = "com.apple.Safari", editable: Bool = false) -> CapturePayload {
             CapturePayload(
@@ -1549,7 +1549,7 @@ final class PopAllInOneTests: XCTestCase {
         }
 
         // Principle 1 & 2: Copy (`builtin.copy`) MUST stay locked at index 0 across every content & app type,
-        // while index 3 (the dedicated 4th visible slot before `•••`) adapts dynamically!
+        // while index 3 (the dedicated Smart Slot before AI) adapts dynamically!
         let plainActions = AppCoordinator.shared.buildOrderedActions(for: makePayload("你好世界"), using: s)
         let urlActions = AppCoordinator.shared.buildOrderedActions(for: makePayload("localhost:3000/dashboard"), using: s)
         let colorActions = AppCoordinator.shared.buildOrderedActions(for: makePayload("#5393FF", bundleID: "com.figma.Desktop"), using: s)
@@ -1567,26 +1567,27 @@ final class PopAllInOneTests: XCTestCase {
             using: s
         )
 
-        // Layout rule: fixed buttons (user order) → one smart slot → AI pinned last → •••. Default 5 = 2 + 1 + AI + •••.
+        // Layout rule: fixed buttons (user order) → one smart slot → AI pinned last → •••. Default 6 = 3 + 1 + AI + •••.
         for list in [plainActions, urlActions, colorActions, mathActions, errActions, cmdActions, identActions, wordActions, excerptActions, editablePanguActions] {
             XCTAssertEqual(list[0].id, "builtin.copy", "Principle 1: Copy MUST always hold fixed slot 0!")
             XCTAssertEqual(list[1].id, "builtin.translate", "Principle 1: Second high-frequency button must stay stable!")
-            XCTAssertEqual(list[3].id, "builtin.ask_ai", "AI is pinned to the last visible slot, right before •••")
+            XCTAssertEqual(list[2].id, "builtin.search", "Search is on the bar for every selection")
+            XCTAssertEqual(list[4].id, "builtin.ask_ai", "AI is pinned to the last visible slot, right before •••")
             XCTAssertEqual(ActionDescriptor.primarySplit(list, maxPrimaryCount: s.maxPrimaryActions).primary.last?.id, "builtin.ask_ai")
         }
 
-        XCTAssertEqual(plainActions[2].id, "builtin.save_to_note", "no clear match: the slot holds the user's next action (收藏), not a guess")
-        XCTAssertEqual(urlActions[2].id, "special.open_url", "Principle 2: localhost:3000 must surface Open URL in Smart Slot")
-        XCTAssertEqual(colorActions[2].id, "special.color", "Principle 2: #HEX color must surface Color Swatch in Smart Slot")
-        XCTAssertEqual(mathActions[2].id, "special.math", "Principle 2: Math expression must surface result in Smart Slot")
-        XCTAssertEqual(Set([plainActions, urlActions, errActions, wordActions, editablePanguActions].map { $0[3].title }), [L("Explain", "解释")], "the AI button always says what it does, and always the same")
-        XCTAssertEqual(errActions[3].children.map(\.id), ["ai.explain"], "the AI button runs exactly what its label says")
+        XCTAssertEqual(plainActions[3].id, "builtin.save_to_note", "no clear match: the slot holds the user's next action (收藏), not a guess")
+        XCTAssertEqual(urlActions[3].id, "special.open_url", "Principle 2: localhost:3000 must surface Open URL in Smart Slot")
+        XCTAssertEqual(colorActions[3].id, "special.color", "Principle 2: #HEX color must surface Color Swatch in Smart Slot")
+        XCTAssertEqual(mathActions[3].id, "special.math", "Principle 2: Math expression must surface result in Smart Slot")
+        XCTAssertEqual(Set([plainActions, urlActions, errActions, wordActions, editablePanguActions].map { $0[4].title }), [L("Explain", "解释")], "the AI button always says what it does, and always the same")
+        XCTAssertEqual(errActions[4].children.map(\.id), ["ai.explain"], "the AI button runs exactly what its label says")
         XCTAssertFalse(errActions.contains { $0.id == "ai.explain" }, "the suggestion is not shown twice")
-        XCTAssertEqual(cmdActions[2].id, "special.copy_clean_command", "Principle 2: `$ cmd` must surface Clean Command Copy in Smart Slot")
-        XCTAssertEqual(identActions[2].id, "special.toggle_identifier_case", "Principle 2: snake_case identifier in VSCode must surface camelCase conversion")
-        XCTAssertEqual(wordActions[2].id, "builtin.lookup", "Principle 2: Single English word must surface Dictionary Lookup in Smart Slot")
-        XCTAssertEqual(excerptActions[2].id, "builtin.save_to_note", "Principle 2: Long browser excerpt must surface 收藏 in Smart Slot")
-        XCTAssertEqual(editablePanguActions[2].id, "special.pangu_spacing", "Principle 2: Unspaced CJK+ASCII in editable field must surface Pangu spacing")
+        XCTAssertEqual(cmdActions[3].id, "special.copy_clean_command", "Principle 2: `$ cmd` must surface Clean Command Copy in Smart Slot")
+        XCTAssertEqual(identActions[3].id, "special.toggle_identifier_case", "Principle 2: snake_case identifier in VSCode must surface camelCase conversion")
+        XCTAssertEqual(wordActions[3].id, "builtin.lookup", "Principle 2: Single English word must surface Dictionary Lookup in Smart Slot")
+        XCTAssertEqual(excerptActions[3].id, "builtin.save_to_note", "Principle 2: Long browser excerpt must surface 收藏 in Smart Slot")
+        XCTAssertEqual(editablePanguActions[3].id, "special.pangu_spacing", "Principle 2: Unspaced CJK+ASCII in editable field must surface Pangu spacing")
 
         // A seldom needed action never fills the empty slot: the bar is one button shorter and the action waits in •••.
         s.maxPrimaryActions = 7
@@ -1605,6 +1606,18 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(customOrdered[1].id, "builtin.copy", "Custom order slot 1 must be respected")
         XCTAssertEqual(customOrdered[2].id, "special.color", "Smart Slot follows the fixed buttons")
         XCTAssertEqual(customOrdered[3].id, "builtin.ask_ai", "AI stays last wherever it sits in the order")
+    }
+
+    func testSearchJoinsTheBarOnceAndLeavesChoicesAlone() throws {
+        func buttons(_ json: String) throws -> Int {
+            try JSONDecoder().decode(AppSettings.PersistedData.self, from: Data(json.utf8)).maxPrimaryActions
+        }
+        XCTAssertEqual(try buttons(#"{"maxPrimaryActions": 5, "hasMigratedToCompactSmartBarV2": true}"#), 6)
+        XCTAssertEqual(try buttons(#"{"maxPrimaryActions": 5, "actionOrder": ["builtin.copy"]}"#), 5)
+        XCTAssertEqual(try buttons(#"{"maxPrimaryActions": 4}"#), 4)
+        var chosen = AppSettings.PersistedData()
+        chosen.maxPrimaryActions = 5
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.PersistedData.self, from: JSONEncoder().encode(chosen)).maxPrimaryActions, 5, "chosen since")
     }
 
     // MARK: - 16. Note Tool Integrations (Obsidian / Logseq / Apple Notes HTML / Notion UUID) & Security Guards

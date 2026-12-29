@@ -188,7 +188,7 @@ public struct ActionDescriptor: Identifiable, Equatable {
         self.swatchColorHex = swatchColorHex
     }
 
-    /// Default built-in action catalog ordered so universal high-frequency buttons (`Copy`, `Translate`, `Ask AI`)
+    /// Default built-in action catalog ordered so universal high-frequency buttons (`Copy`, `Translate`, `Search`, `Ask AI`)
     /// hold stable positions across read-only and editable contexts.
     public static var standardBuiltinActions: [ActionDescriptor] {
         [
@@ -215,19 +215,19 @@ public struct ActionDescriptor: Identifiable, Equatable {
                 hasSubmenu: true
             ),
             ActionDescriptor(
-                id: "builtin.save_to_note",
-                title: L("Save", "收藏"),
-                icon: .sfSymbol("bookmark"),
-                category: .noteMenu,
-                supportedKinds: [.text, .image],
-                hasSubmenu: true
-            ),
-            ActionDescriptor(
                 id: "builtin.search",
                 title: L("Search", "搜索"),
                 icon: .sfSymbol("magnifyingglass"),
                 category: .searchMenu,
                 supportedKinds: [.text],
+                hasSubmenu: true
+            ),
+            ActionDescriptor(
+                id: "builtin.save_to_note",
+                title: L("Save", "收藏"),
+                icon: .sfSymbol("bookmark"),
+                category: .noteMenu,
+                supportedKinds: [.text, .image],
                 hasSubmenu: true
             ),
             ActionDescriptor(
