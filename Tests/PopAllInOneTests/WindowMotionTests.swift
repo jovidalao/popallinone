@@ -48,11 +48,11 @@ final class WindowMotionTests: XCTestCase {
             panel.orderOutReleasingContent(after: 0.15)
             XCTAssertFalse(panel.isVisible)
             XCTAssertTrue(panel.isLeaving && panel.ignoresMouseEvents)
-            wait(0.05)
+            // Measures how long it stays instead of looking at a set time: a busy machine can sleep through any set time.
+            let kept = CACurrentMediaTime()
             XCTAssertTrue(panel.keepPicture(for: 0.4))
-            wait(0.3)
-            XCTAssertTrue(panel.isLeaving, "the first end does not count any more")
-            wait(0.4)
+            while panel.isLeaving, CACurrentMediaTime() - kept < 10 { wait(0.01) }
+            XCTAssertGreaterThanOrEqual(CACurrentMediaTime() - kept, 0.4, "the first end does not count any more")
             XCTAssertFalse(panel.isLeaving || panel.isVisible || panel.ignoresMouseEvents)
             XCTAssertFalse(panel.keepPicture(for: 1), "it is gone")
             XCTAssertNil(panel.contentView)
