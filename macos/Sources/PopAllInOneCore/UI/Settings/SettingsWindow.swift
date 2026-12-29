@@ -9,6 +9,17 @@ public final class SettingsWindowController: ObservableObject {
     public static let shared = SettingsWindowController()
 
     @Published public var selectedTab: Int = SettingsWindowController.generalTab
+    /// The action whose editor is open in the Action Bar tab.
+    @Published var openActionID: String?
+    /// Set by `editAction` until the list has scrolled there.
+    @Published var actionToReveal: String?
+
+    /// Shows the Action Bar tab with this action open.
+    func editAction(_ id: String) {
+        selectedTab = Self.actionsTab
+        openActionID = id
+        actionToReveal = id
+    }
     @Published public var preloadedPluginDraft: String?
     @Published public var requestedProviderSubTab: ServiceProvidersSettingsTab.SubTab?
     /// Whether the iCloud card in General is unfolded; set before switching there to land on its details.
@@ -120,6 +131,24 @@ public final class SettingsWindowController: ObservableObject {
     }
 }
 
+extension NSScreen {
+    /// Whether the pointer is over a full-screen space. macOS has no public call for that, but Finder's layer of desktop
+    /// icons is on every desktop and never there.
+    /// ponytail: Finder told to draw no desktop looks the same; the caller must also check for windows of its own.
+    public static var isPointerOverFullScreenSpace: Bool {
+        guard let point = CGEvent(source: nil)?.location else { return false }
+        return isFullScreenSpace(at: point, windows: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+    }
+
+    static func isFullScreenSpace(at point: CGPoint, windows: [[String: Any]]) -> Bool {
+        !windows.isEmpty && !windows.contains { entry in
+            guard entry[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.desktopIconWindow)),
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary else { return false }
+            return CGRect(dictionaryRepresentation: bounds)?.contains(point) == true
+        }
+    }
+}
+
 extension NSWindow {
     /// Standard titled windows (Settings, onboarding, plugin review) need a Dock icon and ⌘Tab entry
     /// so they can be found again once buried behind other apps; panels and popovers must not flash one.
@@ -198,6 +227,7 @@ internal struct SettingsMainView: View {
             (L("Default OCR Engine", "默认 OCR 识别引擎"), "画笔 文字识别 ocr engine vision", SettingsWindowController.brushTab, nil),
             (L("Screenshot Card Position", "截图卡片停靠位置"), "圈选 画圈 浮窗 screenshot image card anchor", SettingsWindowController.brushTab, nil),
             (L("Action Order & Fold Line", "动作排序与折叠线"), "按钮数 排序 动作栏 胶囊 order fold action bar", SettingsWindowController.actionsTab, nil),
+            (L("Action Icons", "动作图标"), "icon 图标 换图标 kubai change symbol", SettingsWindowController.actionsTab, nil),
             (L("Action Folders", "动作文件夹"), "folder group 分组 文件夹", SettingsWindowController.actionsTab, nil),
             (L("Word Count Badge", "字数统计徽标"), "word count badge 字数 词数", SettingsWindowController.actionsTab, nil),
             (L("Smart Content Detection", "智能内容识别"), "链接 JSON JWT 时间戳 语义识别 日期 日历 地址 地图 航班 快递 单位 换算 smart detection date address flight parcel unit", SettingsWindowController.actionsTab, nil),
@@ -382,9 +412,9 @@ internal struct SettingsMainView: View {
                 .frame(width: 1.0)
 
             // Right Detail Canvas (the Action Studio keeps its live preview pinned above the scrolling list)
-            VStack(spacing: 0) {
+            ScrollViewReader { scroller in VStack(spacing: 0) {
                 if controller.selectedTab == SettingsWindowController.actionsTab {
-                    ActionStudioPreview(settings: settings, kind: $actionStudioKind)
+                    ActionStudioPreview(settings: settings, kind: $actionStudioKind, onPick: controller.editAction)
                 }
                 ScrollView(.vertical, showsIndicators: true) {
                     Group {
@@ -406,7 +436,7 @@ internal struct SettingsMainView: View {
                                 permissions: permissions
                             )
                         case SettingsWindowController.actionsTab:
-                            SmartAndActionsSettingsTab(settings: settings, pluginStore: pluginStore, kind: actionStudioKind)
+                            SmartAndActionsSettingsTab(settings: settings, pluginStore: pluginStore, kind: actionStudioKind, openEditorID: $controller.openActionID)
                         case SettingsWindowController.providersTab:
                             ServiceProvidersSettingsTab(settings: settings, requestedSubTab: $controller.requestedProviderSubTab)
                         case SettingsWindowController.workshopTab:
@@ -441,6 +471,12 @@ internal struct SettingsMainView: View {
                     .background(PageEntrance(page: controller.selectedTab))
                 }
             }
+            .onChange(of: controller.actionToReveal) { _, id in
+                guard let id else { return }
+                controller.actionToReveal = nil
+                // The row has to be open before its place is known.
+                DispatchQueue.main.async { withAnimation(PopMotion.surfaceReveal) { scroller.scrollTo(id, anchor: .top) } }
+            } }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.windowCanvas)
         }
@@ -1118,6 +1154,8 @@ private struct ActionStudioPreview: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var settings: AppSettings
     @Binding var kind: PayloadKind
+    /// A click on a button opens its row in the list.
+    let onPick: (String) -> Void
 
     private var samplePayload: CapturePayload {
         CapturePayload(
@@ -1150,7 +1188,7 @@ private struct ActionStudioPreview: View {
                 noteTargets: settings.noteTargets,
                 activeNoteTargetName: settings.activeNoteTarget.displayName,
                 wordCountBadge: nil,
-                onTriggerAction: { _ in },
+                onTriggerAction: { onPick($0.id) },
                 onTriggerAIRoute: { _ in },
                 onTriggerSearchEngine: { _ in },
                 onTriggerTextTransform: { _ in },
@@ -1175,18 +1213,17 @@ private struct SmartAndActionsSettingsTab: View {
     @ObservedObject var pluginStore: PluginStore
     /// Lists only actions for this kind, so the fold line matches that capsule.
     let kind: PayloadKind
+    /// The row whose editor is open; one at a time.
+    @Binding var openEditorID: String?
     @State private var showSmartDetails = false
-    /// The row whose inline editor is open (Ask AI or Save to Notes); one at a time.
-    @State private var openEditorID: String?
 
     private static let foldToken = "__fold_line__"
-    private static let editableActionIDs: Set<String> = ["builtin.ask_ai", "builtin.save_to_note"]
 
     private var aiPinned: Bool { !settings.disabledActionIDs.contains("builtin.ask_ai") }
 
     var body: some View {
         let palette = PopPalette(colorScheme: scheme)
-        let allActions = AppCoordinator.shared.buildAllConfigurableActions().filter { $0.supportedKinds.contains(kind) }
+        let allActions = AppCoordinator.shared.buildAllConfigurableActions(using: settings).filter { $0.supportedKinds.contains(kind) }
         // Bar: (max − 2 − AI) fixed actions, one smart slot, AI pinned last, then •••. AI's row position doesn't count.
         let fixedCount = max(1, settings.maxPrimaryActions - 2 - (aiPinned ? 1 : 0))
         let foldAfterIndex = foldIndex(allActions: allActions, fixedCount: fixedCount)
@@ -1194,15 +1231,15 @@ private struct SmartAndActionsSettingsTab: View {
         VStack(alignment: .leading, spacing: 22) {
             PopPageHeader(
                 title: L("Action Bar", "动作栏"),
-                subtitle: L("Left to right: Pinned actions (in order below) › 1 Smart slot › AI (pinned right) › •••. Drag rows to reorder, or drag the blue fold line to set how many stay pinned.", "从左到右：固定动作（按下方顺序） › 1 个智能推荐位 › AI（固定最右） › •••。拖动行调整顺序，拖动蓝色折叠线设置固定按钮数量。")
+                subtitle: L("Left to right: Pinned actions (in order below) › 1 Smart slot › AI (pinned right) › •••. Drag the blue fold line to set how many stay pinned.", "从左到右：固定动作（按下方顺序） › 1 个智能推荐位 › AI（固定最右） › •••。拖动蓝色折叠线设置固定按钮数量。")
             )
 
-            PopSettingsGroup(L("All Actions (Drag to Reorder)", "全部动作（拖动排序）")) {
+            PopSettingsGroup(L("All Actions (Click to Edit, Drag to Reorder)", "全部动作（点击编辑，拖动排序）")) {
                 ForEach(Array(allActions.enumerated()), id: \.element.id) { idx, item in
                     VStack(spacing: 0) {
                         actionRow(item, index: idx, allActions: allActions, palette: palette)
                         if openEditorID == item.id {
-                            inlineEditor(for: item.id, palette: palette)
+                            editor(for: item, index: idx, allActions: allActions, palette: palette)
                         }
                         if idx == foldAfterIndex {
                             foldLine(fixedCount: fixedCount, palette: palette)
@@ -1218,7 +1255,9 @@ private struct SmartAndActionsSettingsTab: View {
                 Rectangle().fill(palette.subtleDivider).frame(height: 0.6)
                 HStack {
                     Button {
-                        settings.actionFolders.append(ActionFolder(title: L("New Folder", "新建文件夹")))
+                        let folder = ActionFolder(title: L("New Folder", "新建文件夹"))
+                        settings.actionFolders.append(folder)
+                        openEditorID = folder.id
                     } label: {
                         Label(L("New Folder", "新建文件夹"), kubai: "folder-plus", color: .popAccent)
                             .font(.system(size: 12, weight: .medium))
@@ -1253,9 +1292,7 @@ private struct SmartAndActionsSettingsTab: View {
 
     private func actionRow(_ item: ActionDescriptor, index idx: Int, allActions: [ActionDescriptor], palette: PopPalette) -> some View {
         let isEnabled = !settings.disabledActionIDs.contains(item.id)
-        let folderIndex = settings.actionFolders.firstIndex { $0.id == item.id }
-        let parentFolder = settings.actionFolders.first { $0.actionIDs.contains(item.id) }
-        let hasMenu = item.category == .folder || !settings.actionFolders.isEmpty
+        let isOpen = openEditorID == item.id
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 11, weight: .medium))
@@ -1272,75 +1309,46 @@ private struct SmartAndActionsSettingsTab: View {
             .labelsHidden()
             .toggleStyle(PopCheckboxToggleStyle(showsLabel: false))
 
-            Group {
-                if item.id.hasPrefix("builtin.") {
-                    PopIconView(item.id, size: 14, color: isEnabled ? palette.primaryText : palette.mutedText)
-                } else {
-                    PopActionIconView(item.icon, size: 14, color: isEnabled ? palette.primaryText : palette.mutedText)
-                }
-            }
-            .frame(width: 20)
+            ActionIconButton(item: item, settings: settings, isDimmed: !isEnabled)
 
-            if let folderIndex {
-                TextField(L("Folder Name", "文件夹名称"), text: $settings.actionFolders[folderIndex].title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(maxWidth: 160)
-                let count = settings.actionFolders[folderIndex].actionIDs.count
-                PopStatusPill(L("\(count) items", "\(count) 项"), tone: .neutral)
-            } else {
-                Text(item.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isEnabled ? palette.primaryText : palette.mutedText)
-                HStack(spacing: 4) {
-                    ForEach(Array(item.supportedKinds).sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { kind in
-                        PopStatusPill(kind == .text ? L("Text", "文字") : L("Image", "图片"), tone: kind == .text ? .accent : .success)
-                    }
-                    if !Self.editableActionIDs.contains(item.id) {
-                        PopStatusPill(categoryLabel(item.category), tone: item.category == .scriptPlugin ? .warning : .neutral)
-                    }
-                    if let parentFolder {
-                        PopStatusPill("📁 \(parentFolder.title)", tone: .accent)
-                    }
-                    if item.id == "builtin.ask_ai" {
-                        PopStatusPill(L("Pinned Right", "固定最右"), tone: .accent)
-                    }
-                }
+            Text(item.title.isEmpty ? L("Untitled", "未命名") : item.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isEnabled ? palette.primaryText : palette.mutedText)
+                .lineLimit(1)
+
+            Spacer(minLength: 12)
+
+            if let detail = rowDetail(item) {
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.mutedText)
+                    .lineLimit(1)
             }
 
-            Spacer()
-
-            if Self.editableActionIDs.contains(item.id) {
-                editorChip(for: item.id, palette: palette)
+            Button { openEditorID = isOpen ? nil : item.id } label: {
+                PopIconView(isOpen ? "chevron-up" : "chevron-down", size: 13, color: palette.secondaryText)
+                    .frame(width: 24, height: 24)
             }
-
-            if hasMenu {
-                Menu {
-                    rowMenu(for: item)
-                } label: {
-                    PopIconView("more-horizontal", size: 15, color: palette.secondaryText)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(item.category == .folder ? L("Folder Actions", "文件夹操作") : L("Move to Folder", "放入文件夹"))
-            }
-
-            HStack(spacing: 4) {
-                moveButton("chevron-up", disabled: idx == 0, palette: palette) {
-                    moveAction(allActions: allActions, from: idx, to: idx - 1)
-                }
-                moveButton("chevron-down", disabled: idx == allActions.count - 1, palette: palette) {
-                    moveAction(allActions: allActions, from: idx, to: idx + 1)
-                }
-            }
+            .buttonStyle(PopTactileButtonStyle())
+            .accessibilityLabel(isOpen ? L("Close \(item.title)", "收起「\(item.title)」") : L("Edit \(item.title)", "编辑「\(item.title)」"))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .popHoverHighlight(Rectangle())
+        .onTapGesture { openEditorID = isOpen ? nil : item.id }
         .contextMenu {
-            if hasMenu {
-                rowMenu(for: item)
+            Button(L("Move Up", "上移")) { moveAction(allActions: allActions, from: idx, to: idx - 1) }.disabled(idx == 0)
+            Button(L("Move Down", "下移")) { moveAction(allActions: allActions, from: idx, to: idx + 1) }.disabled(idx == allActions.count - 1)
+            if item.category != .folder, !settings.actionFolders.isEmpty {
+                Section(L("Folders", "文件夹")) {
+                    ForEach(settings.actionFolders) { folder in
+                        let inside = folder.actionIDs.contains(item.id)
+                        Button((inside ? "✓ " : "") + L("Move to \"\(folder.title)\"", "放入「\(folder.title)」")) {
+                            settings.moveAction(item.id, toFolder: inside ? ActionItemEditor.noFolder : folder.id)
+                        }
+                    }
+                }
             }
         }
         .draggable(item.id)
@@ -1351,68 +1359,36 @@ private struct SmartAndActionsSettingsTab: View {
         }
     }
 
-    /// Shows the row's current default; opens the inline editor below the row.
-    private func editorChip(for actionID: String, palette: PopPalette) -> some View {
-        let isOpen = openEditorID == actionID
-        return Button {
-            openEditorID = isOpen ? nil : actionID
-        } label: {
-            HStack(spacing: 5) {
-                Text(ActionEditorSummary.text(for: actionID, settings: settings))
-                    .lineLimit(1)
-                Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.secondaryText)
-            }
+    /// One quiet line at the end of the row: what it uses now, where it is, or who made it.
+    private func rowDetail(_ item: ActionDescriptor) -> String? {
+        if let folder = settings.actionFolders.first(where: { $0.actionIDs.contains(item.id) }) { return L("In \"\(folder.title)\"", "在「\(folder.title)」中") }
+        switch item.category {
+        case .aiMenu, .noteMenu: return ActionEditorSummary.text(for: item.id, settings: settings)
+        case .aiPrompt:
+            let isInMenu = settings.promptActions.contains { $0.id == item.id && !$0.pinToPrimaryBar }
+            return L("AI Prompt", "AI 提示词") + (isInMenu ? L(" · in •••", " · 收进 •••") : "")
+        case .declarativePlugin, .scriptPlugin: return L("Plugin", "插件")
+        case .folder:
+            let count = settings.actionFolders.first { $0.id == item.id }?.actionIDs.count ?? 0
+            return L("Folder · \(count) items", "文件夹 · \(count) 项")
+        case .builtin, .searchMenu, .textTransformMenu: return nil
         }
-        .buttonStyle(PopSecondaryButtonStyle())
-        .controlSize(.small)
-        .help(actionID == "builtin.ask_ai" ? L("Default AI, enabled services, and prompts", "默认 AI、启用服务与快捷指令") : L("Default notes app and enabled targets", "默认笔记应用与启用项"))
     }
 
-    private func inlineEditor(for actionID: String, palette: PopPalette) -> some View {
-        Group {
-            if actionID == "builtin.ask_ai" {
-                AIActionEditor(settings: settings)
-            } else {
-                NoteActionEditor(settings: settings)
-            }
-        }
+    private func editor(for item: ActionDescriptor, index idx: Int, allActions: [ActionDescriptor], palette: PopPalette) -> some View {
+        ActionItemEditor(
+            item: item,
+            settings: settings,
+            allActions: AppCoordinator.shared.buildAllConfigurableActions(using: settings),
+            canMoveUp: idx > 0,
+            canMoveDown: idx < allActions.count - 1
+        ) { moveAction(allActions: allActions, from: idx, to: idx + $0) }
         .padding(14)
         .background(palette.elevatedSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: PopRadius.md, style: .continuous))
         .padding(.leading, 64)
         .padding(.trailing, 16)
+        .padding(.top, 4)
         .padding(.bottom, 12)
-    }
-
-    @ViewBuilder
-    private func rowMenu(for item: ActionDescriptor) -> some View {
-        if item.category == .folder {
-            Button(L("Delete Folder (Keep Actions)", "删除文件夹（保留内部动作）"), role: .destructive) {
-                settings.actionFolders.removeAll { $0.id == item.id }
-            }
-        } else {
-            if !settings.actionFolders.isEmpty {
-                Section(L("Folders", "文件夹")) {
-                    ForEach(settings.actionFolders) { folder in
-                        let inside = folder.actionIDs.contains(item.id)
-                        Button((inside ? "✓ " : "") + L("Move to \"\(folder.title)\"", "放入「\(folder.title)」")) {
-                            setFolder(of: item.id, to: inside ? nil : folder.id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func moveButton(_ symbol: String, disabled: Bool, palette: PopPalette, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            PopIconView(symbol, size: 13, color: palette.primaryText)
-                .frame(width: 24, height: 22)
-                .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: 5))
-        }
-        .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(RoundedRectangle(cornerRadius: 5))))
-        .disabled(disabled)
     }
 
     /// Visual page break replacing the old "max buttons" stepper: drag it onto a row, or nudge with −/+.
@@ -1441,12 +1417,17 @@ private struct SmartAndActionsSettingsTab: View {
 
     // MARK: Logic
 
-    /// Row index after which the fold line sits (nil = after the last row). Folder members and disabled rows don't count.
+    /// Whether a row can take one of the fixed places. AI has its own; folder members, hidden actions and prompts kept in ••• have none.
+    private func takesFixedPlace(_ action: ActionDescriptor) -> Bool {
+        !settings.disabledActionIDs.contains(action.id) && action.id != "builtin.ask_ai"
+            && !settings.actionFolders.contains { $0.actionIDs.contains(action.id) }
+            && !settings.promptActions.contains { $0.id == action.id && !$0.pinToPrimaryBar }
+    }
+
+    /// Row index after which the fold line sits (nil = after the last row).
     private func foldIndex(allActions: [ActionDescriptor], fixedCount: Int) -> Int? {
-        let members = Set(settings.actionFolders.flatMap(\.actionIDs))
         var shown = 0
-        for (idx, action) in allActions.enumerated()
-        where !settings.disabledActionIDs.contains(action.id) && !members.contains(action.id) && action.id != "builtin.ask_ai" {
+        for (idx, action) in allActions.enumerated() where takesFixedPlace(action) {
             shown += 1
             if shown == fixedCount { return idx < allActions.count - 1 ? idx : nil }
         }
@@ -1455,10 +1436,7 @@ private struct SmartAndActionsSettingsTab: View {
 
     private func handleDrop(_ id: String, onto target: Int, allActions: [ActionDescriptor]) {
         if id == Self.foldToken {
-            let members = Set(settings.actionFolders.flatMap(\.actionIDs))
-            let shown = allActions.prefix(target + 1).filter {
-                !settings.disabledActionIDs.contains($0.id) && !members.contains($0.id) && $0.id != "builtin.ask_ai"
-            }.count
+            let shown = allActions.prefix(target + 1).filter(takesFixedPlace).count
             settings.maxPrimaryActions = max(3, min(12, shown + 2 + (aiPinned ? 1 : 0)))
             return
         }
@@ -1469,21 +1447,12 @@ private struct SmartAndActionsSettingsTab: View {
     private func moveAction(allActions: [ActionDescriptor], from: Int, to target: Int) {
         guard from != target, allActions.indices.contains(from), allActions.indices.contains(target) else { return }
         // `allActions` is filtered to one kind: reorder in the full list so the other kind's actions keep their places.
-        var ids = AppCoordinator.shared.buildAllConfigurableActions().map(\.id)
+        var ids = AppCoordinator.shared.buildAllConfigurableActions(using: settings).map(\.id)
         guard let src = ids.firstIndex(of: allActions[from].id) else { return }
         let moved = ids.remove(at: src)
         guard let dst = ids.firstIndex(of: allActions[target].id) else { return }
         ids.insert(moved, at: target > from ? dst + 1 : dst)
         settings.actionOrder = ids
-    }
-
-    private func setFolder(of actionID: String, to folderID: String?) {
-        for idx in settings.actionFolders.indices {
-            settings.actionFolders[idx].actionIDs.removeAll { $0 == actionID }
-            if settings.actionFolders[idx].id == folderID {
-                settings.actionFolders[idx].actionIDs.append(actionID)
-            }
-        }
     }
 
     // MARK: Smart detection (master switch -> subordinate checklist)
@@ -1584,19 +1553,5 @@ private struct SmartAndActionsSettingsTab: View {
             .contentShape(RoundedRectangle(cornerRadius: PopRadius.sm, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-
-    private func categoryLabel(_ cat: ActionCategory) -> String {
-        switch cat {
-        case .builtin: return L("Built-in", "内置")
-        case .aiMenu: return L("AI", "AI 入口")
-        case .searchMenu: return L("Search", "搜索组")
-        case .noteMenu: return L("Notes", "笔记组")
-        case .textTransformMenu: return L("Transform", "变换组")
-        case .aiPrompt: return L("AI Prompt", "快捷指令")
-        case .declarativePlugin: return L("Plugin", "声明式插件")
-        case .scriptPlugin: return L("Script Plugin", "脚本插件")
-        case .folder: return L("Folder", "文件夹")
-        }
     }
 }

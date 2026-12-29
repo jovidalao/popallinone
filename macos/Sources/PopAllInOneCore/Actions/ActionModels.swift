@@ -135,8 +135,9 @@ public struct ActionDescriptor: Identifiable, Equatable {
     /// The single rule for what sits on the capsule (and gets 1–9) versus `•••`. The view and the keyboard
     /// handler must both use it, or a number key would run a different action than the one shown.
     public static func primarySplit(_ actions: [ActionDescriptor], maxPrimaryCount: Int) -> (primary: [ActionDescriptor], overflow: [ActionDescriptor]) {
-        guard actions.count > maxPrimaryCount else { return (actions, []) }
-        let shown = max(1, maxPrimaryCount - 1)
+        let fold = actions.firstIndex(where: \.startsOverflow) ?? actions.count
+        guard actions.count > maxPrimaryCount || fold < actions.count else { return (actions, []) }
+        let shown = max(1, min(fold, maxPrimaryCount - 1))
         return (Array(actions.prefix(shown)), Array(actions.dropFirst(shown)))
     }
 
@@ -152,6 +153,18 @@ public struct ActionDescriptor: Identifiable, Equatable {
     public var swatchColorHex: String?
     /// Member actions of a `.folder` descriptor, already filtered for the current payload.
     public var children: [ActionDescriptor] = []
+    /// Built-in actions are drawn by ID, unless the user picked an icon.
+    var drawnIcon: ActionIcon {
+        guard case .sfSymbol = icon, id.hasPrefix("builtin.") || id.hasPrefix("special.") else { return icon }
+        return .sfSymbol(id)
+    }
+    /// This action and everything after it stay in `•••`, even when the bar has room (the smart slot is empty).
+    public var startsOverflow = false
+
+    /// Seldom needed: on the bar only when the content calls for one or the user pins it, never to fill an empty smart slot.
+    static let neverFillsSmartSlot: Set<String> = [
+        "builtin.text_transform", "builtin.share", "builtin.copy_quote", "builtin.copy_plain", "builtin.lookup"
+    ]
 
     public init(
         id: String,

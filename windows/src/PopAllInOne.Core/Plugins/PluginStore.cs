@@ -279,6 +279,7 @@ public static class PluginGuide
         - `--- javascript` works when it only works on the selection: read it from standard input as shown above, and return text. It cannot use the network, files, other programs, `pop` or a picture, and of the macOS bridge only what the examples above use. Declare no `permissions`.
         - `--- python`, and `--- ai` with `command:`, run without a sandbox, so they need `permissions: full`. Python must be installed.
         - `--- shell` and `--- applescript` do not run. Do not use them.
+        - `output: badge` does not work yet. Do not use it.
         - In `apps:`, name programs such as `chrome.exe` or `code.exe`.
 
         """ + $"Write everything the user will see (the plugin's `name`, `description`, labels, choices and messages) in {(IsChinese ? "Simplified Chinese" : "English")}, and have a plugin's own prompts answer in that language, unless asked for another one. Talk to the user in the language they write in.";

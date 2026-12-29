@@ -52,6 +52,34 @@ final class PluginRunnerTests: XCTestCase {
 
     // MARK: - Sandbox
 
+    /// It sees every selection, so what it saw must be gone after the run: a version with network access could come later.
+    func testABadgeKeepsNothing() async throws {
+        let folder = data(), name = UUID().uuidString, run = { var run = PluginRun(dataFolder: folder); run.text = "secret"; return run }()
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
+        let script = """
+        [[ -e $POP_DATA/seen ]] && print -n "KEPT "
+        cat > "$POP_DATA/seen" && cat "$POP_DATA/seen"
+        { print x > '\(kept.path)' } 2>/dev/null && print -n " TEMP"
+        [[ -n $(mktemp 2>/dev/null) ]] && print -n " MKTEMP"
+        zmodload zsh/net/tcp
+        [[ $(ztcp 127.0.0.1 9 2>&1) == *"not permitted"* ]] || print -n " NET"
+        """
+        for _ in 0..<2 {
+            let output = try await PluginRunner.run(parse("output: badge", script), run)
+            XCTAssertEqual(output.text, "secret")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "Not even its folder")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+        let other = try await PluginRunner.run(parse("", script), run).text
+        XCTAssertTrue(other.hasPrefix("secret TEMP MKTEMP"), "The same script with a button may: \(other)")
+
+        let slow = try parse("output: badge", "sleep 20"), started = Date()
+        let refused = await message { try await PluginRunner.run(slow, run) }
+        XCTAssertTrue(refused.contains("3"), refused)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
     /// Other programs keep files with known names in the user's temp folder, and act on what is in them.
     func testKnownFilesInTheTempFolderAreClosed() async throws {
         let temp = FileManager.default.temporaryDirectory, name = "paio-known-\(UUID().uuidString)"

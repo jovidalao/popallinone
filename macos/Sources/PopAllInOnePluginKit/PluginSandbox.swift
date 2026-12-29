@@ -48,13 +48,16 @@ package enum PluginSandbox {
             // Moved away and replaced by a link, its own folder would open another one to the next run.
             "(deny file-write* (literal (param \"WORK\")) (literal (param \"DATA\")))",
             "(allow network-outbound (literal (string-append (param \"WORK\") \"/\(PluginRequests.socketName)\")))",
-            // `sips` and `mktemp` ignore $TMPDIR and use the user's temp folder. Only names nobody can guess, since the folder
-            // cannot be listed: other programs keep files there that decide what they run.
-            "(allow \(read) file-write* (regex #\"^/private/var/folders/[^/]+/[^/]+/T/(\\.?[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+(-[A-Za-z0-9]+)?|tmp\\.\(String(repeating: "[A-Za-z0-9]", count: 10))(/.*)?)$\"))", // its regular expressions have no {10}
             // Looked up by the developer tools in /usr/bin, which complain without it.
             "(allow file-read-data (regex #\"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$\"))",
             "(allow file-write-data (literal \"/dev/null\"))"
         ]
+        // A badge does without: under a name of its own choice, it could keep there what it saw.
+        if plugin.outputHandling != .badge {
+            // `sips` and `mktemp` ignore $TMPDIR and use the user's temp folder. Only names nobody can guess, since the folder
+            // cannot be listed: other programs keep files there that decide what they run.
+            lines.append("(allow \(read) file-write* (regex #\"^/private/var/folders/[^/]+/[^/]+/T/(\\.?[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+(-[A-Za-z0-9]+)?|tmp\\.\(String(repeating: "[A-Za-z0-9]", count: 10))(/.*)?)$\"))") // its regular expressions have no {10}
+        }
         let permissions = plugin.permissions
         if permissions.contains(.network) {
             lines += [

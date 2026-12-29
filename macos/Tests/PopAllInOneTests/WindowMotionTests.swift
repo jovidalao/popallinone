@@ -38,6 +38,27 @@ final class WindowMotionTests: XCTestCase {
         XCTAssertNil(panel.contentView)
     }
 
+    /// `.none` stands for Reduce Motion here: no fade, but the answer to a click can still be read.
+    func testAPictureStaysAsLongAsItIsNeeded() {
+        for behavior in [NSWindow.AnimationBehavior.default, .none] {
+            let panel = panel()
+            panel.animationBehavior = behavior
+            panel.orderFrontRegardless()
+            XCTAssertFalse(panel.keepPicture(for: 1), "it is open")
+            panel.orderOutReleasingContent(after: 0.15)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertTrue(panel.isLeaving && panel.ignoresMouseEvents)
+            // Measures how long it stays instead of looking at a set time: a busy machine can sleep through any set time.
+            let kept = CACurrentMediaTime()
+            XCTAssertTrue(panel.keepPicture(for: 0.4))
+            while panel.isLeaving, CACurrentMediaTime() - kept < 10 { wait(0.01) }
+            XCTAssertGreaterThanOrEqual(CACurrentMediaTime() - kept, 0.4, "the first end does not count any more")
+            XCTAssertFalse(panel.isLeaving || panel.isVisible || panel.ignoresMouseEvents)
+            XCTAssertFalse(panel.keepPicture(for: 1), "it is gone")
+            XCTAssertNil(panel.contentView)
+        }
+    }
+
     func testAPanelWithoutAnimationIsGoneAtOnce() {
         let panel = panel()
         panel.animationBehavior = .none

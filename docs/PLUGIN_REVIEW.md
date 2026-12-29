@@ -55,13 +55,15 @@ Keep one offline copy of the key. Never put it in the repository, in CI or in a 
 **If the key may have leaked:**
 
 1. Stop the signer: `docker compose stop signer`.
-2. Create a new key with `cd macos && swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](macos/Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
+2. Create a new key with `cd macos && swift run paio keygen <file>` and replace the public key in `PluginSignature.officialPublicKeys` ([PluginSecurity.swift](../macos/Sources/PopAllInOnePluginKit/PluginSecurity.swift)).
 3. Release the app. Older versions reject files signed with the new key, so release first.
 4. Put the new key on the server, start the signer and publish the listed plugins again.
 
 ## Official plugins
 
-They live in [`Plugins/`](Plugins) and are published by `web/deploy.sh`, which runs `publish.js` with the same checks and the same signer. To change one, edit the file, raise its version and deploy. One that uses fields the released app does not know carries `minAppVersion` and must wait for that release.
+They live in [`Plugins/`](../Plugins) and are published by `web/deploy.sh`, which runs `publish.js` with the same checks and the same signer. To change one, edit the file, raise its version and deploy. A file has its name and description in one language; the website has the other in `OFFICIAL` (`web/views.js`). One that uses fields the released app does not know carries `minAppVersion` and must wait for that release.
+
+Two plugins need full access for macOS automation. Test each by hand after changes. `send-to-muse` pastes into Muse. `bob-translate` uses [Bob's scripting interface](https://bobtranslate.com/guide/integration/applescript.html) to send text or a screenshot. Check both inputs in Bob 1.5 or later, with the clipboard and original selection unchanged.
 
 ## By hand
 

@@ -9,6 +9,7 @@
 - 用任何能写成脚本的方式接入新的 AI，并加入 PopAllInOne 里所有可以选 AI 的地方
 - 在沙盒中运行 Shell、Python、AppleScript 或 JavaScript 脚本。脚本可以向用户的 AI 提问、打开网页，并显示正在做什么
 - 显示结果、替换原文、复制、交给 AI，或作为图片打开
+- 不用点击，直接在动作栏末尾显示一条与所选文字有关的信息
 - 使用自己的图标、自己的设置项，并在运行前向用户提一个问题
 
 本文适用于 PopAllInOne 1.3.0 及更高版本。
@@ -226,7 +227,7 @@ name: 问我的快捷指令
 description: 将提示词交给你的一个快捷指令，并显示它返回的内容
 author: 你的名字
 version: 1.0.0
-icon: app:com.apple.shortcuts
+icon: kubai:zap
 provides: ai
 option.shortcut: text "快捷指令名称"
 permissions: full
@@ -388,6 +389,14 @@ ${page:0:30000}"
 
 ### 图标
 
+动作栏上的按钮都是单色线条图标。插件图标应该和它们看起来是一套：
+
+1. **有合适的名称就用 `kubai:`。** 图标表示插件做什么，而不是它属于谁：翻译用 `kubai:languages`，发送到其他 App 用 `kubai:send`。
+2. **没有合适的再自己画**，比如大家本来就靠标志认出这个服务。把它简化成一个线条图形，使用 24 × 24 网格：`stroke-width="2"`、圆头圆角、`stroke="currentColor"`、`fill="none"`，图形都在 2 到 22 之间。不要底板、文字和第二种颜色。
+3. **尽量不用 `app:`、`symbol:` 和字符。** App 图标是带底板的彩色方块，在动作栏里很突兀，没装这个 App 的 Mac 上也显示不出来。SF Symbols 和字符的线条粗细也不一样。
+
+请按动作栏的实际大小（约 17 点）检查，看不清就减少细节。用户可以在「设置 > 动作栏」里给任何按钮换图标。
+
 | 写法 | 效果 |
 | --- | --- |
 | `icon: kubai:search` | 内置线条图标，名称见下文 |
@@ -408,7 +417,7 @@ version: 1.0.0
 output: copy
 
 --- icon
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M4 10v4h4l6 4V6l-6 4z"/>
   <path d="M18 9a4 4 0 0 1 0 6"/>
 </svg>
@@ -419,9 +428,9 @@ print -r -- "${(U)POP_TEXT}"
 
 对图标的要求：
 
-- 不超过 8 KB，只有一个带 `viewBox` 的 `<svg>`。使用 24 × 24 网格和 1.5 到 2 的线宽，与内置图标最协调。
+- 不超过 8 KB，只有一个带 `viewBox` 的 `<svg>`。
 - 只能包含图形：`path`、`circle`、`ellipse`、`rect`、`line`、`polyline`、`polygon`、`g`、`title`。不支持文字、图片、渐变、`style`、脚本和链接。
-- 使用 `currentColor` 或黑色时，图标会随动作栏的深浅色变化；使用其他颜色时按原样显示。
+- 使用 `currentColor` 或黑色时，图标会随动作栏的深浅色变化；使用其他颜色时按原样显示，和动作栏不协调。
 - 从设计工具导出时，选择「表现属性」而不是 CSS，并把文字转为轮廓。
 
 ### 按钮何时出现
@@ -498,6 +507,7 @@ output: replace
 | `panel` | 在面板中显示 Markdown，边运行边更新。`ai` 和 `provides: ai` 的默认值 | 脚本、`ai` |
 | `replace` | 替换所选文字。如果原文在此期间有变化，脚本的结果会改为复制 | 脚本、没有 `app` 的 `ai` |
 | `copy` | 复制结果 | 脚本 |
+| `badge` | 每次选中文字时自动运行，在动作栏末尾显示第一行，见[下文](#在动作栏上显示信息) | 脚本 |
 | `ai` | 把结果发给用户的 AI，请打印完整的提示词。适合先收集内容再提问，例如先取得网页正文 | 脚本 |
 | `image` | 把写入 `$POP_OUTPUT_IMAGE` 的 PNG 或 JPEG 作为截图卡片打开，最大 40 MB | 脚本 |
 | `none` | 不处理 | 脚本 |
@@ -520,6 +530,33 @@ output: image
 width=$(sips -g pixelWidth "$POP_IMAGE_PATH" | awk '/pixelWidth/ { print $2 }')
 sips -s format png --resampleWidth $((width / 2)) "$POP_IMAGE_PATH" --out "$POP_OUTPUT_IMAGE" >/dev/null
 ```
+
+### 在动作栏上显示信息
+
+写了 `output: badge` 的插件没有按钮。选中文字时脚本自动运行，打印的第一行显示在动作栏末尾，和字数统计一样。点一下会复制它打印的全部内容。需要 PopAllInOne 26.12.1 或更高版本，请用 `minAppVersion` 写明。
+
+```paio
+paio 1
+id: reading-time
+name: 阅读时间
+description: 显示读完所选文字大约需要多久
+author: 你的名字
+version: 1.0.0
+minAppVersion: 26.12.1
+icon: kubai:clock
+output: badge
+
+--- shell
+chars=$(wc -m)
+(( chars < 200 )) || print "约 $(( (chars + 200) / 400 )) 分钟读完"
+```
+
+- **只能拿到文字，没有别的。** 它会看到每次选中的内容，包括密码，所以不能使用 `permissions`、`ask`、`timeout` 和 `secret` 选项，`$POP_DATA` 也会在每次运行后清空。其他选项必须有默认值，或写明 `optional`。
+- **运行时间很短。** 3 秒后，或动作栏关闭时，脚本就会被停止。动作栏不会等它。
+- **没有要说的就不要打印**，动作栏上也就不显示。脚本出错时同样不显示，可以用「测试」查看原因。
+- **第一行要短。** 超过 24 个字符时，末尾会显示为「…」。详细内容写在后面几行，点击时会一起复制。
+- 何时运行由 `when`、`match`、`editable` 和 `apps` 决定，与按钮相同，但只适用于文字。屏幕画笔识别出的文字不显示角标。
+- 动作栏最多显示两个，针对某一类文字的插件优先。
 
 ### 沙盒与权限
 
@@ -607,7 +644,7 @@ curl -sS -I -o /dev/null -m 10 -w 'HTTP %{http_code}' -- "$POP_TEXT"
 | `POP_OPTION_MODEL` | `option.model` 的值，其他选项以此类推 |
 | `POP_ASK` | 用户对 `ask` 的回答 |
 | `POP_OUTPUT_IMAGE` | 使用 `output: image` 时，把图片写到这个路径 |
-| `POP_DATA` | 一个长期保留的文件夹，删除插件时一并删除 |
+| `POP_DATA` | 一个长期保留的文件夹，删除插件时一并删除。使用 `output: badge` 时，每次运行后都会清空 |
 | `TMPDIR` | 一个运行结束就删除的文件夹 |
 | `POP_APP` | 来源 App 的名称 |
 | `POP_APP_ID` | 来源 App 的 Bundle ID |

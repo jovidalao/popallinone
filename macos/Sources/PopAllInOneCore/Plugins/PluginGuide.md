@@ -9,6 +9,7 @@ One plugin is one plain-text file ending in `.paio`: no build step, no archive, 
 - Add a new AI, reached in any way you can script, to every place where PopAllInOne lets you pick one
 - Run a shell, Python, AppleScript or JavaScript script in a sandbox. The script can ask the user's AI, open pages and say what it is doing
 - Show the result, replace the selection, copy it, hand it to AI, or open it as a picture
+- Show a short fact about the selection at the end of the bar, without a click
 - Have its own icon, its own settings, and a question to ask before it runs
 
 This guide is for PopAllInOne 1.3.0 and later.
@@ -226,7 +227,7 @@ name: Ask My Shortcut
 description: Hand the prompt to one of your shortcuts and show what it returns
 author: Your Name
 version: 1.0.0
-icon: app:com.apple.shortcuts
+icon: kubai:zap
 provides: ai
 option.shortcut: text "Name of the shortcut"
 permissions: full
@@ -388,6 +389,14 @@ To only send one prompt to the user's AI, use [`--- ai`](#ask-ai), or a script w
 
 ### Icons
 
+All buttons of the bar are line icons in one color. A plugin should look as if it had always been there:
+
+1. **Use `kubai:` whenever a name fits.** Show what the plugin does, not whose plugin it is: `kubai:languages` for a translator, `kubai:send` for sending text to another app.
+2. **Draw your own only if nothing fits**, for example when people know the service by its symbol. Reduce it to one simple shape of lines, on a 24 × 24 grid: `stroke-width="2"`, round caps and joins, `stroke="currentColor"`, `fill="none"`, everything between 2 and 22. No background, no letters, no second color.
+3. **Avoid `app:`, `symbol:` and letters.** The icon of an app is a colored tile that stands out from the rest of the bar, and is missing on a Mac without that app. SF Symbols and letters have other line widths.
+
+Check it at the size of the bar, about 17 points: if it is hard to make out, remove details. Users can pick another icon for any button in Settings > Action Bar.
+
 | Write | You get |
 | --- | --- |
 | `icon: kubai:search` | A built-in line icon, see below |
@@ -408,7 +417,7 @@ version: 1.0.0
 output: copy
 
 --- icon
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="M4 10v4h4l6 4V6l-6 4z"/>
   <path d="M18 9a4 4 0 0 1 0 6"/>
 </svg>
@@ -419,9 +428,9 @@ print -r -- "${(U)POP_TEXT}"
 
 Rules for the drawing:
 
-- At most 8 KB, one `<svg>` with a `viewBox`. A 24 × 24 grid with 1.5 to 2 wide lines matches the built-in icons.
+- At most 8 KB, one `<svg>` with a `viewBox`.
 - Shapes only: `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `g`, `title`. No text, pictures, gradients, `style`, scripts or links.
-- With `currentColor` or black, the icon takes the color of the bar in light and dark mode. With other colors, it is drawn as it is.
+- With `currentColor` or black, the icon takes the color of the bar in light and dark mode. With other colors, it is drawn as it is, which does not suit the bar.
 - When exporting from a design tool, choose presentation attributes instead of CSS and turn text into outlines.
 
 ### When the Button Appears
@@ -498,6 +507,7 @@ Values stay on this Mac. They are not part of the file, are not exported with it
 | `panel` | A panel that shows Markdown, filled while the script prints. The default for `ai` and `provides: ai` | Scripts, `ai` |
 | `replace` | Replaces the selection. If it changed in the meantime, a script's result is copied instead | Scripts, `ai` without `app` |
 | `copy` | Copies the result | Scripts |
+| `badge` | Runs by itself with every selection and shows its first line at the end of the bar, see [below](#show-something-on-the-bar) | Scripts |
 | `ai` | Sends the result to the user's AI. Print the complete prompt. Good for collecting something first, such as the text of a page | Scripts |
 | `image` | Opens the PNG or JPEG you wrote to `$POP_OUTPUT_IMAGE` as a screenshot card, up to 40 MB | Scripts |
 | `none` | Nothing | Scripts |
@@ -520,6 +530,33 @@ output: image
 width=$(sips -g pixelWidth "$POP_IMAGE_PATH" | awk '/pixelWidth/ { print $2 }')
 sips -s format png --resampleWidth $((width / 2)) "$POP_IMAGE_PATH" --out "$POP_OUTPUT_IMAGE" >/dev/null
 ```
+
+### Show Something on the Bar
+
+With `output: badge` a plugin has no button. Its script runs by itself whenever text is selected, and the first line it prints appears at the end of the bar, like the word count. A click copies everything it printed. This needs PopAllInOne 26.12.1 or later, so say so with `minAppVersion`.
+
+```paio
+paio 1
+id: reading-time
+name: Reading Time
+description: Show how long the selected text takes to read
+author: Your Name
+version: 1.0.0
+minAppVersion: 26.12.1
+icon: kubai:clock
+output: badge
+
+--- shell
+words=$(wc -w)
+(( words < 100 )) || print "$(( (words + 100) / 200 )) min read"
+```
+
+- **It gets the text and nothing else.** It sees every selection, passwords too, so `permissions`, `ask`, `timeout` and `secret` options are refused, and `$POP_DATA` is emptied after every run. Other options need a default value or `optional`.
+- **It is stopped** after 3 seconds, or as soon as the bar closes. The bar does not wait for it.
+- **Print nothing when there is nothing to say**, and nothing is shown. If the script fails, nothing is shown either; use Test to see why.
+- **Keep the first line short.** After 24 characters it ends in "…". Put details on the lines below, for the copy.
+- `when`, `match`, `editable` and `apps` decide when it runs, as for a button, but it works only with text. Text recognized with Screen Brush has no badges.
+- The bar has room for two. Plugins for a specific kind of text come first.
 
 ### Sandbox and Permissions
 
@@ -607,7 +644,7 @@ In a link, every value is percent-encoded. An option may also be the host name, 
 | `POP_OPTION_MODEL` | The value of `option.model`, and the same for every other option |
 | `POP_ASK` | The answer to `ask` |
 | `POP_OUTPUT_IMAGE` | Where to write a picture for `output: image` |
-| `POP_DATA` | A folder that is kept between runs and deleted with the plugin |
+| `POP_DATA` | A folder that is kept between runs and deleted with the plugin. With `output: badge` it is emptied after every run |
 | `TMPDIR` | A folder that is deleted after the run |
 | `POP_APP` | The name of the app the selection came from |
 | `POP_APP_ID` | Its bundle ID |

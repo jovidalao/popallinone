@@ -1,11 +1,26 @@
 # Changelog
 
-All notable changes to PopAllInOne. Versions follow [Semantic Versioning](https://semver.org/).
+All notable changes to PopAllInOne. After 1.3.0, a version is its year, its month and its number within that month: 26.12.1 is the first release of December 2026.
 
 ## Unreleased
 
 - Windows x64 and ARM64 preview with selection actions, Screen Brush, local OCR, redaction, translation, AI, notes, history, plugin review and opt-in local agents. Includes bilingual settings, a tray menu, first-run guide, installer and portable package.
 - The Mac app now lives in `macos/`, alongside `windows/`, `web/` and `Plugins/`. Both apps and the website use the same Swift plugin validator.
+
+## 26.12.1
+
+- **A tighter bar**: larger icons in smaller buttons. When nothing special fits the selection, seldom used actions such as Text Transform and Share stay in ••• instead of filling the free place. PopAllInOne Settings is in that menu too.
+- **You see that it worked**: light runs over the bar from the button you pressed, and a tick appears once the action is done. This also works for plugins and your own prompts.
+- **Your own icons**: in Settings › Action Bar, click any action to change its icon, folder and order, and the prompt or name where it has one. More than a thousand line icons to choose from, with search.
+- **Controls for reading aloud**: go back or forward by a sentence, pause, read again, drag to any place, choose a speed from 0.75× to 2× and pick a voice. The voice is remembered for each language.
+- **Plugins that tell you something without a click**: a plugin can show a short line at the end of the bar, like the word count. It gets the selected text and nothing else, and it can neither keep nor send it.
+- **Translate with Bob**: a new official plugin that sends the selected text or a screenshot to Bob 1.5 or later on your Mac.
+- **Plugin icons that match**: the official plugins now use line icons like the rest of the bar, and the plugin guide explains how to draw one.
+
+Fixed:
+
+- ••• and other menus of the bar did not open over a full-screen app while the Settings window was open.
+- Two copies of PopAllInOne could run at once and show two bars. A second copy now closes by itself and opens the Settings of the first.
 
 ## 1.3.0
 

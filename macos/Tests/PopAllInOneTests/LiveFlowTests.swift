@@ -245,7 +245,7 @@ final class LiveFlowTests: XCTestCase {
         try wait("the strip to go") { self.panel(where: { $0.frame.height < 80 }) == nil }
         coordinator.speak("Done.", near: CapturePayload(source: .mouseSelection, text: "", anchorRectOnScreen: CGRect(x: 500, y: 560, width: 80, height: 20), screenFrame: NSScreen.screens[0].frame))
         XCTAssertNotNil(panel(where: { $0.frame.height < 80 }))
-        try wait("the end of the text", seconds: 8) { self.panel(where: { $0.frame.height < 80 }) == nil && !player.isPlaying }
+        try wait("the end of the text and the moment after it", seconds: 12) { self.panel(where: { $0.frame.height < 80 }) == nil && !player.isPlaying }
     }
 
     /// The card's one entry leads to the editor; ↩ puts the annotated image on the card, Esc leaves everything as it was.

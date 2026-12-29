@@ -147,7 +147,7 @@ public final class NativeFloatingMenuHelper: NSObject {
             if let image = entry.image {
                 mi.image = image
             } else if let symbol = entry.symbol,
-               let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) {
+               let img = NSImage(systemSymbolName: symbol, accessibilityDescription: entry.title) ?? ActionIcon.parse(symbol).menuImage {
                 img.isTemplate = true
                 mi.image = img
             }
@@ -334,6 +334,7 @@ public enum CapsuleQuietOption: Equatable {
     case resetPlace
     /// Every app gets the place the user gave the bar here.
     case usePlaceEverywhere
+    case openSettings
 }
 
 public struct CapsuleActionBarView: View {
@@ -359,6 +360,8 @@ public struct CapsuleActionBarView: View {
     public let onTriggerNoteTarget: (NoteTargetConfig) -> Void
     public let onTriggerTextTransform: (TextTransformOperation) -> Void
     public let onCopyWordCountStats: (() -> Void)?
+    let badges: [PluginBadge]
+    let onCopyBadge: (PluginBadge) -> Void
     public let disableSourceAppTitle: String?
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
     /// Asked when the menu opens: the address is read after the capsule is up.
@@ -369,14 +372,15 @@ public struct CapsuleActionBarView: View {
     public let onMoved: ((CGRect) -> Void)?
     /// Asked when the menu opens: whose place the bar has here, nil for the usual one.
     public let placeKey: () -> String?
+    private let pulse: BarPulse
 
     /// Window-like corners instead of a pill: outer radius = button radius + inset, so both curves stay concentric.
     static let barInset: CGFloat = 3
     static let buttonRadius: CGFloat = 10
     /// One fixed size, icon-only buttons (names show as a hover tooltip; smart-slot buttons keep their label).
-    static let buttonHeight: CGFloat = 32
-    static let iconSize: CGFloat = 15
-    static let buttonHPadding: CGFloat = 9
+    static let buttonHeight: CGFloat = 30
+    static let iconSize: CGFloat = 17
+    static let buttonHPadding: CGFloat = 7
     static var buttonShape: RoundedRectangle { RoundedRectangle(cornerRadius: buttonRadius, style: .continuous) }
 
     public init(
@@ -406,8 +410,14 @@ public struct CapsuleActionBarView: View {
         sourceWebsite: @escaping () -> CapsuleKeyboardNavState.Website? = { nil },
         isMultilineText: Bool = true,
         onMoved: ((CGRect) -> Void)? = nil,
-        placeKey: @escaping () -> String? = { nil }
+        placeKey: @escaping () -> String? = { nil },
+        pulse: BarPulse? = nil,
+        badges: [PluginBadge] = [],
+        onCopyBadge: @escaping (PluginBadge) -> Void = { _ in }
     ) {
+        self.badges = badges
+        self.onCopyBadge = onCopyBadge
+        self.pulse = pulse ?? BarPulse()
         self.onMoved = onMoved
         self.placeKey = placeKey
         self.sourceWebsite = sourceWebsite
@@ -501,6 +511,7 @@ public struct CapsuleActionBarView: View {
                         isFocused: isFocused,
                         tooltip: L("Text Transform: case, script conversion, line joins & formatting", "文本变换：大小写、简繁、合并断行与排版")
                     ) {
+                        pulse.press(action.id)
                         presentTextTransformMenu()
                     }
 
@@ -521,12 +532,14 @@ public struct CapsuleActionBarView: View {
                 }
             }
 
-            // Keep ••• when nothing overflows too: pause / per-app quieting live there and must stay reachable.
-            if !overflowActions.isEmpty || (disableSourceAppTitle != nil && onDisableForSourceApp != nil) {
+            // Keep ••• when nothing overflows too: pause / per-app quieting / settings live there and must stay reachable.
+            if !overflowActions.isEmpty || onDisableForSourceApp != nil {
                 OverflowCapsuleButton(
                     appearance: appearance,
+                    pulse: pulse,
                     onMoved: onMoved,
                     onTap: {
+                        pulse.press(BarPulse.more)
                         var entries: [NativeFloatingMenuHelper.MenuEntry] = []
                         if let statsSummary, let onCopyWordCountStats {
                             entries.append(.init(title: statsSummary, symbol: "number") {
@@ -536,19 +549,18 @@ public struct CapsuleActionBarView: View {
                         }
                         let enabledNotes = noteTargets.filter(\.isEnabled)
                         for item in overflowActions {
-                            let sym: String?
-                            if case .sfSymbol(let s) = item.icon { sym = s } else { sym = nil }
+                            let sym = item.icon.registryKey, image = item.icon.menuImage
                             if item.category == .folder {
-                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym, image: image) {
                                     DispatchQueue.main.async { presentFolderMenu(item) }
                                 })
                             } else if item.category == .textTransformMenu {
-                                entries.append(.init(title: "\(item.title)…", symbol: sym) {
+                                entries.append(.init(title: "\(item.title)…", symbol: sym, image: image) {
                                     DispatchQueue.main.async { presentTextTransformMenu() }
                                 })
                             } else if item.category == .noteMenu && enabledNotes.count > 1 {
                                 let defaultName = activeNoteTargetName ?? enabledNotes.first?.displayName ?? L("Notes", "笔记")
-                                entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym) {
+                                entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym, image: image) {
                                     onTriggerAction(item)
                                 })
                                 for target in enabledNotes where target.displayName != defaultName {
@@ -557,7 +569,7 @@ public struct CapsuleActionBarView: View {
                                     })
                                 }
                             } else {
-                                entries.append(.init(title: item.title, symbol: sym, image: item.icon.menuImage) {
+                                entries.append(.init(title: item.title, symbol: sym, image: image) {
                                     onTriggerAction(item)
                                 })
                             }
@@ -592,33 +604,29 @@ public struct CapsuleActionBarView: View {
                                 onQuiet(.disableHere)
                             })
                         }
+                        if let onQuiet = onDisableForSourceApp {
+                            if !entries.isEmpty { entries.append(.separator) }
+                            entries.append(.init(title: L("PopAllInOne Settings…", "PopAllInOne 设置…"), symbol: "gearshape") {
+                                onQuiet(.openSettings)
+                            })
+                        }
                         NativeFloatingMenuHelper.shared.presentEntries(entries)
                     }
                 )
                 .popHoverTip(onMoved == nil ? L("More Actions", "更多动作") : L("More Actions · Drag to move the bar", "更多动作 · 按住可拖动位置"), appearance: appearance, above: tooltipPlacement == .top)
+                .pulses(BarPulse.more, in: pulse)
             }
 
             if let wordCountBadge, !wordCountBadge.isEmpty {
-                Rectangle()
-                    .fill(popForegroundColor(for: appearance).opacity(0.16))
-                    .frame(width: 0.7, height: CapsuleActionBarView.buttonHeight * 0.45)
-                    .padding(.horizontal, 2)
-
-                Button {
+                badge(BarPulse.count, wordCountBadge, name: L("Word Count: \(wordCountBadge)", "字数统计：\(wordCountBadge)"), help: L("Copy Detailed Word Count", "复制详细字数统计")) {
                     onCopyWordCountStats?()
-                } label: {
-                    Text(wordCountBadge)
-                        .font(.system(size: 12, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(popForegroundColor(for: appearance).opacity(0.64))
-                        .padding(.horizontal, 6)
-                        .frame(height: CapsuleActionBarView.buttonHeight)
-                        .contentShape(Self.buttonShape)
                 }
-                .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Self.buttonShape)))
-                .accessibilityLabel(L("Word Count: \(wordCountBadge)", "字数统计：\(wordCountBadge)"))
-                .accessibilityHint(L("Click to copy detailed word count report", "点击复制详细字数报告"))
-                .popHoverTip(L("Copy Detailed Word Count", "复制详细字数统计"), appearance: appearance, above: tooltipPlacement == .top)
+            }
+            // After everything else, because they come when the bar is already there: nothing in it moves.
+            ForEach(badges) { item in
+                badge(item.id, item.label, name: L("\(item.name): \(item.label)", "\(item.name)：\(item.label)"), help: L("\(item.name) · Click to Copy", "\(item.name) · 点击复制")) {
+                    onCopyBadge(item)
+                }
             }
         }
 
@@ -627,12 +635,44 @@ public struct CapsuleActionBarView: View {
                 barContent
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
+                    .overlay(BarPulseLayer(pulse: pulse, radius: Self.buttonRadius).allowsHitTesting(false))
+                    .coordinateSpace(.named(BarPulse.space))
             } else {
                 barContent
                     .padding(Self.barInset)
+                    .overlay(BarPulseLayer(pulse: pulse, radius: Self.buttonRadius + Self.barInset).allowsHitTesting(false))
+                    .coordinateSpace(.named(BarPulse.space))
                     .popNativeSurface(preset: appearance, shape: .roundedCard(Self.buttonRadius + Self.barInset), hoverAim: true)
             }
         }
+    }
+
+    /// Says something about the selection at the end of the bar. A click copies all of it, and the bar stays.
+    @ViewBuilder
+    private func badge(_ id: String, _ label: String, name: String, help: String, onCopy: @escaping () -> Void) -> some View {
+        Rectangle()
+            .fill(popForegroundColor(for: appearance).opacity(0.16))
+            .frame(width: 0.7, height: CapsuleActionBarView.buttonHeight * 0.45)
+            .padding(.horizontal, 2)
+
+        Button {
+            pulse.press(id)
+            pulse.play(staysOpen: true)
+            onCopy()
+        } label: {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(popForegroundColor(for: appearance).opacity(0.64))
+                .padding(.horizontal, 6)
+                .frame(height: CapsuleActionBarView.buttonHeight)
+                .contentShape(Self.buttonShape)
+        }
+        .buttonStyle(PopTactileButtonStyle(hoverShape: AnyShape(Self.buttonShape)))
+        .accessibilityLabel(name)
+        .accessibilityHint(help)
+        .popHoverTip(help, appearance: appearance, above: tooltipPlacement == .top)
+        .pulses(id, in: pulse)
     }
 
     private func plainButton(
@@ -647,9 +687,11 @@ public struct CapsuleActionBarView: View {
             appearance: appearance,
             keyHint: keyHint,
             isKeyboardFocused: isFocused,
+            pulse: pulse,
             onTap: onTap
         )
         .popHoverTip(tooltip, appearance: appearance, above: tooltipPlacement == .top)
+        .pulses(action.id, in: pulse)
     }
 
     @ViewBuilder
@@ -665,7 +707,7 @@ public struct CapsuleActionBarView: View {
                 onTriggerAction(action)
             }
         } else {
-            CapsuleActionButton(action: action, appearance: appearance, keyHint: keyHint, isKeyboardFocused: isFocused) {
+            CapsuleActionButton(action: action, appearance: appearance, keyHint: keyHint, isKeyboardFocused: isFocused, pulse: pulse) {
                 ChannelHoverMenu.shared.hide()
                 onTriggerAction(action)
             }
@@ -678,12 +720,15 @@ public struct CapsuleActionBarView: View {
             }
             .overlay {
                 ChannelHoverAnchor { anchor in
+                    pulse.press(action.id)
                     ChannelHoverMenu.shared.show(entries, from: anchor, appearance: appearance)
                 }
             }
             .accessibilityAction(named: L("Show More Options", "显示更多选项")) {
+                pulse.press(action.id)
                 NativeFloatingMenuHelper.shared.presentEntries(entries)
             }
+            .pulses(action.id, in: pulse)
         }
     }
 
@@ -716,10 +761,9 @@ public struct CapsuleActionBarView: View {
     }
 
     private func presentFolderMenu(_ folder: ActionDescriptor) {
+        pulse.press(folder.id)
         NativeFloatingMenuHelper.shared.presentEntries(folder.children.map { child in
-            let sym: String?
-            if case .sfSymbol(let s) = child.icon { sym = s } else { sym = nil }
-            return .init(title: child.title, symbol: sym, image: child.icon.menuImage) { onTriggerAction(child) }
+            .init(title: child.title, symbol: child.icon.registryKey, image: child.icon.menuImage) { onTriggerAction(child) }
         })
     }
 
@@ -753,6 +797,7 @@ func textTransformMenuEntries(isMultiline: Bool, onPick: @escaping (TextTransfor
 
 private struct OverflowCapsuleButton: View {
     let appearance: AppearancePreset
+    @ObservedObject var pulse: BarPulse
     var onMoved: ((CGRect) -> Void)?
     let onTap: () -> Void
     @State private var isHovered = false
@@ -761,6 +806,7 @@ private struct OverflowCapsuleButton: View {
         let fg = popForegroundColor(for: appearance)
         Button(action: onTap) {
             PopIconView("ellipsis", size: CapsuleActionBarView.iconSize, color: fg, bold: true)
+                .makesRoomForTick(BarPulse.more, in: pulse)
                 .frame(height: CapsuleActionBarView.buttonHeight)
                 .padding(.horizontal, CapsuleActionBarView.buttonHPadding)
                 .background(CapsuleActionBarView.buttonShape.fill(isHovered ? Color.primary.opacity(0.12) : Color.clear))
@@ -862,6 +908,7 @@ private struct CapsuleActionButton: View {
     let appearance: AppearancePreset
     let keyHint: String?
     let isKeyboardFocused: Bool
+    @ObservedObject var pulse: BarPulse
     let onTap: () -> Void
 
     @State private var isHovered = false
@@ -871,15 +918,18 @@ private struct CapsuleActionButton: View {
 
         Button(action: onTap) {
             HStack(spacing: 5) {
-                if let swatchHex = action.swatchColorHex, let nsColor = NSColor.fromHex(swatchHex) {
-                    Circle()
-                        .fill(Color(nsColor: nsColor))
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
-                } else {
-                    actionIconView(action: action, size: CapsuleActionBarView.iconSize, color: fg)
+                Group {
+                    if let swatchHex = action.swatchColorHex, let nsColor = NSColor.fromHex(swatchHex) {
+                        Circle()
+                            .fill(Color(nsColor: nsColor))
+                            .frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
+                    } else {
+                        actionIconView(action: action, size: CapsuleActionBarView.iconSize, color: fg)
+                    }
                 }
+                .makesRoomForTick(action.id, in: pulse)
 
                 if action.isContextualSpecial || action.category == .aiMenu {
                     Text(action.title)
@@ -932,12 +982,9 @@ private struct CapsuleActionButton: View {
 
 @ViewBuilder
 private func actionIconView(action: ActionDescriptor, size: CGFloat, color: Color) -> some View {
-    switch action.icon {
-    case .sfSymbol(let sym):
-        let key = action.id.hasPrefix("builtin.") || action.id.hasPrefix("special.") ? action.id : sym
+    switch action.drawnIcon {
+    case .sfSymbol(let key), .kubai(let key):
         PopIconView(key, size: size, color: color, bold: true)
-    case .kubai(let kubaiName):
-        PopIconView(kubaiName, size: size, color: color, bold: true)
     case .textBadge(let text):
         Text(text)
             .font(.system(size: size - 1, weight: .bold, design: .rounded))
@@ -971,6 +1018,7 @@ public struct SelectionAndOCRPopupView: View {
     public let onDisableForSourceApp: ((CapsuleQuietOption) -> Void)?
     /// The user dragged the bar; called with its window's frame from before.
     public let onMoved: ((CGRect) -> Void)?
+    let onCopyBadge: (PluginBadge) -> Void
     public let onClose: () -> Void
 
     @State private var editableOCRText: String
@@ -1002,8 +1050,10 @@ public struct SelectionAndOCRPopupView: View {
         onCopyWordCountStats: @escaping () -> Void,
         onDisableForSourceApp: ((CapsuleQuietOption) -> Void)? = nil,
         onMoved: ((CGRect) -> Void)? = nil,
+        onCopyBadge: @escaping (PluginBadge) -> Void = { _ in },
         onClose: @escaping () -> Void = {}
     ) {
+        self.onCopyBadge = onCopyBadge
         self.onMoved = onMoved
         self.onClose = onClose
         self.payload = payload
@@ -1050,7 +1100,10 @@ public struct SelectionAndOCRPopupView: View {
                         results: keyboardNavState.filteredActions,
                         highlighted: keyboardNavState.filterIndex,
                         settings: settings,
-                        onPick: onTriggerAction
+                        onPick: {
+                            keyboardNavState.pulse.press(BarPulse.more)
+                            onTriggerAction($0)
+                        }
                     )
                 } else {
                     Text(L("1–9 Direct · ←→ Navigate · Type letters or / to search all actions", "1–9 直达 · ←→ 选择 · 输入字母、拼音或 / 搜索全部动作"))
@@ -1065,6 +1118,7 @@ public struct SelectionAndOCRPopupView: View {
         .padding(BarPlacement.margin)
         .environment(\.locale, settings.effectiveLocale)
         .onChange(of: keyboardNavState.allActions) { onRequestPanelResize() }
+        .onChange(of: keyboardNavState.badges) { onRequestPanelResize() }
     }
 
     private func actionBar(embedded: Bool) -> some View {
@@ -1095,7 +1149,10 @@ public struct SelectionAndOCRPopupView: View {
             sourceWebsite: { [keyboardNavState] in keyboardNavState.sourceWebsite },
             isMultilineText: (payload.text ?? "").contains("\n"),
             onMoved: isSelection ? onMoved : nil,
-            placeKey: { [keyboardNavState, settings] in settings.barPlacement(for: keyboardNavState.places).key }
+            placeKey: { [keyboardNavState, settings] in settings.barPlacement(for: keyboardNavState.places).key },
+            pulse: keyboardNavState.pulse,
+            badges: embedded ? [] : keyboardNavState.badges,
+            onCopyBadge: onCopyBadge
         )
     }
 
@@ -1280,8 +1337,33 @@ private struct ActionFilterListView: View {
     }
 }
 
+/// What a plugin with `output: badge` says about the selection.
+public struct PluginBadge: Identifiable, Equatable {
+    static let maxLength = 24
+
+    /// The action ID of the plugin.
+    public let id: String
+    let name: String
+    let output: String
+    /// The first line; the bar has room for a few words.
+    let label: String
+
+    /// Nil when the plugin has nothing to say.
+    init?(_ plugin: PluginDefinition, output: String) {
+        let output = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let line = output.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces), !line.isEmpty else { return nil }
+        (id, name, self.output) = (plugin.actionID, plugin.name, output)
+        label = line.count > Self.maxLength ? line.prefix(Self.maxLength - 1) + "…" : line
+    }
+
+    /// How much longer it makes the bar.
+    var width: CGFloat { (label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 22 }
+}
+
 @MainActor
 public final class CapsuleKeyboardNavState: ObservableObject {
+    /// Published: a plugin's script says it after the capsule is already on screen.
+    @Published var badges: [PluginBadge] = []
     public static let maxFilterResults = 8
 
     @Published public var highlightedIndex: Int?
@@ -1302,6 +1384,9 @@ public final class CapsuleKeyboardNavState: ObservableObject {
     public var sourceApp: String?
     /// Where the selection is, for the place of the bar: the website before its browser.
     var places: [String] { [sourceWebsite.map { AppRule.websitePrefix + $0.host }, sourceApp].compactMap { $0 } }
+
+    /// Answers to the buttons of this bar.
+    let pulse = BarPulse()
 
     public init(highlightedIndex: Int? = nil) {
         self.highlightedIndex = highlightedIndex

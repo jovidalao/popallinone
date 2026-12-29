@@ -36,6 +36,8 @@ public final class AppCoordinator: ObservableObject {
     // Floating Windows
     private var selectionPanel: FloatingTransientPanel?
     private var reusableCapsulePanel: FloatingTransientPanel?
+    /// The bar that was closed by one of its buttons last, and what it was for: it tells how that went (`succeed`).
+    private var pressedBar: (payload: UUID, pulse: BarPulse)?
     private var lookupPanel: FloatingTransientPanel?
     private var topImagePanel: FloatingPersistentPanel?
     private var searchPanel: FloatingTransientPanel?
@@ -68,6 +70,8 @@ public final class AppCoordinator: ObservableObject {
     private var activeExtractionTask: Task<Void, Never>?
     private var activeSmartAnalysisTask: Task<Void, Never>?
     private var activeAIRecognitionTask: Task<Void, Never>?
+    /// Plugins that write at the end of the bar. They end with it.
+    private var badgeRuns: [Task<Void, Never>] = []
     private let extractionEpochBox = AtomicEpochBox()
     private var presentationEpoch: UInt64 = 0
     private var ocrExtractGenerationID: UInt64 = 0
@@ -78,7 +82,7 @@ public final class AppCoordinator: ObservableObject {
     private var currentSmartAnalysis: SmartContentAnalysis = SmartContentAnalysis()
     private var currentPrecomputedStatistics: TextStatistics?
     private var currentPrimaryActions: [ActionDescriptor] = []
-    private var capsuleKeyNavState = CapsuleKeyboardNavState()
+    private(set) var capsuleKeyNavState = CapsuleKeyboardNavState()
     private var freeSides: [String: Bool] = [:]
     /// The last bar's window, a good guess for the next one's.
     private var barSize = CGSize(width: 320, height: 58)
@@ -1061,22 +1065,22 @@ public final class AppCoordinator: ObservableObject {
             },
             onTriggerAIRoute: { [weak self] route in
                 guard let self, let active = self.currentTransientPayload else { return }
-                self.dismissSelectionPanel()
+                self.closeBar(pressedFor: active)
                 self.sendToAI(route, about: active)
             },
             onTriggerSearchEngine: { [weak self] engine in
                 guard let self, let active = self.currentTransientPayload else { return }
-                self.dismissSelectionPanel()
+                self.closeBar(pressedFor: active)
                 self.executeSearch(with: engine, on: active)
             },
             onTriggerNoteTarget: { [weak self] target in
                 guard let self, let active = self.currentTransientPayload else { return }
-                self.dismissSelectionPanel()
+                self.closeBar(pressedFor: active)
                 self.executeSaveToNote(target: target, on: active)
             },
             onTriggerTextTransform: { [weak self] op in
                 guard let self, let active = self.currentTransientPayload else { return }
-                self.dismissSelectionPanel()
+                self.closeBar(pressedFor: active)
                 self.executeTextTransform(op, on: active)
             },
             onCopyWordCountStats: { [weak self] in
@@ -1105,7 +1109,11 @@ public final class AppCoordinator: ObservableObject {
                     self.changeBarPlace(option, panel: panel, anchor: payload.anchorRectOnScreen, visible: visible, place: place)
                     return
                 }
-                self.dismissSelectionPanel()
+                self.closeBar(pressedFor: self.currentTransientPayload ?? payload)
+                if option == .openSettings {
+                    SettingsWindowController.shared.open()
+                    return
+                }
                 let summon = self.settings.shortcutDisplay(for: .keyboardSummon)
                 if option == .pause15Minutes {
                     self.settings.pauseSelection(minutes: 15)
@@ -1147,6 +1155,12 @@ public final class AppCoordinator: ObservableObject {
                 guard let self, let panel, self.presentationEpoch == ownEpoch else { return }
                 self.keepDraggedBar(panel, from: start, payload: payload, visible: visible, place: place)
             },
+            onCopyBadge: { badge in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(badge.output, forType: .string)
+                let shown = badge.output.count > 120 ? badge.output.prefix(120) + "…" : badge.output
+                ToastHUDController.shared.show(message: L("Copied: \(shown)", "已复制：\(shown)"))
+            },
             onClose: { [weak self] in
                 guard let self, self.presentationEpoch == ownEpoch else { return }
                 self.dismissSelectionPanel()
@@ -1187,6 +1201,36 @@ public final class AppCoordinator: ObservableObject {
         self.selectionPanel = panel
         if isSelection { keepBarClear(panel, payload: payload, visible: visible, place: place, watch: watch) }
         startAIRecognition(payload: payload, analysis: analysis, shown: matchingActions)
+        runBadges(for: payload, analysis: analysis, on: panel, visible: visible)
+    }
+
+    // MARK: - Badges of Plugins
+
+    /// The plugins that say something about this selection by themselves. Two at most, so the bar stays short; one made for
+    /// this kind of text comes before one for any text.
+    func badgePlugins(for payload: CapturePayload, analysis: SmartContentAnalysis) -> [PluginDefinition] {
+        // The bar of a recognised text is in a card, which has no room for them.
+        guard payload.primaryKind == .text, payload.source != .brushOCR else { return [] }
+        let fitting = pluginStore.plugins.filter {
+            $0.outputHandling == .badge && !settings.disabledActionIDs.contains($0.actionID) && (payload.isEditable || !$0.requiresEditable)
+                && $0.belongs(inApp: payload.sourceBundleID) && $0.matches(payload.text, analysis: analysis)
+        }
+        return Array((fitting.filter(\.isContentSpecific) + fitting.filter { !$0.isContentSpecific }).prefix(2))
+    }
+
+    /// The bar never waits for them, and one that fails says nothing: the user did not ask. Its test in Settings shows why.
+    private func runBadges(for payload: CapturePayload, analysis: SmartContentAnalysis, on panel: NSPanel, visible: CGRect) {
+        let chosen = badgePlugins(for: payload, analysis: analysis), state = capsuleKeyNavState
+        badgeRuns = chosen.map { plugin in
+            let inputs = pluginStore.inputs(for: plugin)
+            return Task { [weak self, weak panel] in
+                guard let output = try? await PluginRunner.run(plugin, payload: payload, inputs: inputs), !Task.isCancelled,
+                      let self, let panel, let badge = PluginBadge(plugin, output: output.text) else { return }
+                // At the edge of the screen the bar has to move to make room, which it never does under the pointer.
+                guard panel.frame.maxX + badge.width <= visible.maxX || !self.isBarInUse(panel) else { return }
+                state.badges = chosen.compactMap { one in one.id == plugin.id ? badge : state.badges.first { $0.id == one.actionID } }
+            }
+        }
     }
 
     // MARK: - Place of the Bar
@@ -1394,6 +1438,7 @@ public final class AppCoordinator: ObservableObject {
             nav.filterIndex = max(0, nav.filterIndex - 1)
         case 36, 76: // Return
             if results.indices.contains(nav.filterIndex) {
+                nav.pulse.press(BarPulse.more)
                 executeAction(results[nav.filterIndex], on: payload, isFromPersistentImageCard: false)
             }
         default:
@@ -1700,19 +1745,46 @@ public final class AppCoordinator: ObservableObject {
         recentCaptures.setActiveTopCardImageURLs(urls)
     }
 
-    public func dismissSelectionPanel() {
+    public func dismissSelectionPanel() { dismissSelectionPanel(after: 0) }
+
+    private func dismissSelectionPanel(after delay: Double) {
         barWatch?.cancel()
         barSlide.cancel()
         activeAIRecognitionTask?.cancel()
         activeAIRecognitionTask = nil
+        badgeRuns.forEach { $0.cancel() }
+        badgeRuns = []
         removeCapsuleKeyboardMonitor()
         lookupPanel?.orderOut(nil)
         lookupPanel = nil
-        selectionPanel?.orderOutReleasingContent()
+        selectionPanel?.orderOutReleasingContent(after: delay)
         selectionPanel = nil
         currentTransientPayload = nil
         currentPrecomputedStatistics = nil
         currentPrimaryActions.removeAll()
+    }
+
+    // MARK: - Answer to a Click
+
+    /// Closes the bar because one of its buttons was pressed. It is gone at once for everybody else, as always, but its
+    /// picture shows which button that was.
+    private func closeBar(pressedFor payload: CapturePayload) {
+        guard selectionPanel != nil, currentTransientPayload?.id == payload.id else { return dismissSelectionPanel() }
+        pressedBar = (payload.id, capsuleKeyNavState.pulse)
+        capsuleKeyNavState.pulse.play()
+        dismissSelectionPanel(after: BarPulse.glance)
+    }
+
+    /// Something was begun that ends in `succeed` or in an error: the bar stays a moment longer for the answer.
+    private func awaitSuccess(of payload: CapturePayload) {
+        if let pressedBar, pressedBar.payload == payload.id { pressedBar.pulse.wait() }
+    }
+
+    /// Says that an action went well: with a tick on the button that was pressed while the bar can still be seen, else with
+    /// a message. `tellsMore`: the message holds what a tick cannot say, such as the result, and is shown in any case.
+    private func succeed(_ payload: CapturePayload, _ message: String?, symbol: String = "checkmark.circle.fill", duration: TimeInterval = 2.4, tellsMore: Bool = false) {
+        let isTicked = pressedBar?.payload == payload.id && pressedBar?.pulse.tick() == true
+        if let message, tellsMore || !isTicked { ToastHUDController.shared.show(message: message, symbol: symbol, duration: duration) }
     }
 
     public func dismissStreamingPanel() {
@@ -1758,7 +1830,7 @@ public final class AppCoordinator: ObservableObject {
                 supportedKinds: Set(prompt.supportedKinds)
             ))
         }
-        for plugin in pluginStore.plugins {
+        for plugin in pluginStore.plugins where plugin.outputHandling != .badge { // it has no button
             list.append(plugin.toActionDescriptor())
         }
         for folder in s.actionFolders {
@@ -1770,6 +1842,9 @@ public final class AppCoordinator: ObservableObject {
                 supportedKinds: [.text, .image],
                 hasSubmenu: true
             ))
+        }
+        if !s.actionIcons.isEmpty {
+            for i in list.indices { if let icon = s.actionIcons[list[i].id] { list[i].icon = ActionIcon.parse(icon) } }
         }
         return sortActionsByUserOrder(list, using: s)
     }
@@ -2188,8 +2263,10 @@ public final class AppCoordinator: ObservableObject {
 
         // Nothing clearly matched: the slot simply holds the user's next action, so the bar looks the same every time.
         // (Usage habits and AI guesses no longer fill it; the AI button already names its content-picked operation.)
+        // When that next action is a seldom needed one, the slot stays empty instead of moving on to an even rarer one.
         if smartSlotAction == nil,
-           let nextInUserOrder = primaryEligible.dropFirst(stableCoreCount).first(where: { !placedIDs.contains($0.id) }) {
+           let nextInUserOrder = primaryEligible.dropFirst(stableCoreCount).first(where: { !placedIDs.contains($0.id) }),
+           payload.primaryKind != .text || !ActionDescriptor.neverFillsSmartSlot.contains(nextInUserOrder.id) {
             smartSlotAction = nextInUserOrder
             placedIDs.insert(nextInUserOrder.id)
         }
@@ -2212,17 +2289,19 @@ public final class AppCoordinator: ObservableObject {
             orderedResult.append(action)
             placedIDs.insert(action.id)
         }
+        let slotIsEmpty = smartSlotAction == nil && orderedResult.count > stableCoreActions.count
+        if slotIsEmpty { orderedResult[stableCoreActions.count].startsOverflow = true }
         if let aiAction {
             // Last visible button: after everything when it all fits, else right before what folds into •••.
             let fitsWithoutOverflow = orderedResult.count + 1 <= s.maxPrimaryActions
             let lastVisibleIndex = max(0, s.maxPrimaryActions - 2) // `primarySplit` shows maxPrimary − 1 before •••
-            orderedResult.insert(aiAction, at: fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
+            orderedResult.insert(aiAction, at: slotIsEmpty ? stableCoreActions.count : fitsWithoutOverflow ? orderedResult.count : min(lastVisibleIndex, orderedResult.count))
         }
 
         // The AI button names what it will do. Carried in `children` so the click (mouse or number key) runs exactly what the label says.
         if let suggested = aiMenu.suggested, let i = orderedResult.firstIndex(where: { $0.id == "builtin.ask_ai" }) {
             orderedResult[i].title = suggested.title
-            orderedResult[i].icon = suggested.icon
+            if s.actionIcons["builtin.ask_ai"] == nil { orderedResult[i].icon = suggested.icon }
             orderedResult[i].children = [suggested]
         }
         return orderedResult
@@ -2529,10 +2608,11 @@ public final class AppCoordinator: ObservableObject {
 
     public func executeAction(_ action: ActionDescriptor, on payload: CapturePayload, isFromPersistentImageCard: Bool) {
         settings.recordLocalActionUsage(actionID: action.id, sourceBundleID: payload.sourceBundleID)
+        if !isFromPersistentImageCard { capsuleKeyNavState.pulse.press(action.id) }
 
         // Color converter and native share sheet pop menus/sheets before dismissing panel cleanly
         if action.id == "special.color", let color = currentSmartAnalysis.color {
-            presentColorFormatMenu(color: color)
+            presentColorFormatMenu(color: color, of: payload)
             return
         }
         if action.id == "builtin.share" {
@@ -2541,7 +2621,7 @@ public final class AppCoordinator: ObservableObject {
         }
         if action.category == .textTransformMenu, let text = payload.text {
             NativeFloatingMenuHelper.shared.presentEntries(textTransformMenuEntries(isMultiline: text.contains("\n")) { [weak self] op in
-                if !isFromPersistentImageCard { self?.dismissSelectionPanel() }
+                if !isFromPersistentImageCard { self?.closeBar(pressedFor: payload) }
                 self?.executeTextTransform(op, on: payload)
             })
             return
@@ -2556,7 +2636,7 @@ public final class AppCoordinator: ObservableObject {
         }
 
         if !isFromPersistentImageCard {
-            dismissSelectionPanel()
+            closeBar(pressedFor: payload)
         }
 
         switch action.id {
@@ -2607,7 +2687,7 @@ public final class AppCoordinator: ObservableObject {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.setString(output, forType: .string)
-                ToastHUDController.shared.show(message: L("Copied converted time: \(output)", "已复制转换时间：\(output)"), symbol: "clock.fill")
+                succeed(payload, L("Copied converted time: \(output)", "已复制转换时间：\(output)"), symbol: "clock.fill", tellsMore: true)
             }
             return
 
@@ -2654,7 +2734,7 @@ public final class AppCoordinator: ObservableObject {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.setString(cronDesc, forType: .string)
-                ToastHUDController.shared.show(message: L("Copied Cron schedule: \(cronDesc)", "已复制 Cron 周期说明：\(cronDesc)"), symbol: "clock.fill")
+                succeed(payload, L("Copied Cron schedule: \(cronDesc)", "已复制 Cron 周期说明：\(cronDesc)"), symbol: "clock.fill", tellsMore: true)
             }
             return
 
@@ -2663,7 +2743,7 @@ public final class AppCoordinator: ObservableObject {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.setString(cleanCmd, forType: .string)
-                ToastHUDController.shared.show(message: L("Copied command without prompt: \(cleanCmd.prefix(40))", "已去提示符复制命令：\(cleanCmd.prefix(40))"), symbol: "terminal.fill")
+                succeed(payload, L("Copied command without prompt: \(cleanCmd.prefix(40))", "已去提示符复制命令：\(cleanCmd.prefix(40))"), symbol: "terminal.fill", tellsMore: true)
             }
             return
 
@@ -2672,7 +2752,7 @@ public final class AppCoordinator: ObservableObject {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(joined, forType: .string)
-            ToastHUDController.shared.show(message: L("Copied with line breaks joined (use Copy for raw lines)", "已合并断行并复制（原文仍可用「复制」）"), symbol: "text.justify.leading")
+            succeed(payload, L("Copied with line breaks joined (use Copy for raw lines)", "已合并断行并复制（原文仍可用「复制」）"), symbol: "text.justify.leading", tellsMore: true)
             return
 
         case "special.toggle_identifier_case":
@@ -2696,7 +2776,7 @@ public final class AppCoordinator: ObservableObject {
                 } else {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(qr, forType: .string)
-                    ToastHUDController.shared.show(message: L("Copied QR code text: \(qr.prefix(36))", "已复制二维码内容：\(qr.prefix(36))"))
+                    succeed(payload, L("Copied QR code text: \(qr.prefix(36))", "已复制二维码内容：\(qr.prefix(36))"), tellsMore: true)
                 }
             }
             return
@@ -2704,37 +2784,39 @@ public final class AppCoordinator: ObservableObject {
         case "builtin.copy":
             if let text = payload.text {
                 if !NSEvent.modifierFlags.contains(.option), let token = formattedCopySource(of: payload) {
+                    awaitSuccess(of: payload)
                     Task { @MainActor in
                         let isFormatted = await AXService.shared.copyKeepingFormat(text, from: token)
-                        ToastHUDController.shared.show(message: isFormatted == true ? L("Copied with formatting", "已复制（保留格式）") : L("Copied text", "已复制文本"))
+                        succeed(payload, isFormatted == true ? L("Copied with formatting", "已复制（保留格式）") : L("Copied text", "已复制文本"))
                     }
                 } else {
-                    copyPlain(text)
+                    copyPlain(text, of: payload)
                 }
             }
             return
 
         case "builtin.copy_plain":
-            copyPlain(payload.text ?? "")
+            copyPlain(payload.text ?? "", of: payload)
             return
 
         case "builtin.copy_quote":
             guard let text = payload.text, !text.isEmpty else { return }
             let plain = NSEvent.modifierFlags.contains(.option)
-            dismissSelectionPanel()
+            awaitSuccess(of: payload)
             Task { @MainActor in
                 let source = await AXService.shared.sourceReference(for: payload.originToken)
                 let quote = plain ? QuoteFormatter.plain(text, source: source) : QuoteFormatter.markdown(text, source: source)
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.setString(quote, forType: .string)
-                ToastHUDController.shared.show(
-                    message: source == nil
+                succeed(
+                    payload,
+                    source == nil
                         ? L("No source URL found; copied quoted text only", "未找到可靠来源，已只复制引用正文")
                         : (plain
                             ? L("Copied plain-text quote with source", "已复制带来源的纯文本引用")
                             : L("Copied Markdown quote (⌥-click for plain text)", "已复制 Markdown 引用（⌥ 点击为纯文本）")),
-                    symbol: "quote.opening"
+                    symbol: "quote.opening", tellsMore: true
                 )
             }
             return
@@ -2747,10 +2829,13 @@ public final class AppCoordinator: ObservableObject {
                     ToastHUDController.shared.show(message: L("Copy failed; original text was not deleted", "复制失败，未删除原文"), symbol: "exclamationmark.circle")
                     return
                 }
+                awaitSuccess(of: payload)
                 Task { @MainActor in
                     let outcome = await AXService.shared.safelyDeleteOriginalSelectionForCut(token: payload.originToken)
                     if case .failedPreservingClipboard(let reason) = outcome {
                         ToastHUDController.shared.show(message: reason, symbol: "exclamationmark.circle")
+                    } else {
+                        succeed(payload, nil) // no message: the text has visibly changed
                     }
                 }
             }
@@ -2758,10 +2843,13 @@ public final class AppCoordinator: ObservableObject {
 
         case "builtin.paste":
             if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                awaitSuccess(of: payload)
                 Task { @MainActor in
                     let res = await AXService.shared.safelyReplaceOriginalSelection(token: payload.originToken, with: clip)
                     if case .copiedBecauseContextChanged(let msg) = res {
                         ToastHUDController.shared.show(message: msg, symbol: "exclamationmark.circle")
+                    } else {
+                        succeed(payload, nil)
                     }
                 }
             }
@@ -2772,7 +2860,7 @@ public final class AppCoordinator: ObservableObject {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.writeObjects([img])
-                ToastHUDController.shared.show(message: L("Copied image to clipboard", "图片已复制到剪贴板"))
+                succeed(payload, L("Copied image to clipboard", "图片已复制到剪贴板"))
             }
             return
 
@@ -2938,11 +3026,11 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func copyPlain(_ text: String) {
+    private func copyPlain(_ text: String, of payload: CapturePayload) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        ToastHUDController.shared.show(message: L("Copied text", "已复制文本"))
+        succeed(payload, L("Copied text", "已复制文本"))
     }
 
     /// The selection a real ⌘C can still copy from its app with formatting; nil for recognised text, history, and apps where the
@@ -2978,7 +3066,7 @@ public final class AppCoordinator: ObservableObject {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(converted, forType: .string)
-            ToastHUDController.shared.show(message: L("Copied: \(converted)", "已复制：\(converted)"), symbol: "ruler")
+            succeed(payload, L("Copied: \(converted)", "已复制：\(converted)"), symbol: "ruler", tellsMore: true)
         }
     }
 
@@ -3072,6 +3160,7 @@ public final class AppCoordinator: ObservableObject {
         }
         settings.recordLocalActionUsage(actionID: "builtin.save_to_note", sourceBundleID: payload.sourceBundleID)
         let includeMeta = settings.includeSourceMetadataInNotes
+        awaitSuccess(of: payload)
         Task { @MainActor in
             do {
                 let msg: String
@@ -3091,7 +3180,7 @@ public final class AppCoordinator: ObservableObject {
                     let source = includeMeta ? await AXService.shared.sourceReference(for: payload.originToken) : nil
                     msg = try await NoteIntegrationService.save(payload: payload, to: target, includeSourceMetadata: includeMeta, source: source)
                 }
-                ToastHUDController.shared.show(message: msg, symbol: "checkmark.circle.fill", duration: 2.8)
+                succeed(payload, msg, duration: 2.8, tellsMore: true)
             } catch {
                 self.showNoteSaveError(error)
             }
@@ -3100,6 +3189,7 @@ public final class AppCoordinator: ObservableObject {
 
     private func executeTextTransform(_ op: TextTransformOperation, on payload: CapturePayload) {
         guard let raw = payload.text else { return }
+        awaitSuccess(of: payload)
         Task { @MainActor in
             // Sorting, regex and Pangu passes over a long log can take a while: keep them off the main thread.
             let transformed = await Task.detached(priority: .userInitiated) { TextTransformations.apply(op, to: raw) }.value
@@ -3118,11 +3208,12 @@ public final class AppCoordinator: ObservableObject {
 
     private func applyTransformedOrCopy(_ output: String, on payload: CapturePayload, toastPrefix: String) {
         if payload.isEditable, let token = payload.originToken {
+            awaitSuccess(of: payload)
             Task { @MainActor in
                 let outcome = await AXService.shared.safelyReplaceOriginalSelection(token: token, with: output)
                 switch outcome {
                 case .replacedInPlace:
-                    ToastHUDController.shared.show(message: L("Replaced in place (\(toastPrefix))", "已原地替换（\(toastPrefix)）"))
+                    succeed(payload, L("Replaced in place (\(toastPrefix))", "已原地替换（\(toastPrefix)）"))
                 case .copiedBecauseContextChanged(let msg):
                     ToastHUDController.shared.show(message: msg, symbol: "shield.lefthalf.filled")
                 }
@@ -3132,11 +3223,11 @@ public final class AppCoordinator: ObservableObject {
             pb.clearContents()
             pb.setString(output, forType: .string)
             let preview = output.count > 36 ? String(output.prefix(36)) + "…" : output
-            ToastHUDController.shared.show(message: L("Copied \(toastPrefix): \(preview)", "已复制 \(toastPrefix)：\(preview)"))
+            succeed(payload, L("Copied \(toastPrefix): \(preview)", "已复制 \(toastPrefix)：\(preview)"), tellsMore: true)
         }
     }
 
-    private func showDictionaryOverlay(_ word: String, near anchor: CGRect) {
+    func showDictionaryOverlay(_ word: String, near anchor: CGRect) {
         // AppKit closes the overlay when its host is ordered out. Keep a click-through
         // host at the selection after the action bar and its keyboard monitor are gone.
         let font = NSFont.systemFont(ofSize: 14)
@@ -3196,13 +3287,13 @@ public final class AppCoordinator: ObservableObject {
         Task { await brushController.rerunLastOCRRegion() }
     }
 
-    private func presentColorFormatMenu(color: DetectedColorValue) {
+    private func presentColorFormatMenu(color: DetectedColorValue, of payload: CapturePayload) {
         let copyVal: (String, String) -> Void = { [weak self] label, value in
-            self?.dismissSelectionPanel()
+            self?.closeBar(pressedFor: payload)
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(value, forType: .string)
-            ToastHUDController.shared.show(message: L("Copied \(label): \(value)", "已复制 \(label)：\(value)"), symbol: "paintpalette.fill")
+            self?.succeed(payload, L("Copied \(label): \(value)", "已复制 \(label)：\(value)"), symbol: "paintpalette.fill", tellsMore: true)
         }
         NativeFloatingMenuHelper.shared.presentEntries([
             .init(title: L("Copy HEX", "复制 HEX"), subtitle: color.hexString, symbol: "number") { copyVal("HEX", color.hexString) },
@@ -3562,6 +3653,7 @@ public final class AppCoordinator: ObservableObject {
             return
         }
         endScript(plugin.id)
+        awaitSuccess(of: payload)
         scriptRuns[plugin.id] = (vm, nil)
         var output = PluginRunner.Output()
         vm.runnerClosure = { _, onChunk in output = try await PluginRunner.run(plugin, payload: payload, inputs: inputs, host: host, onChunk: onChunk) }
@@ -3579,7 +3671,7 @@ public final class AppCoordinator: ObservableObject {
         }
         vm.startInitialPrompt("")
         // Most scripts are done by then, and nothing flashes up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak vm] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + BarPulse.patience) { [weak self, weak vm] in
             guard let self, let vm, vm.isStreaming, self.scriptRuns[plugin.id]?.vm === vm else { return }
             self.showScriptStrip(vm, pluginID: plugin.id)
         }
@@ -3712,23 +3804,23 @@ public final class AppCoordinator: ObservableObject {
     private func handlePluginOutput(_ result: PluginRunner.Output, of plugin: PluginDefinition, payload: CapturePayload) async {
         let output = result.text, pluginName = plugin.name
         switch plugin.outputHandling {
-        case .none, .terminal:
-            ToastHUDController.shared.show(message: L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成"))
+        case .none, .terminal, .badge: // a badge has no button that could lead here
+            succeed(payload, L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成"))
         case .copy:
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(output, forType: .string)
-            ToastHUDController.shared.show(message: L("\"\(pluginName)\" output copied to clipboard", "「\(pluginName)」输出已复制到剪贴板"))
+            succeed(payload, L("\"\(pluginName)\" output copied to clipboard", "「\(pluginName)」输出已复制到剪贴板"))
         case .replace:
             let outcome = await AXService.shared.safelyReplaceOriginalSelection(token: payload.originToken, with: output)
             if case .copiedBecauseContextChanged(let reason) = outcome {
                 ToastHUDController.shared.show(message: reason, symbol: "shield.lefthalf.filled")
             } else {
-                ToastHUDController.shared.show(message: L("Replaced original text", "已替换原文"))
+                succeed(payload, L("Replaced original text", "已替换原文"))
             }
         case .toast:
             let msg = output.isEmpty ? L("\"\(pluginName)\" finished", "「\(pluginName)」执行完成") : String(output.prefix(120))
-            ToastHUDController.shared.show(message: msg)
+            succeed(payload, msg, tellsMore: !output.isEmpty)
         case .panel:
             presentStaticResultInStreamingPanel(title: pluginName, text: output, payload: payload)
         case .ai:
@@ -4063,10 +4155,10 @@ public final class AppCoordinator: ObservableObject {
 
     // MARK: - Reading Aloud
 
-    /// Reads `text` and keeps a small strip with pause, speed and stop up while it does. The same text again stops it.
+    /// Reads `text` and keeps a small strip with the controls up while it does. The same text again stops it.
     public func speak(_ text: String, near payload: CapturePayload) {
         let player = TTSServicePlayer.shared
-        player.speak(text: text, provider: settings.activeTTSProvider)
+        player.speak(text: text, provider: settings.activeTTSProvider, withStrip: true)
         guard player.isPlaying else { return } // stopped, or it could not start and said why
         let panel = FloatingTransientPanel(contentRect: .zero)
         panel.isMovableByWindowBackground = true

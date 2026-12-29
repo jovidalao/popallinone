@@ -22,7 +22,7 @@ public class PluginTests
     // MARK: Reading
 
     [Fact]
-    public async Task EveryOfficialPluginButOneRunsHere()
+    public async Task OfficialPluginsRunHereUnlessTheyNeedAMac()
     {
         UsePaio();
         var files = Directory.GetFiles(Path.Combine(Root(), "Plugins"), "*.paio");
@@ -33,7 +33,7 @@ public class PluginTests
             var plugin = pair.Second.Plugin!;
             Assert.Equal(Path.GetFileNameWithoutExtension(pair.First), plugin.Id);
             Assert.Empty(plugin.Publishing);
-            Assert.Equal(plugin.Action == PluginAction.Shell, plugin.Obstacle is not null);
+            Assert.Equal(plugin.Id is "half-size" or "send-to-muse" or "bob-translate", plugin.Obstacle is not null);
             Assert.True(plugin.Icon.Svg is not null || Icons.Exists(plugin.Icon.Name ?? ""), plugin.Id);
             Assert.NotEmpty(plugin.Subtitle.En);
         });
@@ -79,6 +79,7 @@ public class PluginTests
         Assert.False(await Works("permissions: localhost:8080", "javascript"));
         Assert.False(await Works("permissions: ~/Notes", "javascript"));
         Assert.False(await Works("output: image", "javascript"));
+        Assert.False(await Works("output: badge", "javascript"));
         Assert.False(await Works("when: text", "shell"));
         Assert.False(await Works("when: text", "applescript"));
         Assert.False(await Works("apps: com.google.Chrome", "ai"));

@@ -3,7 +3,7 @@ id: csv-to-markdown
 name: Table to Markdown
 description: Copy selected CSV or spreadsheet cells as a Markdown table
 author: PopAllInOne
-version: 1.1.0
+version: 1.2.0
 icon: kubai:table
 output: copy
 
@@ -11,6 +11,7 @@ output: copy
 const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
 ObjC.import("stdlib")
 function fail(message) { console.log(message); $.exit(1) }
+const zh = $.NSLocale.preferredLanguages.js[0].js.startsWith("zh")
 
 const table = text.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "")
 const count = mark => table.split(mark).length
@@ -28,7 +29,7 @@ for (const [, quoted, plain, end] of table.matchAll(cells)) {
 rows = rows.filter(row => row.length > 1 || row[0])
 
 const width = Math.max(0, ...rows.map(row => row.length))
-if (width < 2) fail("Select at least two columns separated by tabs, commas or semicolons")
+if (width < 2) fail(zh ? "请选择至少两列，以制表符、逗号或分号分隔" : "Select at least two columns separated by tabs, commas or semicolons")
 rows = rows.map(row => [...row, ...Array(width - row.length).fill("")])
 rows.splice(1, 0, Array(width).fill("---"))
 rows.map(row => `| ${row.join(" | ")} |`).join("\n")

@@ -3,8 +3,8 @@ id: mdn-search
 name: Search MDN
 description: Search MDN Web Docs for the selected HTML, CSS or JavaScript term
 author: PopAllInOne
-version: 1.0.0
+version: 1.1.0
 icon: kubai:book-open
 
 --- open
-https://developer.mozilla.org/en-US/search?q={text}
+https://developer.mozilla.org/search?q={text}

@@ -116,6 +116,12 @@ extension PluginDefinition {
         if outputHandling == .ai {
             list.append(.init(iconKey: "sparkles", text: L("Sends what the script prints to your default AI route", "将脚本的输出发送给你的默认 AI"), isRisky: false))
         }
+        if outputHandling == .badge {
+            list.append(.init(iconKey: "eye", text: L(
+                "Runs by itself whenever you select matching text, without a click. It cannot keep or send what it sees",
+                "每次选中符合条件的文字都会自动运行，无需点击。它不能保存或发送看到的内容"
+            ), isRisky: true))
+        }
         if outputHandling == .replace {
             list.append(.init(iconKey: "replace", text: L("Replaces your selected text with the output", "用输出结果替换所选文字"), isRisky: false))
         }

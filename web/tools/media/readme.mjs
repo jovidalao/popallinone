@@ -4,8 +4,8 @@ import { writeFileSync } from 'node:fs'
 import { open } from './cdp.mjs'
 
 /** The last frame of one scene. */
-const scene = name => `document.querySelector('[value=${name}]').click(); const desk = document.querySelector('.scenes .desk'); desk.classList.add('on')
-  document.querySelector('.scene.${name}').style.zoom = .95; show(desk); await rest(100)
+const scene = name => `document.querySelector('[value=${name}]')?.click(); const film = document.querySelector('.scene[data-scene=${name}]'), desk = film.closest('.desk'); desk.classList.add('on')
+  film.style.zoom = .95; show(desk); await rest(100)
   for (const a of desk.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 9000 }
   return desk`
 // [file, width and height of the desk, what to do on the page; it returns the desk]
@@ -13,9 +13,8 @@ const pictures = [
   ['translate', 560, 540, scene('read')],
   ['ask', 560, 540, scene('ask')],
   ['fix', 560, 540, scene('fix')],
-  ['detect', 560, 540, `const paper = document.querySelector('.paper'), desk = document.querySelector('.scenes .desk')
-    desk.replaceChildren(paper); paper.style.zoom = .88; show(desk); while (paper.getBoundingClientRect().height > 440) paper.lastElementChild.remove()
-    await rest(100); paper.querySelectorAll('button')[3].click(); return desk`],
+  ['detect', 560, 540, `const desk = document.querySelector('[data-note-carousel]'); show(desk); await rest(100)
+    desk.querySelector('[data-slide-to="1"]').click(); await rest(600); desk.querySelector('.carousel-slide:not([hidden]) button').click(); await rest(600); return desk`],
   // As the stroke ends, its mark and the text it lifted are there together for a moment.
   ['brush', 700, 675, `const desk = document.querySelector('[data-brush]'), ink = desk.querySelector('.ink'); show(desk); desk.style.display = 'block'; await rest(300)
     document.querySelector('[data-play=text]').click(); while (!desk.querySelector('.ocr')) await new Promise(requestAnimationFrame)

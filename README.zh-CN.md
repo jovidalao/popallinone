@@ -113,7 +113,7 @@ AI 助手使用的命令行工具：
 cd macos && ./Scripts/bundle_app.sh && open dist/PopAllInOne.app
 ```
 
-先看 [CONTRIBUTING.md](CONTRIBUTING.md)。其他文档（均为英文）：[架构](DEVELOPMENT.md)、[编程助手须遵守的规则](AGENTS.md)、[产品承诺](PLAN.md)、[插件审核流程](PLUGIN_REVIEW.md)、[官网](web/README.md)、[报告安全问题](SECURITY.md)。
+先看 [CONTRIBUTING.md](.github/CONTRIBUTING.md)。其他文档（均为英文）：[架构](DEVELOPMENT.md)、[编程助手须遵守的规则](AGENTS.md)、[产品承诺](docs/PLAN.md)、[插件审核流程](docs/PLUGIN_REVIEW.md)、[官网](web/README.md)、[报告安全问题](.github/SECURITY.md)。
 
 ## 鸣谢
 

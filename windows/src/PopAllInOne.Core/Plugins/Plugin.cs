@@ -17,7 +17,7 @@ public sealed record Words(string En, string Zh)
 public enum PluginAction { Open, Ai, Shell, Python, [JsonStringEnumMemberName("applescript")] AppleScript, [JsonStringEnumMemberName("javascript")] JavaScript }
 
 [JsonConverter(typeof(StrictEnumConverter<PluginOutput>))]
-public enum PluginOutput { None, Copy, Replace, Toast, Panel, Ai, Image, Terminal }
+public enum PluginOutput { None, Copy, Replace, Toast, Panel, Ai, Image, Terminal, Badge }
 
 public static class PluginTexts
 {
@@ -30,6 +30,7 @@ public static class PluginTexts
         PluginOutput.Panel => L("Show in Floating Panel", "在悬浮卡片中显示"),
         PluginOutput.Ai => L("Send Output to Default AI", "把输出交给默认 AI"),
         PluginOutput.Image => L("Show the Image It Creates", "显示生成的图片"),
+        PluginOutput.Badge => L("Show at the End of the Bar", "在动作栏末尾显示"),
         _ => L("Open in Terminal", "在终端中打开")
     };
 
@@ -42,6 +43,7 @@ public static class PluginTexts
         PluginOutput.Panel => L("Panel", "悬浮卡片"),
         PluginOutput.Ai => L("Default AI", "交给 AI"),
         PluginOutput.Image => L("Image", "生成图片"),
+        PluginOutput.Badge => L("Badge", "角标"),
         _ => L("Terminal", "终端")
     };
 }
@@ -171,6 +173,8 @@ public sealed record Plugin
                 return new("Its button shows only in Mac apps. For Windows, name programs such as `code.exe` in `apps`.", "它的按钮只在 Mac 应用中显示。要在 Windows 上使用，请在 apps 中写程序名，例如 code.exe");
             if (MatchRegex is not null && Pattern is null) return new("Its `match` pattern does not work on Windows", "它的 match 表达式无法在 Windows 上使用");
             var others = Permissions.Where(p => p is not "page").Concat(Ports.Select(p => $"localhost:{p}")).Concat(Folders.Select(_ => "folders")).ToList();
+            // Without this it would become a button.
+            if (Output == PluginOutput.Badge) return new("Plugins that write at the end of the bar do not work on Windows yet", "在动作栏末尾显示内容的插件暂时无法在 Windows 上使用");
             return Action switch
             {
                 PluginAction.Shell => new("Its shell script uses the programs of a Mac, so it runs only there", "它使用 Mac 的 shell 脚本，只能在 Mac 上运行"),

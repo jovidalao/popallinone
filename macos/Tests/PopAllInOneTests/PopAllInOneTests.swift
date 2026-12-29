@@ -1588,6 +1588,16 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertEqual(excerptActions[2].id, "builtin.save_to_note", "Principle 2: Long browser excerpt must surface 收藏 in Smart Slot")
         XCTAssertEqual(editablePanguActions[2].id, "special.pangu_spacing", "Principle 2: Unspaced CJK+ASCII in editable field must surface Pangu spacing")
 
+        // A seldom needed action never fills the empty slot: the bar is one button shorter and the action waits in •••.
+        s.maxPrimaryActions = 7
+        s.actionOrder = ["builtin.copy", "builtin.translate", "builtin.search", "builtin.save_to_note", "builtin.text_transform", "builtin.share"]
+        let short = ActionDescriptor.primarySplit(AppCoordinator.shared.buildOrderedActions(for: makePayload("你好世界"), using: s), maxPrimaryCount: 7)
+        XCTAssertEqual(short.primary.map(\.id), ["builtin.copy", "builtin.translate", "builtin.search", "builtin.save_to_note", "builtin.ask_ai"])
+        XCTAssertEqual(short.overflow.first?.id, "builtin.text_transform")
+        let matched = ActionDescriptor.primarySplit(AppCoordinator.shared.buildOrderedActions(for: makePayload("#FF8000"), using: s), maxPrimaryCount: 7)
+        XCTAssertEqual(matched.primary.suffix(2).map(\.id), ["special.color", "builtin.ask_ai"], "a real match still takes the slot")
+        s.maxPrimaryActions = 5
+
         // Principle 3: Respect user's custom action ordering!
         s.actionOrder = ["builtin.search", "builtin.copy", "builtin.save_to_note", "builtin.translate", "builtin.ask_ai"]
         let customOrdered = AppCoordinator.shared.buildOrderedActions(for: makePayload("#FF8000"), using: s)
@@ -1821,6 +1831,19 @@ final class PopAllInOneTests: XCTestCase {
         XCTAssertTrue(titled.keepsDockIconVisible)
         XCTAssertFalse(panel.keepsDockIconVisible, "Floating panels must not flash a Dock icon")
         XCTAssertFalse(borderless.keepsDockIconVisible)
+    }
+
+    func testFullScreenSpaceIsTheScreenWithoutDesktopIcons() {
+        func window(_ layer: Int, _ frame: CGRect) -> [String: Any] {
+            [kCGWindowLayer as String: layer, kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let left = CGRect(x: 0, y: 0, width: 1512, height: 982), right = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        let icons = Int(CGWindowLevelForKey(.desktopIconWindow)), wallpaper = Int(CGWindowLevelForKey(.desktopWindow))
+        // The left display shows a full-screen app (it has a backdrop, but no icons), the right one a desktop.
+        let list = [window(0, left), window(wallpaper, left), window(0, right), window(icons, right)]
+        XCTAssertTrue(NSScreen.isFullScreenSpace(at: CGPoint(x: 700, y: 400), windows: list))
+        XCTAssertFalse(NSScreen.isFullScreenSpace(at: CGPoint(x: 2000, y: 400), windows: list))
+        XCTAssertFalse(NSScreen.isFullScreenSpace(at: .zero, windows: []), "No answer from macOS must not count as full screen")
     }
 
     func testBrushWindowPickKeepsFrontToBackNormalWindowsInViewCoordinates() {

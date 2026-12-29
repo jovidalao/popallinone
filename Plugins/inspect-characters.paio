@@ -3,12 +3,14 @@ id: inspect-characters
 name: Inspect Characters
 description: List the Unicode name and code point of each selected character
 author: PopAllInOne
-version: 1.1.0
+version: 1.2.0
 icon: kubai:scan-text
 output: panel
 
 --- javascript
 const text = $.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding).js
+const zh = $.NSLocale.preferredLanguages.js[0].js.startsWith("zh")
+const head = zh ? "| | 码位 | 名称 |" : "| | Code point | Name |"
 const NAMES = { "\t": "TAB", "\n": "LINE FEED", "\r": "CARRIAGE RETURN" }
 
 function name(char) {
@@ -22,5 +24,5 @@ const rows = chars.slice(0, 200).map(char => {
   const code = char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")
   return `| ${shown} | U+${code} | ${name(char)} |`
 })
-if (chars.length > 200) rows.push(`\nFirst 200 of ${chars.length} characters.`)
-"| | Code point | Name |\n| --- | --- | --- |\n" + rows.join("\n")
+if (chars.length > 200) rows.push(zh ? `\n仅列出前 200 个字符，共 ${chars.length} 个。` : `\nFirst 200 of ${chars.length} characters.`)
+head + "\n| --- | --- | --- |\n" + rows.join("\n")

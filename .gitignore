@@ -18,3 +18,6 @@ macos/paio.exe
 
 # Private notes and local test evidence
 /.handoff/
+
+# Local video production files
+/video-production/

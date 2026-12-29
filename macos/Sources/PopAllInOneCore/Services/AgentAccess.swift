@@ -452,8 +452,8 @@ public final class AgentAccessService: ObservableObject {
             ? plugin.supportedKinds.contains(.image)
             : plugin.matches(text ?? "", analysis: SmartContentDetector.analyze(text: text ?? "", preferences: settings.smartDetection))
         return AgentReply(text: isShown ? "" : L(
-            "With this selection the button does not show, because of `when` or `match`.",
-            "由于 when 或 match 的限制，选中这些内容时不会显示该按钮。"
+            "With this selection the plugin does not show up, because of `when` or `match`.",
+            "由于 when 或 match 的限制，选中这些内容时不会出现该插件。"
         ))
     }
 

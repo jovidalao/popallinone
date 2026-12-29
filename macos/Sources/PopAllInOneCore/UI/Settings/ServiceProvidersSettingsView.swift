@@ -3694,12 +3694,12 @@ private struct TTSProvidersSection: View {
                     PopMenuPicker(selection: provider.voiceIdentifier, options: options, width: 290) { id in
                         if id.isEmpty { return L("Auto-detect language", "跟随系统自动检测语种") }
                         if let v = availableVoices.first(where: { $0.identifier == id }) ?? AVSpeechSynthesisVoice(identifier: id) {
-                            let qualityTag = v.quality == .premium ? L(" · Premium", " · 优质") : (v.quality == .enhanced ? L(" · Enhanced", " · 增强") : "")
-                            return "\(v.name) (\(v.language)\(qualityTag))"
+                            return v.title
                         }
                         return id
                     }
                 }
+                .onChange(of: p.voiceIdentifier) { TTSServicePlayer.ownVoices = [:] }
                 ProviderHintBox(
                     text: L("Enhanced and Premium voices sound far more natural. Download them in System Settings › Accessibility › Spoken Content; auto-detect then uses them.", "「增强」和「优质」音色自然得多。可在「系统设置 › 辅助功能 › 朗读内容」中下载，下载后自动检测会优先使用。"),
                     actionTitle: L("Open System Settings ›", "打开系统设置 ›")
