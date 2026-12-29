@@ -45,7 +45,10 @@ public sealed class Settings
 
     public AppearancePreset AppearancePreset { get; set; }
     public AppLanguage AppLanguage { get; set; }
-    public int MaxPrimaryActions { get; set; } = 5;
+    /// Copy, Translate, Search, what fits the selection, AI and `•••`.
+    public int MaxPrimaryActions { get; set; } = 6;
+    /// Written into the file, so that a 5 without it is the default from before Search was on the bar, and not a choice.
+    public bool HasSearchOnBar => true;
     public bool ShowsWordCountBadge { get; set; }
     public SmartDetectionPreferences SmartDetection { get; set; } = new();
     public IReadOnlyList<string> ActionOrder { get; set; } = [];
@@ -107,6 +110,7 @@ public sealed class Settings
             if (json[JsonNamingPolicy.CamelCase.ConvertName(property.Name)] is { } node && Value(node, property.PropertyType) is { } value) property.SetValue(settings, value);
         // The former notes action for web pages is now part of the notes action.
         settings.ActionOrder = [.. settings.ActionOrder.Select(id => id == "builtin.web_clip" ? "builtin.save_to_note" : id).Distinct()];
+        if (settings is { MaxPrimaryActions: 5, ActionOrder.Count: 0 } && json["hasSearchOnBar"] is null) settings.MaxPrimaryActions = 6;
         settings.Clean();
         return settings;
     }

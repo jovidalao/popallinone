@@ -79,14 +79,14 @@ public sealed record ActionItem(string Id, string Title, ActionIcon Icon, Action
     private static ActionItem Built(string id, string title, PayloadKinds kinds, ActionCategory category = ActionCategory.Builtin, bool editable = false) =>
         new("builtin." + id, title, "builtin." + id, category, kinds) { RequiresEditable = editable, HasSubmenu = category != ActionCategory.Builtin };
 
-    /// Copy, Translate and AI come first, so that they stay in place whether the text can be edited or not.
+    /// Copy, Translate, Search and AI come first, so that they stay in place whether the text can be edited or not.
     public static IReadOnlyList<ActionItem> BuiltIn =>
     [
         Built("copy", L("Copy", "复制"), PayloadKinds.Text),
         Built("translate", L("Translate", "翻译"), PayloadKinds.Text),
         Built("ask_ai", L("AI Actions", "AI 动作"), PayloadKinds.Both, ActionCategory.AiMenu),
-        Built("save_to_note", L("Save", "收藏"), PayloadKinds.Both, ActionCategory.NoteMenu),
         Built("search", L("Search", "搜索"), PayloadKinds.Text, ActionCategory.SearchMenu),
+        Built("save_to_note", L("Save", "收藏"), PayloadKinds.Both, ActionCategory.NoteMenu),
         Built("cut", L("Cut", "剪切"), PayloadKinds.Text, editable: true),
         Built("paste", L("Paste", "粘贴"), PayloadKinds.Text, editable: true),
         Built("copy_image", L("Copy Image", "复制图片"), PayloadKinds.Image),

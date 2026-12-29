@@ -70,6 +70,16 @@ public class SettingsTests
     }
 
     [Fact]
+    public void SearchJoinsTheBarOnceAndLeavesChoicesAlone()
+    {
+        static int Buttons(string json) => Settings.Read(JsonNode.Parse(json)!.AsObject()).MaxPrimaryActions;
+        Assert.Equal(6, Buttons("""{"maxPrimaryActions": 5, "actionOrder": []}"""));
+        Assert.Equal(5, Buttons("""{"maxPrimaryActions": 5, "actionOrder": ["builtin.copy"]}"""));
+        Assert.Equal(4, Buttons("""{"maxPrimaryActions": 4}"""));
+        Assert.Equal(5, Buttons(new Settings { MaxPrimaryActions = 5 }.ToJson().ToJsonString())); // chosen since
+    }
+
+    [Fact]
     public void AnUnreadableFileIsSetAsideWithTheHistory()
     {
         using var box = new Sandbox();
@@ -85,7 +95,7 @@ public class SettingsTests
         Assert.Equal("history", File.ReadAllText(Path.Combine(folder, "history.dat")));
         Assert.True(File.Exists(Path.Combine(folder, "Captures", "a.png")));
         Assert.False(Directory.Exists(AppPaths.Captures));
-        Assert.Equal(5, store.Current.MaxPrimaryActions);
+        Assert.Equal(6, store.Current.MaxPrimaryActions);
     }
 
     [Fact]

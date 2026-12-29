@@ -22,14 +22,14 @@ public class BarTests
             foreach (var (capture, slot) in cases)
             {
                 var bar = Build(capture);
-                Assert.Equal(["builtin.copy", "builtin.translate", slot, "builtin.ask_ai"], bar.Take(4).Select(a => a.Id));
-                Assert.Equal("builtin.ask_ai", ActionItem.Split(bar, 5).Primary[^1].Id);
-                Assert.Equal(("Explain", "ai.explain"), (bar[3].Title, Assert.Single(bar[3].Children).Id));
+                Assert.Equal(["builtin.copy", "builtin.translate", "builtin.search", slot, "builtin.ask_ai"], bar.Take(5).Select(a => a.Id));
+                Assert.Equal("builtin.ask_ai", ActionItem.Split(bar, new Settings().MaxPrimaryActions).Primary[^1].Id);
+                Assert.Equal(("Explain", "ai.explain"), (bar[4].Title, Assert.Single(bar[4].Children).Id));
                 Assert.DoesNotContain(bar, a => a.Id == "ai.explain");
                 Assert.Equal(bar.Count, bar.DistinctBy(a => a.Id).Count());
             }
         });
-        Settings settings = new() { ActionOrder = ["builtin.search", "builtin.copy", "builtin.save_to_note", "builtin.translate", "builtin.ask_ai"] };
+        Settings settings = new() { MaxPrimaryActions = 5, ActionOrder = ["builtin.search", "builtin.copy", "builtin.save_to_note", "builtin.translate", "builtin.ask_ai"] };
         Assert.Equal(["builtin.search", "builtin.copy", "special.color", "builtin.ask_ai"], Build(Text("#FF8000"), settings).Take(4).Select(a => a.Id));
         settings.MaxPrimaryActions = 3;
         Assert.Equal(["builtin.search", "builtin.ask_ai"], ActionItem.Split(Build(Text("#FF8000"), settings), 3).Primary.Select(a => a.Id));
@@ -58,7 +58,7 @@ public class BarTests
 
         Capture image = new() { Source = CaptureSource.BrushLasso, ImagePath = "x.png", QrCode = "https://a.example" };
         var bar = Bar.Build(image, new(), new(), []);
-        Assert.Contains("special.qr_code", bar.Take(4).Select(a => a.Id));
+        Assert.Contains("special.qr_code", bar.Take(5).Select(a => a.Id));
         Assert.Equal("prompt.explain_image", bar.First(a => a.Id == "builtin.ask_ai").Children[0].Id);
         Assert.All(bar, a => Assert.True(a.Takes(PayloadKind.Image), a.Id));
         // Text that was read from a picture is still text.
@@ -71,7 +71,7 @@ public class BarTests
     public void APluginThatAsksForThisContentTakesTheSlot()
     {
         Plugin[] plugins = [Made("doi", @"^10\.\d+/\S+$"), Made("plain"), Made("code", apps: ["code.exe"])];
-        Assert.Equal("plugin.doi", Build(Text("10.1038/nature12373"), plugins: plugins)[2].Id);
+        Assert.Equal("plugin.doi", Build(Text("10.1038/nature12373"), plugins: plugins)[3].Id);
         var ids = Build(Text("hello there"), plugins: plugins).Select(a => a.Id).ToList();
         Assert.Contains("plugin.plain", ids);
         Assert.DoesNotContain("plugin.doi", ids);
@@ -109,8 +109,8 @@ public class BarTests
         Assert.Contains(request.Candidates, c => c.Id == "ai.summarize");
         Assert.Null(Ask(Text("https://a.example/x")));
         Assert.Null(Ask(Text("serendipity")));
-        Assert.Equal("ai.summarize", Build(plain, settings, picks: ["ai.summarize", "nonsense"])[2].Id);
-        Assert.Equal("special.open_url", Build(Text("https://a.example/x"), settings, picks: ["ai.summarize"])[2].Id);
+        Assert.Equal("ai.summarize", Build(plain, settings, picks: ["ai.summarize", "nonsense"])[3].Id);
+        Assert.Equal("special.open_url", Build(Text("https://a.example/x"), settings, picks: ["ai.summarize"])[3].Id);
     }
 
     [Fact]
