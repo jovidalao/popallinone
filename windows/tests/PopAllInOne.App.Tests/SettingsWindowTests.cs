@@ -216,7 +216,8 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
         Repository.UsePaio();
         var file = Path.Combine(app.Home.Home, "backup.json");
         var plugin = File.ReadAllText(Path.Combine(Repository.Root(), "Plugins", "slugify.paio"));
-        var settings = new Settings { MaxPrimaryActions = 7, CliConfigs = [new() { Id = "cli.own", Name = "Own", Kind = CliKind.Custom, ExecutableNameOrPath = "own.exe", IsEnabled = true, CustomCommandTemplate = "own {{input}}" }] };
+        var settings = Settings.Read(app.It.Settings.ToJson()); // the other tests go on with the AI that is set up here
+        (settings.MaxPrimaryActions, settings.CliConfigs) = (7, [new() { Id = "cli.own", Name = "Own", Kind = CliKind.Custom, ExecutableNameOrPath = "own.exe", IsEnabled = true, CustomCommandTemplate = "own {{input}}" }]);
         await File.WriteAllTextAsync(file, Backup.Export(settings, [plugin]), TestContext.Current.CancellationToken);
         var window = Open();
         await app.On(() => ((GeneralPage)window.View!).Import(file));
@@ -225,7 +226,7 @@ public sealed class SettingsWindowTests(WholeApp app) : IDisposable
         var review = app.Framed<PluginReviewWindow>();
         app.On(review.Close);
         app.Until(() => app.It.Reviews.Current is null, "the review to end");
-        app.On(() => app.It.Store.Change(s => (s.MaxPrimaryActions, s.CliConfigs) = (5, CliTool.Defaults)));
+        app.On(() => app.It.Store.Change(s => (s.MaxPrimaryActions, s.CliConfigs) = (new Settings().MaxPrimaryActions, CliTool.Defaults)));
     }
 
     [Fact]
