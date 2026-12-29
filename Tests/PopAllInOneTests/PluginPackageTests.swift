@@ -146,6 +146,7 @@ final class PluginPackageTests: XCTestCase {
 
         // Said before anything else: what looks like a mistake may be something the newer version reads.
         let newer = "paio 1\nname: NextGen\nminAppVersion: 2.5.0\nhologram: yes\n--- open\nhttps://example.com/?q={text}"
+        XCTAssertNil(PluginPackageIO.appVersion, "The version of the test runner is not the version of the app")
         XCTAssertThrowsError(try PluginParser.parse(newer, appVersion: "1.2.0")) {
             XCTAssertEqual($0 as? PluginParseError, .needsNewerApp(required: "2.5.0", current: "1.2.0"))
         }
