@@ -33,7 +33,13 @@ public sealed class AppTests : IDisposable
         Mouse.MoveTo(start);
         Target.Until(() => AppWindow.Front.ProcessId == Other.ProcessId && AppWindow.At(start).ProcessId == Other.ProcessId, "the editor to own the selection");
         Mouse.Drag(start, Other.At("editor", 15), rest: 90);
-        return app.Opened<BarWindow>();
+        try { return app.Opened<BarWindow>(); }
+        catch
+        {
+            TestContext.Current.SendDiagnosticMessage($"No bar. In front: {AppWindow.Front.App?.Id}");
+            WholeApp.Shoot("no-bar");
+            throw;
+        }
     }
 
     private void Says(string answer) => app.Home.Events($$"""{"choices":[{"delta":{"content":{{System.Text.Json.JsonSerializer.Serialize(answer)}}},"finish_reason":"stop"}]}""", "[DONE]");
