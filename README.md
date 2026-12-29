@@ -11,12 +11,13 @@
   <a href="https://github.com/jovidalao/popallinone/releases/latest"><img src="https://img.shields.io/github/v/release/jovidalao/popallinone?label=release&color=1b66ea" alt="Latest release"></a>
   <a href="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml"><img src="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14 or later">
+  <a href="#windows-preview"><img src="https://img.shields.io/badge/Windows-preview-orange" alt="Windows: preview"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="License: GPL-3.0"></a>
 </p>
 
 **[Website](https://popallin.one)** · **[Download](https://github.com/jovidalao/popallinone/releases/latest)** · **[Plugins](https://popallin.one/plugins)** · **[Changelog](CHANGELOG.md)**
 
-Select text in any Mac app, and the action bar pops up beside the pointer. Free and open source, with no account and no tracking.
+Select text in any Mac app, and the action bar pops up beside the pointer. Free and open source, with no account and no tracking. A [Windows version](#windows-preview) is in preview.
 
 <table>
   <tr>
@@ -39,11 +40,40 @@ It also reads text aloud, translates images, saves web pages as Markdown, and ke
 
 ## Windows preview
 
-The [Windows app](windows/) is in testing for x64 and ARM64. It includes the action bar, offline OCR, screenshot annotation, translation, AI, notes, history and reviewed plugins. Select text or press **Alt+Shift+P** for the action bar, **Alt+Shift+S** for Screen Brush and **Alt+Shift+H** for History. Open Settings from the tray.
+> [!IMPORTANT]
+> The Windows version is a **preview**. It is still being tested, is not signed and does not update itself. There is no public download yet: for now you [build it from source](DEVELOPMENT.md#6-windows).
 
-[Build and test Windows](DEVELOPMENT.md#6-windows). Public downloads currently cover macOS. Preview builds have no automatic updates. On Windows, keys live in Credential Manager. If simulated copy is enabled, Windows clipboard history (Win+V) can retain a copy. Elevated apps can refuse selection access.
+A native app for Windows 11 on x64 and ARM64, with the same action bar. Select text, and it pops up.
 
-Apple Translation, Vision, Notes, Bear, Shortcuts, iCloud sync, shell and AppleScript plugins are Mac features. Windows uses local PP-OCRv6 and supports isolated JavaScript. External Python or AI commands require an explicit full-access review.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="web/public/media/windows-bar-en.webp" alt="The action bar beside selected text in Microsoft Edge on Windows"></td>
+    <td width="50%" valign="top"><img src="web/public/media/windows-translation-en.webp" alt="The translation of the selected text in Microsoft Edge on Windows"></td>
+  </tr>
+</table>
+
+**What works**
+
+- **Selected text**: copy, translate, search, ask AI, read aloud, save as a note, transform or replace it. The bar recognizes links, colors, math, JSON and more offline.
+- **Screen Brush**: highlight words anywhere on the screen to read them offline, or circle an area for a screenshot. Annotate it, cover private details, pin it or translate it.
+- **Your services**: Google Translate, DeepL, Claude, ChatGPT, Gemini, Ollama, Obsidian, Notion, Logseq and Markdown files. Keys stay in Windows Credential Manager.
+- **And** a history you can search, plugins, AI agents on your PC, light and dark, English and Chinese.
+
+| Shortcut | What it does |
+| --- | --- |
+| **Alt+Shift+P** | Shows the action bar for the selected text |
+| **Alt+Shift+S** | Starts Screen Brush |
+| **Alt+Shift+H** | Opens History |
+
+Settings are in the tray icon.
+
+**What is different from the Mac**
+
+- Apple Translation, Apple Vision, Apple Notes, Bear, Shortcuts and iCloud sync are Mac only. Windows reads text with PP-OCRv6 on your PC.
+- JavaScript plugins run isolated. Python plugins and AI commands need full access, which you approve after reading the source. Shell and AppleScript plugins, and plugins that write at the end of the bar, do not work.
+- Some apps give out their text only through a simulated copy, which can leave it in the clipboard history (Win+V). You can turn that off. Programs that run as administrator may not give out their text at all.
+
+Found a problem? [Open an issue](https://github.com/jovidalao/popallinone/issues) and say that you use the Windows preview.
 
 ## Install on Mac
 

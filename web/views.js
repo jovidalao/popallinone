@@ -510,7 +510,7 @@ export const sitemap = (ctx, plugins) => `<?xml version="1.0" encoding="utf-8"?>
 
 export const llms = (ctx, plugins) => `# PopAllInOne
 
-> Free, open-source macOS utility (macOS 14 or later, GPL-3.0). Select text in any app, or draw one stroke on screen, and matching actions appear at the pointer: copy, translate, search, ask AI, read aloud, save a note, transform text, or run a plugin.
+> Free, open-source macOS utility (macOS 14 or later, GPL-3.0). A Windows 11 version is in preview, without a public download yet. Select text in any app, or draw one stroke on screen, and matching actions appear at the pointer: copy, translate, search, ask AI, read aloud, save a note, transform text, or run a plugin.
 
 - [Website](${ctx.origin}/)
 - [Source code and releases](https://github.com/${ctx.repo})

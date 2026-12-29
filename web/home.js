@@ -15,7 +15,7 @@ const picture = (ctx, name, alt) => { const file = `${name}-${ctx.lang}`, [width
 const button = (name, label, act, text = '') => html`<button type="button" data-act="${act}" aria-label="${label}" title="${label}">${icon(name, 15, 2.2)}${text}</button>`
 const small = (name, label, act) => html`<button type="button" class="tool" data-act="${act}" aria-label="${label}" title="${label}">${icon(name, 13, 1.85)}</button>`
 const bar = ({ t }, plain = false, [name, label, act] = ['bookmark', t('Save', '收藏'), 'save']) => html`<div class="bar" role="toolbar" aria-label="${t('Action bar', '动作栏')}">
-  ${button('copy', t('Copy', '复制'), 'copy')}${button('languages', t('Translate', '翻译'), 'translate')}${plain ? button(name, label, act) : html`<span class="slot">${button(name, label, act, label)}</span>`}${button('sparkles', t('Explain', '解释'), 'ai', t('Explain', '解释'))}${button('more-horizontal', t('More actions', '更多动作'), 'more')}
+  ${button('copy', t('Copy', '复制'), 'copy')}${button('languages', t('Translate', '翻译'), 'translate')}${!plain && button('search', t('Search', '搜索'), 'search')}${plain ? button(name, label, act) : html`<span class="slot">${button(name, label, act, label)}</span>`}${button('sparkles', t('Explain', '解释'), 'ai', t('Explain', '解释'))}${button('more-horizontal', t('More actions', '更多动作'), 'more')}
 </div>`
 const ocrCard = ctx => html`<div class="glass ocr"><header>${small('image', ctx.t('Switch to a screenshot card', '转为图片卡'), 'image')}${small('x', ctx.t('Close', '关闭'), 'close')}</header><p data-text></p><footer>${bar(ctx)}</footer></div>`
 const shotCard = (ctx, src = '') => html`<div class="glass shot"><header><button type="button" class="pill" data-act="redact"><span>${icon('eraser', 12, 1.85)}${ctx.t('Redact', '打码')}</span><span>${icon('shield-alert', 12, 1.85)}<b></b></span></button>${small('pin', ctx.t('Keep on desktop', '钉在桌面'), 'pin')}${small('x', ctx.t('Close', '关闭'), 'close')}</header>
@@ -48,7 +48,7 @@ const selecting = ctx => {
 /** The bar with its ••• menu open. One line is chosen. */
 const more = (ctx, chosen, plugin) => {
   const { t } = ctx
-  const lines = [['search', t('Search', '搜索')], ['type', t('Transform Text…', '文本转换…')], ['share', t('Share', '分享')], ['quote', t('Copy as Quote', '复制为引用')], ['volume', t('Speak', '朗读')], ...plugin ? [plugin] : []]
+  const lines = [['type', t('Transform Text…', '文本转换…')], ['share', t('Share', '分享')], ['quote', t('Copy as Quote', '复制为引用')], ['volume', t('Speak', '朗读')], ...plugin ? [plugin] : []]
   return html`<div class="visit" inert>${bar(ctx)}<p class="glass list">${lines.map(([name, label]) => { const line = html`${icon(name, 14, 1.85)}${label}`; return name === chosen ? html`<b>${line}</b>` : html`<span>${line}</span>` })}</p></div>`
 }
 
@@ -83,7 +83,7 @@ const everyday = ctx => {
       <p class="glass said late">${icon('circle-check', 14, 1.85)}${t(`Appended to Apple Notes “${clips}”`, `已追加到 Apple 备忘录「${clips}」`)}</p>`],
     ['find', 'search', t('Search', '搜索'), t('Opens Google, Perplexity or any other engine in your browser. With a search API connected, results show up right there.', '在当前浏览器中打开 Google、Perplexity、小红书等引擎；接入搜索接口后，结果直接显示在原处。'), html`
       <article class="window doc">${lights}<p class="from">${t('Trail cooking', '山野炊事')}</p><h3>${t('Pasta at the high camp', '在高山营地煮面')}</h3><p>${t('Leave it in longer: the ', '面条要多煮几分钟，因为')}<mark>${t('boiling point of water at 10,000 feet', '海拔 3000 米处水的沸点')}</mark>${t(' is lower than at home.', '比平地低。')}</p></article>
-      ${more(ctx, 'search')}
+      <div class="visit">${bar(ctx)}</div>
       <div class="glass hits"><header>${icon('search', 15, 1.85)}<b>${t('boiling point of water at 10,000 feet', '海拔 3000 米处水的沸点')}</b><span>Tavily <i>▾</i></span>${small('copy', t('Copy all', '复制全部'), 'copy')}${small('pin', t('Keep open', '固定'), 'pin')}${small('x', t('Close', '关闭'), 'close')}</header>
         <p>${t('Water boils at about 194 °F (90 °C) at 10,000 feet, instead of 212 °F at sea level.', '海拔 3000 米处，水约在 90 °C 沸腾，比海平面低约 10 °C。')}</p>
         <ul>${hit('altitude.example', t('Boiling point by altitude', '不同海拔的水沸点对照表'), t('It drops by about 1 °F for every 500 feet you climb.', '海拔每升高约 300 米，沸点下降约 1 °C。'))}${hit('campkitchen.example', t('Why food cooks slowly in the mountains', '为什么高山上煮东西更慢'), t('The water boils sooner, but it is not as hot.', '水更早沸腾，但温度没有那么高。'))}</ul></div>`],
@@ -195,14 +195,14 @@ const get = ctx => {
   const { t, release, repo, path } = ctx
   return html`<div class="get">
     <a class="button large" href="${release?.url ?? `https://github.com/${repo}`}">${icon(release ? 'download' : 'code', 18)}${release ? t('Download for Mac', '下载 Mac 版') : t('View source', '获取源代码')}</a>
-    <p class="note">${release ? html`${release.version} · ${(release.bytes / 1e6).toFixed(0)} MB · ` : html`${t('Signed release package coming soon.', '签名安装包即将发布。')}<br>`}${t('macOS 14 or later', 'macOS 14 及以上')}${ctx.pathname === '/download' ? '' : html`<br><a href="${path('/download')}">${t('Installation guide', '查看安装说明')}</a>`}</p>
+    <p class="note">${release ? html`${release.version} · ${(release.bytes / 1e6).toFixed(0)} MB · ` : html`${t('Signed release package coming soon.', '签名安装包即将发布。')}<br>`}${t('macOS 14 or later', 'macOS 14 及以上')}<br>${ctx.pathname !== '/download' && html`<a href="${path('/download')}">${t('Installation guide', '查看安装说明')}</a> · `}<a href="${ctx.pathname === '/download' ? '' : path('/')}#windows">${t('Windows preview', 'Windows 预览版')}</a></p>
   </div>`
 }
 
 export function home(ctx, plugins) {
   const { t, path } = ctx, films = everyday(ctx), slides = recognitionSlides(ctx), muse = plugins.find(p => p.id === 'send-to-muse')
   const faq = [
-    [t('Is there a Windows version?', '有 Windows 版吗？'), t('Windows x64 and ARM64 builds are in testing. They include the action bar, offline text recognition, screenshot annotation, translation and AI tools. Public downloads are currently for Mac.', 'Windows x64 和 ARM64 版正在测试，已支持划词动作栏、离线取字、截图标注、翻译和 AI 工具。目前官网只提供 Mac 版下载。')],
+    [t('Is there a Windows version?', '有 Windows 版吗？'), html`${t('Yes, as a preview for x64 and ARM64. It is still being tested, and there is no public download yet.', '有，目前为预览版，支持 x64 和 ARM64。该版本仍在测试，暂未提供公开下载。')} <a href="#windows">${t('See the Windows preview', '查看 Windows 预览版')}</a>`],
     [t('Is PopAllInOne free and open source?', '是否免费开源？'), t('Yes. PopAllInOne is free and open source under GPL-3.0 with no paid tier. Third-party online services you connect, such as DeepL or commercial AI APIs, are billed directly by those providers.', '是。PopAllInOne 采用 GPL-3.0 协议完全免费开源，无付费版本。用户自行接入的第三方在线服务（如 DeepL 或商业 AI 接口）由对应服务商计费。')],
     [t('Why are Accessibility and Screen Recording permissions required?', '为什么需要「辅助功能」和「屏幕录制」权限？'), t('Accessibility enables reading selected text and performing safe in-place replacement. Screen Recording is used solely for Screen Brush OCR and screenshots. Text selection works with Accessibility alone.', '「辅助功能」用于读取所选文本及执行安全的原位替换；「屏幕录制」仅用于屏幕画笔识别与截图。仅授予前者即可使用划词功能。')],
     [t('Why does macOS 27.3 display a detailed permission warning?', '为什么 macOS 27.3 会显示权限安全提示？'), t('macOS 27.3 renamed this permission to System & App Protection Override and lists all theoretical capabilities granted by the entitlement. PopAllInOne uses it strictly to read selected text and perform in-place replacement; it does not log keystrokes, and its source code is publicly auditable. Permissions granted prior to 27.3 remain valid.', 'macOS 27.3 将该权限更名为「系统与App保护覆盖」，并按系统规范列出该权限的全部理论能力。PopAllInOne 仅将其用于读取所选文本与原位替换，不记录键盘输入，且全部源代码公开可查。在 27.3 之前授予的权限保持有效。')],
@@ -345,6 +345,18 @@ export function home(ctx, plugins) {
        ${t('Fixing Dialog.swift, line 48.', '正在修改 Dialog.swift 第 48 行。')}</code></pre>
 </section>
 
+<section class="windows" id="windows">
+  <div class="section-head">
+    <h2>Windows <span class="preview">${t('Preview', '预览版')}</span></h2>
+    <p>${t('A native Windows 11 app for x64 and ARM64, with the same action bar, Screen Brush, offline text recognition, translation, AI, notes, history and plugins. It is still being tested, and there is no public download yet.', '适用于 Windows 11 的原生应用，支持 x64 与 ARM64，同样提供动作栏、屏幕画笔、离线取字、翻译、AI、笔记、历史记录与插件。该版本仍在测试，暂未提供公开下载。')}</p>
+  </div>
+  <div class="wall">
+    <figure>${picture(ctx, 'windows-bar', t('The action bar beside selected text in Microsoft Edge on Windows', 'Windows 上的 Microsoft Edge 中，动作栏显示在所选文字旁'))}<figcaption><b>${t('Select text in any app', '在任意应用中划选文字')}</b> ${t('The bar opens beside the selection, or press', '动作栏在选区旁打开，也可按')} ${keys('Alt', 'Shift', 'P')}</figcaption></figure>
+    <figure>${picture(ctx, 'windows-translation', t('The translation of the selected text in Microsoft Edge on Windows', 'Windows 上的 Microsoft Edge 中，所选文字的译文'))}<figcaption><b>${t('Answers where you are reading', '结果就在原处')}</b> ${t('Translations and AI answers open next to the text. Keys are stored in Windows Credential Manager.', '译文与 AI 回答直接显示在文字旁，密钥保存于 Windows 凭据管理器。')}</figcaption></figure>
+  </div>
+  <p class="under"><a href="${path('/download')}#windows">${t('What works and how to try it', '功能范围与试用方法')}</a></p>
+</section>
+
 <section class="faq" id="faq">
   <h2>${t('Questions', '常见问题')}</h2>
   <div>${faq.map(([q, a]) => html`<details><summary>${q}</summary><p>${a}</p></details>`)}</div>
@@ -355,7 +367,7 @@ ${templates(ctx)}
 <section class="final sky">
   <h2>${t(raw('<span>No account.</span> <span>No tracking.</span> <span>Open source.</span>'), '无需账号，无追踪，免费开源。')}</h2>
   ${get(ctx)}
-  <p class="note">${t('Panels on this page are recreated from the app. Its windows, the macOS dictionary popup, Apple Notes and Muse are real screenshots; ChatGPT is drawn for illustration. Names, sites and numbers are fictional.', '本页交互面板按应用原样重建；应用窗口、macOS 词典弹窗、Apple 备忘录与 Muse 均为实机截图，ChatGPT 界面为示意图。示例中的姓名、网站与号码均为虚构。')} <a href="${path('/privacy')}">${t('Privacy & data handling', '隐私与数据处理说明')}</a></p>
+  <p class="note">${t('Panels on this page are recreated from the app. Its windows, the Windows preview, the macOS dictionary popup, Apple Notes and Muse are real screenshots; ChatGPT is drawn for illustration. Names, sites and numbers are fictional.', '本页交互面板按应用原样重建；应用窗口、Windows 预览版、macOS 词典弹窗、Apple 备忘录与 Muse 均为实机截图，ChatGPT 界面为示意图。示例中的姓名、网站与号码均为虚构。')} <a href="${path('/privacy')}">${t('Privacy & data handling', '隐私与数据处理说明')}</a></p>
 </section>`
   })
 }
@@ -371,7 +383,7 @@ export function download(ctx) {
   <img src="${ctx.asset('icon-512.png')}" width="128" height="128" alt="">
   <h1>${t('Install & set up.', '下载与配置指南')}</h1>
   ${get(ctx)}
-  <p class="note">${t('This download is for Mac. Windows x64 and ARM64 builds are in testing.', '此处下载的是 Mac 版。Windows x64 和 ARM64 版正在测试。')}</p>
+  <p class="note">${t('This download is for Mac. The Windows preview has no public download yet.', '此处下载的是 Mac 版。Windows 预览版暂未提供公开下载。')}</p>
 </div>
 <ol class="steps">
   <li>
@@ -410,6 +422,17 @@ export function download(ctx) {
     <div><dt>${t('Build from source', '从源码构建')}</dt><dd>${t('Requires Xcode.', '需要安装 Xcode。')}<pre><code>git clone https://github.com/${repo}
 cd popallinone/macos
 ./Scripts/bundle_app.sh</code></pre></dd></div>
+  </dl>
+</section>
+<section class="facts" id="windows">
+  <h2>Windows <span class="preview">${t('Preview', '预览版')}</span></h2>
+  <dl>
+    <div><dt>${t('Status', '当前状态')}</dt><dd>${t('In testing. The preview is not signed and does not update itself, and there is no public download yet.', '测试中。预览版尚未签名，不支持自动更新，暂未提供公开下载。')}</dd></div>
+    <div><dt>${t('Requirements', '系统要求')}</dt><dd>${t('Windows 11, x64 or ARM64', 'Windows 11，支持 x64 与 ARM64')}</dd></div>
+    <div><dt>${t('Try it now', '现在试用')}</dt><dd>${t('Build it from source with the', '按照')} <a href="https://github.com/${repo}/blob/main/DEVELOPMENT.md#6-windows">${t('Windows instructions', 'Windows 构建说明（英文）')}</a>${t('.', '从源码构建。')}</dd></div>
+    <div><dt>${t('Shortcuts', '快捷键')}</dt><dd>${keys('Alt', 'Shift', 'P')} ${t('action bar', '动作栏')} · ${keys('Alt', 'Shift', 'S')} ${t('Screen Brush', '屏幕画笔')} · ${keys('Alt', 'Shift', 'H')} ${t('History', '历史记录')}</dd></div>
+    <div><dt>${t('Mac only', '仅限 Mac')}</dt><dd>${t('Apple Translation, Apple Vision, Apple Notes, Bear, Shortcuts, iCloud sync, and Shell and AppleScript plugins. Windows reads text with PP-OCRv6 on your PC.', 'Apple 翻译、Apple Vision、Apple 备忘录、Bear、快捷指令、iCloud 同步，以及 Shell 与 AppleScript 插件。Windows 版使用 PP-OCRv6 在本机识别文字。')}</dd></div>
+    <div><dt>${t('Good to know', '使用须知')}</dt><dd>${t('Some apps give out their text only through a simulated copy, which can leave it in the clipboard history (Win+V). You can turn that off. Programs that run as administrator may not give out their text.', '部分应用只能通过模拟复制取词，所选文字可能留在剪贴板历史记录（Win+V）中，该功能可关闭。以管理员身份运行的窗口可能无法取词。')}</dd></div>
   </dl>
 </section>
 ${templates(ctx)}`

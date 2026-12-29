@@ -84,7 +84,7 @@ function stream(node, text) {
 
 /**
  * Makes a panel's buttons work. `text()` is what they act on, `translation()` a known answer `{ from, to, source, text }`,
- * `found` is what the third button stands for, `swap(card)` puts another panel in this one's place, `close()` removes it, `acts` adds the buttons of one kind of card and gets `bubble` to answer with.
+ * `found` is what the suggested button stands for, `swap(card)` puts another panel in this one's place, `close()` removes it, `acts` adds the buttons of one kind of card and gets `bubble` to answer with.
  */
 function wire(root, { text, translation, swap, close, found, acts: more = {} }) {
   const settle = () => { $('.bubble', root)?.remove(); root.querySelectorAll('[aria-expanded]').forEach(b => b.removeAttribute('aria-expanded')) }
@@ -124,8 +124,8 @@ function wire(root, { text, translation, swap, close, found, acts: more = {} }) 
     },
     save: b => bubble(b, t('Saves to Apple Notes, Obsidian, Notion, Logseq, Bear or a Markdown file.', '保存至 Apple 备忘录、Obsidian、Notion、Logseq、Bear 或 Markdown 文件。')),
     ai: b => stream(bubble(b), t('Sends the selection to your configured AI provider and streams the response here.', '将选中内容发送至已配置的 AI 服务，回答将在此流式输出。')),
+    search: b => menu(b, [link(t('Search Google', '用 Google 搜索'), `https://www.google.com/search?q=${encodeURIComponent(text())}`)]),
     more: b => menu(b, [
-      link(t('Search Google', '用 Google 搜索'), `https://www.google.com/search?q=${encodeURIComponent(text())}`),
       el('button', { type: 'button', textContent: t('Read aloud', '朗读'), onclick: e => { e.stopPropagation(); acts.speak(b) } }),
       ...TRANSFORMS.map(([label, change]) => el('button', { type: 'button', textContent: label, onclick: e => { e.stopPropagation(); copy(b, change(text())) } }))
     ]),
@@ -154,7 +154,7 @@ function wire(root, { text, translation, swap, close, found, acts: more = {} }) 
   document.addEventListener('pointerdown', e => { if (!root.contains(e.target)) settle() })
 }
 
-/** Puts what was recognized in the bar's third place, where the app puts it. */
+/** Puts what was recognized in the bar's place for it, where the app puts it. */
 function suggest(bar, found) {
   if (!found) return
   const b = el('button', { type: 'button' })

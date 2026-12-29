@@ -19,7 +19,7 @@ white.putalpha(cut)
 white = white.crop(cut.getbbox())
 white.save(web / "public/media/lookup.webp", quality=92, method=6)
 sizes["lookup"] = white.size
-for name in ("notes", "muse"):  # taken by hand, see README.md
+for name in ("notes", "muse", "windows-bar", "windows-translation"):  # taken by hand, see README.md
     for lang in ("en", "zh"):
         sizes[f"{name}-{lang}"] = Image.open(web / f"public/media/{name}-{lang}.webp").size
 Image.open(out / "dmg@2x.png").convert("RGB").save(web / "public/media/dmg.webp", quality=92, method=6)

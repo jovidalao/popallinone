@@ -11,12 +11,13 @@
   <a href="https://github.com/jovidalao/popallinone/releases/latest"><img src="https://img.shields.io/github/v/release/jovidalao/popallinone?label=release&color=1b66ea" alt="最新版本"></a>
   <a href="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml"><img src="https://github.com/jovidalao/popallinone/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 状态"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14 及以上">
+  <a href="#windows-预览版"><img src="https://img.shields.io/badge/Windows-%E9%A2%84%E8%A7%88%E7%89%88-orange" alt="Windows：预览版"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-lightgrey" alt="许可证：GPL-3.0"></a>
 </p>
 
 **[官网](https://popallin.one/zh/)** · **[下载](https://github.com/jovidalao/popallinone/releases/latest)** · **[插件](https://popallin.one/zh/plugins)** · **[更新日志](CHANGELOG.zh-CN.md)**
 
-在任意 Mac App 里选中文字，动作栏就在指针旁弹出。免费开源，不用注册，也没有追踪。
+在任意 Mac App 里选中文字，动作栏就在指针旁弹出。免费开源，不用注册，也没有追踪。[Windows 版](#windows-预览版)正在预览。
 
 <table>
   <tr>
@@ -39,11 +40,40 @@
 
 ## Windows 预览版
 
-[Windows 版](windows/)正在测试，支持 x64 和 ARM64。可用划词动作栏、离线取字、截图标注、翻译、AI、笔记、历史和经审核的插件。选中文字或按 **Alt+Shift+P** 打开动作栏，按 **Alt+Shift+S** 使用屏幕画笔，按 **Alt+Shift+H** 打开历史记录。从任务栏托盘进入设置。
+> [!IMPORTANT]
+> Windows 版目前是**预览版**：仍在测试，没有签名，也不会自动更新。暂时没有公开下载，需要[从源码构建](DEVELOPMENT.md#6-windows)。
 
-[构建和测试 Windows 版](DEVELOPMENT.md#6-windows)。目前公开下载仅提供 Mac 版，Windows 预览版不自动更新。密钥保存在 Windows 凭据管理器中。启用模拟复制后，剪贴板历史记录（Win+V）可能留有副本。以管理员身份运行的窗口可能无法取词。
+适用于 Windows 11 的原生应用，支持 x64 和 ARM64，动作栏和 Mac 版一样：选中文字，它就弹出来。
 
-Apple 翻译、Vision、Apple 备忘录、Bear、快捷指令、iCloud 同步、Shell 和 AppleScript 插件仅适用于 Mac。Windows 使用本地 PP-OCRv6，支持隔离运行的 JavaScript。外部 Python 或 AI 命令须经审核并明确授予完全访问权限。
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="web/public/media/windows-bar-zh.webp" alt="Windows 上的 Microsoft Edge 中，动作栏出现在选中的文字旁"></td>
+    <td width="50%" valign="top"><img src="web/public/media/windows-translation-zh.webp" alt="Windows 上的 Microsoft Edge 中，选中文字的译文"></td>
+  </tr>
+</table>
+
+**已经能用的**
+
+- **选中文字**：复制、翻译、搜索、问 AI、朗读、存成笔记、变换格式或直接替换原文。链接、颜色、算式、JSON 等离线识别。
+- **屏幕画笔**：涂抹屏幕上任意位置的文字，离线识别出来；圈一块区域就是截图，可以标注、打码、钉在屏幕上或翻译。
+- **接上你的服务**：Google 翻译、DeepL、Claude、ChatGPT、Gemini、Ollama、Obsidian、Notion、Logseq 和 Markdown 文件。密钥保存在 Windows 凭据管理器。
+- **还有**：可搜索的历史记录、插件、本机 AI 助手接入、浅色与深色外观、中英文界面。
+
+| 快捷键 | 作用 |
+| --- | --- |
+| **Alt+Shift+P** | 对选中的文字打开动作栏 |
+| **Alt+Shift+S** | 打开屏幕画笔 |
+| **Alt+Shift+H** | 打开历史记录 |
+
+设置从任务栏右侧的托盘图标进入。
+
+**和 Mac 版的区别**
+
+- Apple 翻译、Apple Vision、Apple 备忘录、Bear、快捷指令和 iCloud 同步只有 Mac 版有。Windows 版用 PP-OCRv6 在本机识别文字。
+- JavaScript 插件隔离运行。Python 插件和 AI 命令需要完全访问权限，由你看过源码后决定是否允许。Shell、AppleScript 插件，以及在动作栏末尾显示信息的插件还不能用。
+- 有些应用只能靠模拟复制取词，选中的文字可能留在剪贴板历史记录（Win+V）里，这个功能可以关掉。以管理员身份运行的窗口可能取不到文字。
+
+遇到问题请[提交 issue](https://github.com/jovidalao/popallinone/issues)，并注明用的是 Windows 预览版。
 
 ## 安装 Mac 版
 

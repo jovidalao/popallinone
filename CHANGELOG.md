@@ -4,7 +4,8 @@ All notable changes to PopAllInOne. After 1.3.0, a version is its year, its mont
 
 ## Unreleased
 
-- Windows x64 and ARM64 preview with selection actions, Screen Brush, local OCR, redaction, translation, AI, notes, history, plugin review and opt-in local agents. Includes bilingual settings, a tray menu, first-run guide, installer and portable package.
+- **Search on the bar**: Search now has its own button next to Translate, instead of waiting in •••. If you changed the order or the number of buttons, your bar stays as it is.
+- **Windows preview** for x64 and ARM64, with selection actions, Screen Brush, local OCR, redaction, translation, AI, notes, history, plugin review and opt-in local agents. Includes bilingual settings, a tray menu, first-run guide, installer and portable package. There is no public download yet.
 - The Mac app now lives in `macos/`, alongside `windows/`, `web/` and `Plugins/`. Both apps and the website use the same Swift plugin validator.
 
 ## 26.12.1

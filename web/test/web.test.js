@@ -62,7 +62,7 @@ test('the plugin docs are a page for people and Markdown for an AI', async () =>
 test('the Windows preview is described in both languages without an installer link', async () => {
   for (const url of ['/', '/zh', '/download', '/zh/download']) {
     const page = await guest.go(url)
-    assert.match(page.text, url.startsWith('/zh') ? /Windows x64 和 ARM64 版正在测试/ : /Windows x64 and ARM64 builds are in testing/)
+    assert.match(page.text, url.startsWith('/zh') ? /id="windows">[^]*?预览版[^]*?暂未提供公开下载/ : /id="windows">[^]*?Preview[^]*?no public download yet/)
     assert.doesNotMatch(page.text, /href="[^"]+\.(exe|msix|nupkg)"/i)
   }
 })
