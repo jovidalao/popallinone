@@ -4,11 +4,11 @@
     "net10.0": {
       "Jint": {
         "type": "Direct",
-        "requested": "[4.18.2, )",
-        "resolved": "4.18.2",
-        "contentHash": "ApG1uckFhwSYlVzIH0zjew6tR6qtk2eYkqkQ4iVksKakDzhTzydnPs3ai/3/Fit3o7keZtW7BIGjNJGzkQYM3Q==",
+        "requested": "[4.19.0, )",
+        "resolved": "4.19.0",
+        "contentHash": "jwtysM8MtjuvJdLadwSe8kvviRaY+BHBw1HrIvf3L2yE/YwHs+pVgC4aJDM60ggCsstEQnSIuvaoTlMSe1VaQQ==",
         "dependencies": {
-          "Acornima": "1.9.1"
+          "Acornima": "1.9.3"
         }
       },
       "Microsoft.ML.OnnxRuntime": {
@@ -28,8 +28,8 @@
       },
       "Acornima": {
         "type": "Transitive",
-        "resolved": "1.9.1",
-        "contentHash": "8dzVWz1AMyCaHq1DRU+qjNGd6jZyc4BgUBhl0qqdG0y+C02f2JASQaobF+O6A9vrW2QZL5Kx2q6V/KP3Q2LU+A=="
+        "resolved": "1.9.3",
+        "contentHash": "va8rMXBgZq6ideu/zyUzpEalxiCpZdNdDhlnvpvr80hNJjUbcI5QZPsuw2z+Je6kWHCZ27pJgnfwoIazHQNgWw=="
       },
       "Microsoft.ML.OnnxRuntime.Managed": {
         "type": "Transitive",
