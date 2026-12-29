@@ -78,7 +78,7 @@ jobs:
       # A new Windows 11 asks about privacy first, over the whole screen. Its Widgets come to the front by themselves, and then no selection is read.
       - run: |
           Get-Process | Where-Object MainWindowHandle -ne 0 | Format-Table Id, ProcessName, MainWindowTitle
-          New-Item HKLM:\SOFTWARE\Policies\Microsoft\Dsh -Force | New-ItemProperty -Name AllowNewsAndInterests -Value 0 -PropertyType DWord | Out-Null
+          powershell -NoProfile -Command 'Get-AppxPackage MicrosoftWindows.Client.WebExperience | Remove-AppxPackage'
           Stop-Process -Name WWAHost, CloudExperienceHost*, UserOOBEBroker, msoobe, Widget* -Force -ErrorAction SilentlyContinue
       - run: dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -diagnostics -class- PopAllInOne.App.Tests.SelectionInAppsTests
         env: { SCREENSHOTS: "${{ runner.temp }}/screenshots" }
