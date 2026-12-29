@@ -70,6 +70,7 @@ Settings are in the tray icon.
 **What is different from the Mac**
 
 - Apple Translation, Apple Vision, Apple Notes, Bear, Shortcuts and iCloud sync are Mac only. Windows reads text with PP-OCRv6 on your PC.
+- What came to the Mac in 26.12.1 is not there yet: your own icons, the tick after a click and jumping between sentences while a text is read aloud.
 - JavaScript plugins run isolated. Python plugins and AI commands need full access, which you approve after reading the source. Shell and AppleScript plugins, and plugins that write at the end of the bar, do not work.
 - Some apps give out their text only through a simulated copy, which can leave it in the clipboard history (Win+V). You can turn that off. Programs that run as administrator may not give out their text at all.
 

@@ -70,6 +70,7 @@
 **和 Mac 版的区别**
 
 - Apple 翻译、Apple Vision、Apple 备忘录、Bear、快捷指令和 iCloud 同步只有 Mac 版有。Windows 版用 PP-OCRv6 在本机识别文字。
+- Mac 版 26.12.1 新增的自选图标、点击后的对勾反馈和朗读时按句跳转，Windows 版还没有。
 - JavaScript 插件隔离运行。Python 插件和 AI 命令需要完全访问权限，由你看过源码后决定是否允许。Shell、AppleScript 插件，以及在动作栏末尾显示信息的插件还不能用。
 - 有些应用只能靠模拟复制取词，选中的文字可能留在剪贴板历史记录（Win+V）里，这个功能可以关掉。以管理员身份运行的窗口可能取不到文字。
 
