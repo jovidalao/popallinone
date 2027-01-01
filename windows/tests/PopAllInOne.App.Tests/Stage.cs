@@ -25,14 +25,15 @@ internal static class Mouse
 {
     private const int Pause = 12;
 
-    /// `rest`: how long the mouse stands still before it is let go.
-    public static void Drag(Point from, Point to, int rest = 0)
+    /// `rest`: how long the mouse stands still before it is let go. `until`: what it waits for then.
+    public static void Drag(Point from, Point to, int rest = 0, Func<bool>? until = null)
     {
         MoveTo(from);
         Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN);
         for (var i = 1; i <= 8; i++) MoveTo(new(from.X + (to.X - from.X) * i / 8, from.Y + (to.Y - from.Y) * i / 8));
         Thread.Sleep(rest);
-        Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP);
+        try { if (until is not null) Target.Until(until, "the drag to begin"); }
+        finally { Button(MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP); }
     }
 
     public static void Click(Point p, int times = 1)
@@ -63,13 +64,23 @@ internal static class Mouse
 }
 
 /// A new Windows opens its Start menu by itself, and that is above every window.
-public sealed class CleanDesktop
+/// And the first selection waits for .NET, UI Automation and the clipboard to be read from the disk, in both apps. That can take longer than the app waits for an answer,
+/// so it is done once before the tests, and not left to the one that happens to come first.
+public sealed class CleanDesktop : IAsyncLifetime
 {
-    public CleanDesktop()
+    public async ValueTask InitializeAsync()
     {
         Keys.Press(0, VIRTUAL_KEY.VK_ESCAPE);
         Thread.Sleep(700);
+        using var stage = new Stage();
+        using var target = new Target(patience: 60);
+        await stage.Select(() => Mouse.Drag(target.At("editor", 4), target.At("editor", 15), rest: 60));
+        var (silent, version) = (target["silent"], stage.Clipboard.Version);
+        await stage.Select(() => Mouse.Drag(new(silent.X + 20, silent.Y + 20), new(silent.X + 200, silent.Y + 20)));
+        for (var watch = Stopwatch.StartNew(); stage.Clipboard.Version == version && watch.Elapsed.TotalSeconds < 10; Thread.Sleep(50)) { }
     }
+
+    public ValueTask DisposeAsync() => default;
 }
 
 /// The part of the app that reads and writes selections, without its windows.
@@ -86,7 +97,7 @@ internal sealed class Stage : IDisposable
     public Stage()
     {
         Clipboard = new(Input);
-        Reader = new(Input, Clipboard, Automation);
+        Reader = new(Input, Clipboard, Automation) { Patience = 5000 }; // these tests are about what it reads, not about how busy the machine is
         Writer = new(Clipboard, Automation, Reader);
         Input.Gestures.Selected += g => { lock (Gestures) Gestures.Add(g); };
         Input.WatchesMouse = true;
@@ -114,14 +125,14 @@ internal sealed class Target : IDisposable
     private readonly Dictionary<string, Rectangle> parts = [];
     private AppWindow window;
 
-    public Target()
+    public Target(int patience = 20)
     {
         var places = Path.GetTempFileName();
         File.Delete(places);
         process = Process.Start(Path.Combine(AppContext.BaseDirectory, "TargetApp.exe"), [places]);
         try
         {
-            Until(() => File.Exists(places), "the target app to open");
+            Until(() => File.Exists(places), "the target app to open", patience);
             foreach (var line in File.ReadAllLines(places).Select(l => l.Split(' '))) parts[line[0]] = new(int.Parse(line[1]), int.Parse(line[2]), int.Parse(line[3]), int.Parse(line[4]));
             // ContentRendered can precede the end of Windows 11's opening animation.
             // A moving frame is correctly rejected as a window drag by GestureWatch.

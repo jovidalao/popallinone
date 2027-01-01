@@ -152,6 +152,8 @@ public sealed class WholeApp : IDisposable
         // A WPF hit test alone does not tell us whether a window above this one receives the click.
         Mouse.MoveTo(PlaceOf(element).Middle());
         Until(() => element.IsMouseOver && element.IsEnabled, $"the active control {idOrName} to receive the pointer");
+        // After a change, WPF looks again for what is under the mouse once it has nothing better to do. A press that comes before that is lost.
+        app.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Mouse.Click(PlaceOf(element).Middle());
     }
 

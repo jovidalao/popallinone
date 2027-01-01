@@ -80,6 +80,13 @@ jobs:
           Get-Process | Where-Object MainWindowHandle -ne 0 | Format-Table Id, ProcessName, MainWindowTitle
           powershell -NoProfile -Command 'Get-AppxPackage MicrosoftWindows.Client.WebExperience | Remove-AppxPackage'
           Stop-Process -Name WWAHost, CloudExperienceHost*, UserOOBEBroker, msoobe, Widget* -Force -ErrorAction SilentlyContinue
+      # GitHub's own agent on the machine asks WSL for its state every 30 seconds. The ARM64 image has no WSL, so Windows opens a window that offers to install it, in front of the app that is tested.
+      # And OneDrive starts for the first time some minutes after the machine, and keeps it busy. Nothing here needs them: a program that does nothing runs in their place.
+      - run: |
+          foreach ($name in 'wsl', 'OneDrive', 'OneDriveSetup') {
+            New-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$name.exe" -Force | New-ItemProperty -Name Debugger -Value systray.exe | Out-Null
+            Stop-Process -Name $name -Force -ErrorAction SilentlyContinue
+          }
       - run: dotnet run --no-build --project tests/PopAllInOne.App.Tests -- -diagnostics -class- PopAllInOne.App.Tests.SelectionInAppsTests
         env: { SCREENSHOTS: "${{ runner.temp }}/screenshots" }
       - name: Read local documents in Notepad, Edge and Chrome
