@@ -145,8 +145,8 @@ public sealed class BrushSession : IDisposable
         Changed?.Invoke();
     }
 
-    /// The mouse, with its button held or not.
-    public void Move(Spot p)
+    /// The mouse, with its button held or not. `way`: where it was since the last event, which only a line needs to know.
+    public void Move(Spot p, IEnumerable<Spot>? way = null)
     {
         if (drag is { } d)
         {
@@ -156,14 +156,20 @@ public sealed class BrushSession : IDisposable
         }
         if (handle is { } h) { DragEnd(h.IsStart, new(p.X + h.Offset.X, p.Y + h.Offset.Y)); return; }
         if (Phase != BrushPhase.Drawing) { Hover(p); return; }
-        if (Points[^1].DistanceTo(p) < 2 * Scale) return;
-        Points.Add(p);
+        if (!Lengthen([.. way ?? [], p])) return;
         if (Mode == BrushMode.Smart && DateTime.UtcNow - classified > TimeSpan.FromMilliseconds(60)) (IsLoop, classified) = (Strokes.IsLoop(AtFullSize(Points)), DateTime.UtcNow);
         Preview();
         Changed?.Invoke();
     }
 
-    public void Up(Spot p)
+    private bool Lengthen(IEnumerable<Spot> way)
+    {
+        var count = Points.Count;
+        foreach (var p in way) if (Points[^1].DistanceTo(p) >= 2 * Scale) Points.Add(p);
+        return Points.Count > count;
+    }
+
+    public void Up(Spot p, IEnumerable<Spot>? way = null)
     {
         if (drag is { } d)
         {
@@ -182,6 +188,7 @@ public sealed class BrushSession : IDisposable
         }
         else if (Phase == BrushPhase.Drawing)
         {
+            Lengthen(way ?? []);
             Points.Add(p);
             _ = Settle();
         }

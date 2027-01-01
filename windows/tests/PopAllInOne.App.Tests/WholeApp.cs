@@ -55,6 +55,8 @@ public sealed class WholeApp : IDisposable
 
     internal T On<T>(Func<T> work) => app.Dispatcher.Invoke(work);
     internal void On(Action work) => app.Dispatcher.Invoke(work);
+    /// Keeps the thread of the interface busy, and does not wait for it.
+    internal void Keep(int milliseconds) => app.Dispatcher.BeginInvoke(() => Thread.Sleep(milliseconds));
 
     /// Closes everything, for the next test.
     internal void Reset()
