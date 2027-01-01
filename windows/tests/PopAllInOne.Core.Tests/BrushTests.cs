@@ -99,6 +99,42 @@ public sealed class BrushTests : IDisposable
         await Pump.Until(() => isEnded, "left");
     });
 
+    /// A busy app hears of the mouse once in a while. Where it was meanwhile makes the line what it is, and that counts at once.
+    [Fact]
+    public void TheWayBetweenTwoEventsBelongsToTheLine() => Pump.Run(async () =>
+    {
+        using var session = Start();
+        var loop = Loop(300, 150, 120, 80);
+        session.Move(loop[0], loop); // nothing is being drawn yet
+        session.Down(loop[0]);
+        session.Move(loop[30], loop[..31]);
+        Assert.Equal(loop[..31], session.Points);
+        session.Move(loop[35], loop[31..36]);
+        Assert.Equal(loop[..36], session.Points);
+        session.Up(loop[^1], loop[36..]);
+        Assert.True(session.IsLoop);
+        await Pump.Until(() => taken.Count == 1, "picture");
+        Assert.InRange(taken[0].Picture!.Width, 243, 247);
+        Assert.InRange(taken[0].Picture!.Height, 163, 167);
+    });
+
+    /// The place of the event itself is the last one of its way. The words must be looked for all the same.
+    [Fact]
+    public void ALineThatComesInOnePieceIsLookedAtAtOnce() => Pump.Run(() =>
+    {
+        using var session = Start();
+        var loop = Loop(300, 150, 120, 80);
+        var changes = 0;
+        session.Changed += () => changes++;
+        session.Down(loop[0]);
+        changes = 0;
+        session.Move(loop[^1], loop);
+        Assert.Equal((true, 1), (session.IsLoop, changes));
+        session.Move(loop[^1], [loop[^1]]); // and one that goes nowhere is not
+        Assert.Equal(1, changes);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public void ALoopBecomesAPictureWhoseFrameCanStillChange() => Pump.Run(async () =>
     {

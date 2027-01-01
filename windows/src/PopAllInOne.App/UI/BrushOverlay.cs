@@ -34,6 +34,7 @@ internal sealed class BrushOverlay : Floating
 
     private bool isAwake;
     private double lastFrame, opened, settledAt = -1;
+    private (int Time, short X, short Y) lastMove;
     private Rect target;
     private Point? lastSpark;
     private BrushPhase phase;
@@ -59,9 +60,9 @@ internal sealed class BrushOverlay : Floating
         Content = new Grid { Children = { frozen, decoration } };
 
         session.Changed += OnChanged;
-        MouseLeftButtonDown += (_, e) => { CaptureMouse(); session.Down(At(e)); };
-        MouseMove += (_, e) => session.Move(At(e));
-        MouseLeftButtonUp += (_, e) => { if (IsMouseCaptured) ReleaseMouseCapture(); session.Up(At(e)); };
+        MouseLeftButtonDown += (_, e) => { CaptureMouse(); _ = Way(e); session.Down(At(e)); };
+        MouseMove += (_, e) => session.Move(At(e), Way(e));
+        MouseLeftButtonUp += (_, e) => { if (IsMouseCaptured) ReleaseMouseCapture(); session.Up(At(e), Way(e)); };
         MouseRightButtonDown += (_, _) => session.End();
         ContentRendered += (_, _) =>
         {
@@ -103,7 +104,32 @@ internal sealed class BrushOverlay : Floating
     private Spot At(MouseEventArgs e)
     {
         var screenPoint = PointToScreen(e.GetPosition(this));
-        return new(Math.Clamp(screenPoint.X - screen.X, 0, screen.Width), Math.Clamp(screenPoint.Y - screen.Y, 0, screen.Height));
+        return OnScreen(screenPoint.X, screenPoint.Y);
+    }
+
+    private Spot OnScreen(double x, double y) => new(Math.Clamp(x - screen.X, 0, screen.Width), Math.Clamp(y - screen.Y, 0, screen.Height));
+
+    /// Where the mouse was since the last event, this one included. Windows joins all moves that wait for this thread into one,
+    /// and a loop that is drawn while it is busy would lose its corners. It still knows the last 64 places.
+    private unsafe List<Spot> Way(MouseEventArgs e)
+    {
+        var at = PInvoke.GetMessagePos();
+        var (now, since) = ((Time: e.Timestamp, X: (short)at, Y: (short)(at >> 16)), lastMove);
+        lastMove = now;
+        List<Spot> way = [];
+        var isPast = false;
+        Span<MOUSEMOVEPOINT> places = stackalloc MOUSEMOVEPOINT[64];
+        // It works with 16 bits, which are negative left of the main monitor and above it.
+        var count = PInvoke.GetMouseMovePointsEx((uint)sizeof(MOUSEMOVEPOINT), new MOUSEMOVEPOINT { x = (ushort)now.X, y = (ushort)now.Y }, places, GET_MOUSE_MOVE_POINTS_EX_RESOLUTION.GMMP_USE_DISPLAY_POINTS);
+        for (var i = 0; i < count; i++) // the newest comes first, and may be newer than this event; -1 if it knows nothing
+        {
+            var p = (Time: (int)places[i].time, X: (short)places[i].x, Y: (short)places[i].y);
+            isPast |= p.Time - now.Time < 0 || p == now;
+            if (p.Time - since.Time < 0 || p == since) break;
+            if (isPast) way.Add(OnScreen(p.X, p.Y));
+        }
+        way.Reverse();
+        return way;
     }
 
     private Spot Pointer => Screens.Pointer is var p ? new(p.X - screen.X, p.Y - screen.Y) : default;

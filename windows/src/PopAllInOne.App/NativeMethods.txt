@@ -43,8 +43,10 @@ GetGUIThreadInfo
 GetKeyState
 GetLastInputInfo
 GetMessage
+GetMessagePos
 GetModuleHandle
 GetMonitorInfo
+GetMouseMovePointsEx
 GetOpenClipboardWindow
 GetPackageFullName
 GetScaleFactorForMonitor

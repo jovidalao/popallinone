@@ -387,21 +387,9 @@ public sealed class AppTests : IDisposable
     [Fact]
     public void ALoopTakesAPictureThatCanStillBeMoved()
     {
-        _ = Other;
-        app.On(() => { _ = app.It.Run(ShortcutAction.ForceScreenshot); });
-        app.Opened<BrushOverlay>();
-        var middle = Other["editor"].Middle();
-        Mouse.MoveTo(new(middle.X + 100, middle.Y));
-        Mouse.Button(Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN);
-        for (var i = 1; i <= 24; i++) Mouse.MoveTo(new(middle.X + (int)(100 * Math.Cos(i * Math.PI / 12)), middle.Y + (int)(60 * Math.Sin(i * Math.PI / 12))));
-        WholeApp.Shoot("brush-loop");
-        Mouse.Button(Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP);
-        var card = app.Opened<PictureCard>();
-        Thread.Sleep(400);
+        var card = DrawALoop();
         WholeApp.Shoot("brush-picture");
-        var (id, size) = app.On(() => (card.Capture.Id, card.Picture.Bounds.Size));
-        Assert.InRange(size.Width, 195, 215);
-        Assert.InRange(size.Height, 115, 135);
+        var id = app.On(() => card.Capture.Id);
         var before = app.On(() => card.Capture.ImagePath);
         Hand.Press(0, VK_RIGHT);
         app.Until(() => app.It.OpenCard!.Capture is { } now && now.Id == id && now.ImagePath != before, "the picture to follow the frame");
@@ -409,6 +397,31 @@ public sealed class AppTests : IDisposable
         app.Until(() => !app.It.IsBrushing, "the copy to end the brush");
         Assert.Contains(app.It.Clipboard.Take()!.Formats, f => f.Format == Windows.Win32.PInvoke.RegisterClipboardFormat("PNG"));
         Assert.Single(app.It.History.Items, i => i.Id == id);
+    }
+
+    /// Windows joins the moves of the mouse that the app is too busy for into one.
+    [Fact]
+    public void ALoopKeepsItsShapeWhenTheAppIsBusy() => DrawALoop(busy: 600);
+
+    /// `busy`: for so many milliseconds the app does not look at the mouse, which is longer than the loop takes.
+    private PictureCard DrawALoop(int busy = 0)
+    {
+        _ = Other;
+        app.On(() => { _ = app.It.Run(ShortcutAction.ForceScreenshot); });
+        app.Opened<BrushOverlay>();
+        var middle = Other["editor"].Middle();
+        Mouse.MoveTo(new(middle.X + 100, middle.Y));
+        if (busy > 0) app.Keep(busy);
+        Mouse.Button(Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTDOWN);
+        for (var i = 1; i <= 24; i++) Mouse.MoveTo(new(middle.X + (int)(100 * Math.Cos(i * Math.PI / 12)), middle.Y + (int)(60 * Math.Sin(i * Math.PI / 12))));
+        if (busy == 0) WholeApp.Shoot("brush-loop");
+        Mouse.Button(Windows.Win32.UI.Input.KeyboardAndMouse.MOUSE_EVENT_FLAGS.MOUSEEVENTF_LEFTUP);
+        var card = app.Opened<PictureCard>();
+        Thread.Sleep(400);
+        var size = app.On(() => card.Picture.Bounds.Size);
+        Assert.InRange(size.Width, 195, 215);
+        Assert.InRange(size.Height, 115, 135);
+        return card;
     }
 }
 
