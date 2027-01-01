@@ -68,8 +68,11 @@ internal sealed class Automation : IDisposable
     // MARK: Elements
 
     /// Our own windows are never asked: they answer on the thread of the interface, which may be waiting.
-    public IUIAutomationElement? At(Point p) => AppWindow.At(p).IsOurs ? null : Try(() => api.ElementFromPointBuildCache(p, basics));
-    public IUIAutomationElement? Focused => AppWindow.Front.IsOurs ? null : Try(() => api.GetFocusedElementBuildCache(basics));
+    /// While a window of ours fades in, the mouse still goes through it, but UI Automation finds it already. So what it finds is checked too:
+    /// the bar would take its own buttons for a popup of the app, and move out of their way.
+    public IUIAutomationElement? At(Point p) => AppWindow.At(p).IsOurs ? null : NotOurs(Try(() => api.ElementFromPointBuildCache(p, basics)));
+    public IUIAutomationElement? Focused => AppWindow.Front.IsOurs ? null : NotOurs(Try(() => api.GetFocusedElementBuildCache(basics)));
+    private static IUIAutomationElement? NotOurs(IUIAutomationElement? e) => e is not null && Try(() => e.CachedProcessId) != Environment.ProcessId ? e : null;
     public IUIAutomationElement? Parent(IUIAutomationElement e) => Try(() => walker.GetParentElementBuildCache(e, basics));
     public bool IsSame(IUIAutomationElement? a, IUIAutomationElement? b) => a is not null && b is not null && Try(() => (bool)api.CompareElements(a, b));
 

@@ -3,6 +3,7 @@ using PopAllInOne.Tests;
 using static Windows.Win32.UI.Input.KeyboardAndMouse.VIRTUAL_KEY;
 using Brushes = System.Windows.Media.Brushes;
 using Point = System.Drawing.Point;
+using UIElement = System.Windows.UIElement;
 
 namespace PopAllInOne.App.Tests;
 
@@ -110,6 +111,22 @@ public sealed class AppTests : IDisposable
             WholeApp.Shoot("menu-dark", Rectangle.Union(app.On(() => Floating.Showing.OfType<Menu>().First().Frame), app.On(() => bar.Frame)));
         }
         finally { app.On(() => Theme.Use(AppearancePreset.Light)); }
+    }
+
+    /// While it fades in, the mouse goes through it, but UI Automation finds it. Its own buttons are no popup of the app to get out of the way of.
+    [Fact]
+    public async Task TheBarIsNotInItsOwnWay()
+    {
+        var bar = SelectQuickBrown();
+        var (frame, scale, own) = (app.On(() => bar.Frame), app.On(() => bar.Scale), app.PlaceOf(app.Find(bar, "builtin.copy")).Middle());
+        app.On(() =>
+        {
+            var content = (UIElement)bar.Content;
+            content.BeginAnimation(UIElement.OpacityProperty, null);
+            content.Opacity = 0;
+        });
+        app.Until(() => !AppWindow.At(own).IsOurs, "the mouse to go through the bar");
+        Assert.DoesNotContain(await app.It.Automation.Run(() => app.It.Automation.Buttons([frame], scale, () => true)) ?? [], button => button.Contains(own));
     }
 
     [Fact]
