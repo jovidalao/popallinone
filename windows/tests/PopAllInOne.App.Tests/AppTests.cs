@@ -130,6 +130,16 @@ public sealed class AppTests : IDisposable
     }
 
     [Fact]
+    public async Task AWindowThatOnlySaysItCameToTheFrontIsNotTheLastApp()
+    {
+        using var second = new Target();
+        var window = AppWindow.Shown().First(w => w.ProcessId == second.ProcessId);
+        Other.EnsureFront(Other.At("editor", 4));
+        var last = await app.It.Input.Ask(() => { app.It.Input.CameToFront(window); return app.It.Input.LastExternalApp; });
+        Assert.Equal(Other.ProcessId, last?.ProcessId);
+    }
+
+    [Fact]
     public void TheShortcutBringsABarForTheKeyboard()
     {
         SelectQuickBrown();

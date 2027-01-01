@@ -113,7 +113,14 @@ internal sealed class InputThread : IDisposable
         Application.Run();
     }
 
-    private void OnForeground(HWINEVENTHOOK hook, uint @event, HWND hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime) => RememberExternal(new(hwnd));
+    private void OnForeground(HWINEVENTHOOK hook, uint @event, HWND hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime) => CameToFront(new(hwnd));
+
+    /// A window can say so and not be there, as OneDrive's does when it starts. The app that stays in front says nothing then, so it is looked at too.
+    internal void CameToFront(AppWindow window)
+    {
+        RememberExternal(window);
+        RememberExternal(AppWindow.Front);
+    }
 
     internal static bool IsShellApp(string id) => id is "explorer.exe" or "shellexperiencehost.exe" or "startmenuexperiencehost.exe" or "searchhost.exe";
 
