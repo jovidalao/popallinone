@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace PopAllInOne;
 
-public enum ActionCategory { Builtin, AiMenu, SearchMenu, NoteMenu, TransformMenu, AiPrompt, Plugin, ScriptPlugin, Folder }
+public enum ActionCategory { Builtin, AiMenu, SearchMenu, NoteMenu, TransformMenu, AiPrompt, Plugin, ScriptPlugin, Folder, FolderMenu }
 
 [Flags]
 public enum PayloadKinds { Text = 1, Image = 2, Both = 3 }
@@ -67,7 +67,7 @@ public sealed record ActionItem(string Id, string Title, ActionIcon Icon, Action
     public bool HasSubmenu { get; init; }
     /// A color such as `#5393FF`, shown on the button.
     public string? Swatch { get; init; }
-    /// The actions of a folder that fit the current selection.
+    /// The actions of a folder that fit the current selection, or the programs that can open a folder of the disk.
     public IReadOnlyList<ActionItem> Children { get; init; } = [];
 
     public bool Takes(PayloadKind kind) => Kinds.HasFlag(kind == PayloadKind.Image ? PayloadKinds.Image : PayloadKinds.Text);
@@ -144,9 +144,9 @@ public static class ActionSearch
         return [string.Concat(title.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c))), string.Concat(words), string.Concat(words.Select(w => w[0]))];
     }
 
-    /// Opens the folders, then keeps the actions whose title matches.
+    /// Opens the folders and the programs for one of the disk, then keeps the actions whose title matches.
     public static List<ActionItem> Filter(IEnumerable<ActionItem> actions, string query) =>
-        [.. actions.SelectMany(a => a.Category == ActionCategory.Folder ? a.Children : [a]).Where(a => Matches(a.Title, query))];
+        [.. actions.SelectMany(a => a.Category is ActionCategory.Folder or ActionCategory.FolderMenu ? a.Children : [a]).Where(a => Matches(a.Title, query))];
 }
 
 /// What the menu of the AI button lists: picks for this selection, the shipped operations, then the user's own prompts.

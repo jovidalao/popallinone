@@ -114,6 +114,10 @@ public struct SmartContentAnalysis: Equatable, Sendable {
     public var email: String?
     public var phoneNumber: String?
     public var existingLocalFileURL: URL?
+    /// Whether `existingLocalFileURL` is a folder. An app or a project that Finder shows as one file is none.
+    public var isLocalFolder: Bool = false
+    /// The folder itself, or the one that the file is in.
+    public var localFolderURL: URL? { isLocalFolder ? existingLocalFileURL : existingLocalFileURL?.deletingLastPathComponent() }
     public var color: DetectedColorValue?
     public var timestampDate: Date?
     public var timestampFormatted: String?
@@ -245,6 +249,7 @@ public enum SmartContentDetector {
         // 4. Existing Local File / Folder Path
         if preferences.detectLocalPaths && isSingleLine && length <= 1024 {
             result.existingLocalFileURL = detectExistingLocalPath(trimmed)
+            result.isLocalFolder = result.existingLocalFileURL.map(isFolder) ?? false
         }
 
         // 5. Color literal (#HEX / rgb() / hsl())
@@ -405,6 +410,12 @@ public enum SmartContentDetector {
         let expanded = (candidate as NSString).expandingTildeInPath
         guard FileManager.default.fileExists(atPath: expanded) else { return nil }
         return URL(fileURLWithPath: expanded)
+    }
+
+    private static func isFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
+        return (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isPackageKey]))?.isPackage != true
     }
 
     public static func detectColor(_ text: String) -> DetectedColorValue? {

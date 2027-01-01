@@ -195,7 +195,7 @@ internal sealed class ActionsPage : SettingsView
             ("Links & Domains", "网页链接 / 裸域名", "Open in the browser", "一键在浏览器中打开", d => d.DetectUrls, (d, v) => d with { DetectUrls = v }),
             ("Email Addresses", "邮箱地址", "Write an email", "一键唤起邮件撰写", d => d.DetectEmails, (d, v) => d with { DetectEmails = v }),
             ("Phone Numbers", "电话号码", "Call with the phone app", "用手机连接等应用拨号", d => d.DetectPhones, (d, v) => d with { DetectPhones = v }),
-            ("Files & Folders", "本地文件 / 目录路径", "Show in File Explorer", "在文件资源管理器中定位", d => d.DetectLocalPaths, (d, v) => d with { DetectLocalPaths = v }),
+            ("Files & Folders", "本地文件 / 目录路径", "Open in a terminal or coding agent, or show in File Explorer", "用终端、编程助手打开，或在文件资源管理器中定位", d => d.DetectLocalPaths, (d, v) => d with { DetectLocalPaths = v }),
             ("Colors (#HEX, RGB, HSL)", "颜色色值 (#HEX / RGB / HSL)", "Shows the color and converts it", "动作栏显色与格式转换", d => d.DetectColors, (d, v) => d with { DetectColors = v }),
             ("Calculations", "数学算式求值", "The result right on the bar", "直接在动作栏显示计算结果", d => d.DetectMath, (d, v) => d with { DetectMath = v }),
             ("Dates, Places & Units", "日期、地点与单位", "Calendar, maps, flights, parcels, conversion", "加日历、看地图、查航班快递、换算", d => d.DetectEntities, (d, v) => d with { DetectEntities = v })

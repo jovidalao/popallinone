@@ -112,6 +112,7 @@ PopAllInOne/
 │       │   ├── AgentAccess.swift              # App-side Unix socket server for external AI agents: per-call permission checks, redaction, audit log
 │       │   ├── AgentSetup.swift               # Installs shared Agent Skill (~/.agents/skills/popallinone) and updates project AGENTS.md blocks
 │       │   ├── SmartContentDetector.swift     # 16+ local offline semantic detectors (URLs, JSON, JWT, timestamps, math, cron, code/errors, etc.)
+│       │   ├── FolderOpener.swift             # Opens a folder of the disk in a terminal or coding agent: what is installed, the default, the menu, links and scripts
 │       │   ├── EntityDetector.swift           # Dates, addresses, flights, parcels, units via DataDetection (macOS 26+), with the limits that keep it quiet
 │       │   ├── ShortcutActions.swift          # What the Shortcuts actions do (declared in Sources/PopAllInOne/ShortcutIntents.swift)
 │       │   └── AppUpdater.swift               # Sparkle; active only in published builds that carry the public key. Its window can open behind others, so the menu bar panel and About show the new version too
@@ -254,6 +255,13 @@ PopAllInOne/
   - Official review signatures (`--- signature <base64 Ed25519>`) are verified offline against `PluginSignature.officialPublicKeys`; any tampered or untrusted signature is rejected at both `PluginPackageIO.parse` and `PluginStore.saveApprovedPlugin`.
   - Importing external JSON backups (`AppSettings.applyImportedSettings`) automatically disables executable CLI providers pending manual re-approval and re-keys Keychain credential IDs whenever a provider's endpoint host differs from the local configuration.
 - **Fail-Closed Screenshot Redaction**: `ImageAnnotationRenderer.render` throws immediately if any CoreImage filter or graphics context fails, never falling back to the unredacted image. The card is hidden and its actions stay locked (`RecentCapturesStore.redactionEditingURL`) while `ImageAnnotationEditor` has its image open. The renderer draws mosaics first, then masks, then the other marks: a mosaic is made from the original, so drawn later it could bring back what a mask covers.
+
+- **Opening a Folder** (`FolderOpener.swift`, on Windows `FolderOpeners.cs`): a selected path, or what is selected in Finder or File Explorer when the user summons the bar with the keyboard.
+  - It starts only from a click. The tool gets the folder and nothing else: no prompt and no flag that skips its own questions. `popagent` has no way to it.
+  - Nothing is written into the folder. The Mac's script for a command line agent lives in a temporary folder and stops when `cd` fails, so an agent never starts in the wrong place.
+  - Command line agents are the enabled ones from the settings, so a backup from elsewhere, which disables them, cannot put a program of its own into this menu. The user's own CLI entries are made for one prompt and are not offered.
+  - A path goes into a link fully percent-encoded (`claude://code/new?folder=`, `codex://threads/new?path=`, `warp://action/new_window?path=`).
+  - The tool picked last becomes the default. That is a habit of this computer: it is in no backup and is not synced.
 
 ### 3.6 UI Performance, Design Tokens, and Window Lifecycle
 

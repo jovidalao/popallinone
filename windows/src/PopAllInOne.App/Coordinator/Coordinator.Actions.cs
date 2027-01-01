@@ -62,6 +62,7 @@ internal sealed partial class Coordinator
             case "special.compose_email": if (analysis.Email is { } email) Desktop.Open("mailto:" + email); break;
             case "special.call_phone": if (analysis.Phone is { } phone) Desktop.Open("tel:" + string.Concat(phone.Where(c => char.IsAsciiDigit(c) || c == '+'))); break;
             case "special.reveal_file": if (analysis.LocalPath is { } path) Shell.Reveal(path); break;
+            case var id when id.StartsWith(FolderOpener.Prefix): if (analysis.Folder is { } folder) FolderOpener.Open(id, folder, Settings); break;
             case "special.add_event" or "special.open_map" or "special.flight" or "special.track_parcel" or "special.convert_unit":
                 if (analysis.Entity is { } entity) Perform(entity, capture, held);
                 break;

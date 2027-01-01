@@ -230,12 +230,13 @@ internal struct SettingsMainView: View {
             (L("Action Icons", "动作图标"), "icon 图标 换图标 kubai change symbol", SettingsWindowController.actionsTab, nil),
             (L("Action Folders", "动作文件夹"), "folder group 分组 文件夹", SettingsWindowController.actionsTab, nil),
             (L("Word Count Badge", "字数统计徽标"), "word count badge 字数 词数", SettingsWindowController.actionsTab, nil),
-            (L("Smart Content Detection", "智能内容识别"), "链接 JSON JWT 时间戳 语义识别 日期 日历 地址 地图 航班 快递 单位 换算 smart detection date address flight parcel unit", SettingsWindowController.actionsTab, nil),
+            (L("Smart Content Detection", "智能内容识别"), "链接 JSON JWT 时间戳 语义识别 日期 日历 地址 地图 航班 快递 单位 换算 文件夹 目录 路径 smart detection date address flight parcel unit folder path", SettingsWindowController.actionsTab, nil),
             (L("Global Shortcuts", "全局快捷键"), "hotkey shortcut 唤醒画笔 键盘唤起 历史", SettingsWindowController.shortcutsTab, nil),
             (L("OCR Providers", "OCR 服务配置"), "文字识别 vision 百度 tesseract 多模态 ocr", SettingsWindowController.providersTab, .ocr),
             (L("Translation Engines", "翻译引擎"), "DeepL Google translate AI 翻译 互译 对比 多个结果 compare several results", SettingsWindowController.providersTab, .translation),
             (L("Translation Languages", "翻译语言"), "first second target language 第一语言 第二语言 目标语言 互译 方向", SettingsWindowController.providersTab, .translation),
             (L("Search Engines", "搜索引擎"), "search google bing perplexity github youtube reddit x twitter 小红书 bilibili 百度 维基 学术 firecrawl tavily exa brave serper API", SettingsWindowController.providersTab, .search),
+            (L("Terminal App", "终端 App"), "terminal Ghostty iTerm2 Warp 终端 打开文件夹 open folder", SettingsWindowController.providersTab, .ai),
             (L("AI Connections", "AI 连接"), "API Key CLI Claude Codex OpenAI Gemini DeepSeek Ollama magpie 模型 Prompt 提示词 桌面 App", SettingsWindowController.providersTab, .ai),
             (L("Text-to-Speech", "朗读语音"), "TTS speech voice 发音 音色 语速 试听 OpenAI", SettingsWindowController.providersTab, .tts),
             (L("Notes Integration", "笔记同步"), "Obsidian Notion Apple Notes 备忘录 Logseq Bear Markdown 收藏 剪藏", SettingsWindowController.providersTab, .notes),
@@ -1371,7 +1372,7 @@ private struct SmartAndActionsSettingsTab: View {
         case .folder:
             let count = settings.actionFolders.first { $0.id == item.id }?.actionIDs.count ?? 0
             return L("Folder · \(count) items", "文件夹 · \(count) 项")
-        case .builtin, .searchMenu, .textTransformMenu: return nil
+        case .builtin, .searchMenu, .textTransformMenu, .folderMenu: return nil
         }
     }
 
@@ -1505,7 +1506,7 @@ private struct SmartAndActionsSettingsTab: View {
                         smartCheckbox(L("Web Links & Domains", "网页链接 / 裸域名"), subtitle: L("Open directly in browser", "一键在浏览器中打开"), isOn: $settings.smartDetection.detectURLs, palette: palette)
                         smartCheckbox(L("Email Addresses", "邮箱地址"), subtitle: L("Compose email in one click", "一键唤起邮件撰写"), isOn: $settings.smartDetection.detectEmails, palette: palette)
                         smartCheckbox(L("Phone Numbers", "电话号码"), subtitle: L("Call or FaceTime", "一键拨号或 FaceTime"), isOn: $settings.smartDetection.detectPhones, palette: palette)
-                        smartCheckbox(L("Local File & Folder Paths", "本地文件 / 目录路径"), subtitle: L("Reveal in Finder", "在访达中定位显示"), isOn: $settings.smartDetection.detectLocalPaths, palette: palette)
+                        smartCheckbox(L("Local File & Folder Paths", "本地文件 / 目录路径"), subtitle: L("Open in a terminal or coding agent, or reveal in Finder", "用终端、编程助手打开，或在访达中定位"), isOn: $settings.smartDetection.detectLocalPaths, palette: palette)
                         smartCheckbox(L("Color Values (#HEX / RGB / HSL)", "颜色色值 (#HEX / RGB / HSL)"), subtitle: L("Inline color swatch & conversion", "动作栏显色与格式转换"), isOn: $settings.smartDetection.detectColors, palette: palette)
                         smartCheckbox(L("Math Expressions", "数学算式求值"), subtitle: L("Show result right on the Action Bar", "直接在动作栏显示计算结果"), isOn: $settings.smartDetection.detectMath, palette: palette)
                         if EntityDetector.isAvailable {

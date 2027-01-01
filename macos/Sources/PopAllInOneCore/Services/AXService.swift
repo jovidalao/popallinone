@@ -1412,9 +1412,13 @@ public final class AXService: @unchecked Sendable {
     }
 
     /// Finder answers ⌘C with the selected files plus their names as text. After a mouse gesture (a marquee over icons, a
-    /// double-click on a file) those names are no text selection. The keyboard summon still accepts them.
+    /// double-click on a file) those names are no text selection. The keyboard summon takes the files, one path in each line.
     static func copiedText(on pasteboard: NSPasteboard, ignoringFiles: Bool) -> String? {
-        if ignoringFiles, pasteboard.types?.contains(.fileURL) == true { return nil }
+        if pasteboard.types?.contains(.fileURL) == true {
+            if ignoringFiles { return nil }
+            let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            if !files.isEmpty { return files.map(\.path).joined(separator: "\n") }
+        }
         return pasteboard.string(forType: .string)
     }
 
@@ -1425,7 +1429,8 @@ public final class AXService: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             queue.async {
                 let isSame: (String) -> Bool = { Self.isSameText($0, text) }
-                let copied = self.performConservativeSimulatedCopy(expectedPID: token.pid, keepingCopyIf: isSame, fallback: text, isStillCurrent: { true })
+                // Finder would leave the files and their names instead of the paths that the bar was about.
+                let copied = self.performConservativeSimulatedCopy(expectedPID: token.pid, ignoresCopiedFiles: true, keepingCopyIf: isSame, fallback: text, isStillCurrent: { true })
                 DispatchQueue.main.sync {
                     let pb = NSPasteboard.general
                     guard let copied, isSame(copied) else {

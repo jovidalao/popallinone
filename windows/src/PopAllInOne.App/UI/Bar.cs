@@ -44,6 +44,8 @@ internal sealed class BarModel
                 return [.. engines.Select(e => new MenuEntry(e.DisplayName, e.Icon, () => Run(e)) { Subtitle = e.IsApi ? L("Inline API", "API 浮窗") : null })];
             case ActionCategory.NoteMenu when Settings.EnabledNotes is { Count: > 1 } notes:
                 return [.. notes.Select(n => new MenuEntry(n.DisplayName, n.Icon, () => Run(n)))];
+            case ActionCategory.FolderMenu when action.Children.Count > 1:
+                return [.. action.Children.SelectMany(c => c.Category == ActionCategory.FolderMenu ? [Of(c)] : new[] { MenuEntry.Separator, Of(c) })];
             default: return [];
         }
     }
@@ -111,6 +113,7 @@ internal sealed class BarModel
                 ActionCategory.TransformMenu => Of(action) with { Children = TransformEntries(Capture.Text?.Contains('\n') == true, op => Run(op)), Run = null },
                 ActionCategory.NoteMenu when Settings.EnabledNotes is { Count: > 1 } notes => Of(action) with { Children = Choices(action), Run = null },
                 ActionCategory.NoteMenu => Of(action) with { Title = Tip(action) },
+                ActionCategory.FolderMenu when Choices(action) is { Count: > 0 } openers => Of(action) with { Title = L("Open Folder", "打开文件夹"), Children = openers, Run = null },
                 _ => Of(action)
             });
         if (Extras?.Invoke() is { Count: > 0 } extras)
@@ -185,7 +188,7 @@ internal sealed class BarView : StackPanel
         var isNamed = action.IsContextual || action.Category == ActionCategory.AiMenu;
         FrameworkElement picture = action.Swatch is { } color ? Swatch(color, 14) : Menu.Badge(action.Icon, 15, true);
         var content = new Grid { Children = { Ui.Row(5, picture, isNamed ? Ui.Label(action.Title, 13, null, true, false).With(l => l.MaxWidth = 240) : null).Pad(Side - 1, 0, Side - 1, 0) } };
-        var choices = action.Category is ActionCategory.AiMenu or ActionCategory.SearchMenu or ActionCategory.NoteMenu ? model.Choices(action) : [];
+        var choices = model.Choices(action);
         if (choices.Count > 0)
         {
             var dot = new System.Windows.Shapes.Ellipse { Width = 3, Height = 3, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(0, 0, 4, 4) };

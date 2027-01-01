@@ -128,7 +128,7 @@ final class SelectionCompatibilityTests: XCTestCase {
     }
 
     @MainActor
-    func testCopiedFileNamesAreNotSelectedText() {
+    func testCopiedFilesAreNoSelectedTextButTheKeyboardTakesTheirPaths() {
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
         pb.setString("words", forType: .string)
@@ -139,7 +139,10 @@ final class SelectionCompatibilityTests: XCTestCase {
         item.setString("PopAllInOne", forType: .string)
         pb.writeObjects([item])
         XCTAssertNil(AXService.copiedText(on: pb, ignoringFiles: true))
-        XCTAssertEqual(AXService.copiedText(on: pb, ignoringFiles: false), "PopAllInOne")
+        XCTAssertEqual(AXService.copiedText(on: pb, ignoringFiles: false), "/Applications/PopAllInOne.app")
+        pb.clearContents()
+        pb.writeObjects([URL(fileURLWithPath: "/tmp/我的 项目", isDirectory: true) as NSURL, URL(fileURLWithPath: "/tmp/a.txt") as NSURL])
+        XCTAssertEqual(AXService.copiedText(on: pb, ignoringFiles: false), "/tmp/我的 项目\n/tmp/a.txt")
     }
 
     @MainActor
