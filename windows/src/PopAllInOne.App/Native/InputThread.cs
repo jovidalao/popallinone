@@ -184,7 +184,7 @@ internal sealed class InputThread : IDisposable
     }
 
     /// The mouse carried something, or moved or resized the window. While something is dragged from app to app, the mouse belongs to a hidden window of Windows.
-    private unsafe bool IsCarrying()
+    internal unsafe bool IsCarrying()
     {
         if (Gestures.PressedWindow is not { } window) return false;
         var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };

@@ -13,7 +13,7 @@ internal sealed record SelectionPlace(IUIAutomationElement? Focus, SelectedText?
 internal sealed class SelectionReader(InputThread input, ClipboardStore clipboard, Automation automation)
 {
     /// After this the user has moved on, and a bar would only surprise. A shortcut also waits until its own keys are up again.
-    private static int Patience(bool isShortcut) => isShortcut ? 2000 : 650;
+    internal int Patience { get; init; } = 650;
 
     /// An app copies late now and then. Until this is over the clipboard is not borrowed again, and a copy that still comes is taken back.
     private Task lateCopy = Task.CompletedTask;
@@ -32,7 +32,7 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
             // The hook hears of the mouse before the app does.
             if (gesture is not null) await Task.Delay(20);
             var watch = Stopwatch.StartNew();
-            bool IsWanted() => (gesture is not { } g || input.Gestures.IsCurrent(g.Id)) && window.IsFront && watch.ElapsedMilliseconds < Patience(gesture is null);
+            bool IsWanted() => (gesture is not { } g || input.Gestures.IsCurrent(g.Id)) && window.IsFront && watch.ElapsedMilliseconds < (gesture is null ? 2000 : Patience);
             var mayCopy = settings.IsSimulatedCopyAllowed(app.Id) && gesture is not { IsTool: true } && !(gesture is not null && SelectionRules.DragsObjects(app.Id));
             var capture = await automation.Run(() => ReadNow(window, app, gesture, mayCopy, IsWanted));
             if (capture is null && gesture is null && window.IsElevated)

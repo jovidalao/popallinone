@@ -106,7 +106,7 @@ public sealed class AppTests : IDisposable
         app.On(() => Theme.Use(AppearancePreset.Dark));
         try
         {
-            Mouse.Click(app.PlaceOf(app.Find(bar, "more")).Middle());
+            app.Click(bar, "more");
             app.Opened<Menu>();
             WholeApp.Shoot("menu-dark", Rectangle.Union(app.On(() => Floating.Showing.OfType<Menu>().First().Frame), app.On(() => bar.Frame)));
         }
