@@ -76,6 +76,10 @@ public sealed record ContentAnalysis
     public string? Email { get; init; }
     public string? Phone { get; init; }
     public string? LocalPath { get; init; }
+    /// Whether `LocalPath` is one.
+    public bool IsFolder { get; init; }
+    /// The one at `LocalPath`, or the one that the file there is in.
+    public string? Folder => IsFolder ? LocalPath : Path.GetDirectoryName(LocalPath);
     public DetectedColor? Color { get; init; }
     public DateTimeOffset? Timestamp { get; init; }
     public bool TimestampIsIso { get; init; }
@@ -169,7 +173,7 @@ public static partial class ContentDetector
         if (p.DetectEmails && isLine && t.Length <= 254) a = a with { Email = Email(t) };
         if (p.DetectUrls && a.Email is null && isLine && t.Length <= 2048) a = a with { Url = Url(t) };
         if (p.DetectUrls && a.Url is null) a = a with { Links = FindLinks(probe) };
-        if (p.DetectLocalPaths && isLine && t.Length <= 1024) a = a with { LocalPath = ExistingPath(t) };
+        if (p.DetectLocalPaths && isLine && t.Length <= 1024 && ExistingPath(t) is { } path) a = a with { LocalPath = path, IsFolder = Directory.Exists(path) };
         if (p.DetectColors && isLine && t.Length <= 64) a = a with { Color = Color(t) };
         if (p.DetectTimestamps && isLine && t.Length <= 40 && a.Url is null && a.Color is null && ParseTimestamp(t) is { } time)
             a = a with { Timestamp = time.Time, TimestampIsIso = time.IsIso };

@@ -504,6 +504,9 @@ public struct CapsuleActionBarView: View {
                         } : []
                     )
 
+                case .folderMenu:
+                    channelButton(action: action, keyHint: keyHint, isFocused: isFocused, fallback: action.title, entries: folderOpenerEntries(action))
+
                 case .textTransformMenu:
                     plainButton(
                         action: action,
@@ -558,6 +561,8 @@ public struct CapsuleActionBarView: View {
                                 entries.append(.init(title: "\(item.title)…", symbol: sym, image: image) {
                                     DispatchQueue.main.async { presentTextTransformMenu() }
                                 })
+                            } else if item.category == .folderMenu, case let openers = folderOpenerEntries(item), !openers.isEmpty {
+                                entries.append(.submenu(L("Open Folder", "打开文件夹"), symbol: sym, openers))
                             } else if item.category == .noteMenu && enabledNotes.count > 1 {
                                 let defaultName = activeNoteTargetName ?? enabledNotes.first?.displayName ?? L("Notes", "笔记")
                                 entries.append(.init(title: L("Save to \(defaultName)", "收藏到 \(defaultName)"), symbol: sym, image: image) {
@@ -758,6 +763,15 @@ public struct CapsuleActionBarView: View {
             }))
         }
         return entries
+    }
+
+    /// Empty when there is nothing to choose.
+    private func folderOpenerEntries(_ action: ActionDescriptor) -> [NativeFloatingMenuHelper.MenuEntry] {
+        guard action.children.count > 1 else { return [] }
+        return action.children.flatMap { child -> [NativeFloatingMenuHelper.MenuEntry] in
+            let entry = NativeFloatingMenuHelper.MenuEntry(title: child.title, symbol: child.icon.registryKey) { onTriggerAction(child) }
+            return child.category == .folderMenu ? [entry] : [.separator, entry]
+        }
     }
 
     private func presentFolderMenu(_ folder: ActionDescriptor) {

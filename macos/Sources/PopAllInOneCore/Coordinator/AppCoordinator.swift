@@ -712,7 +712,7 @@ public final class AppCoordinator: ObservableObject {
             let pb = NSPasteboard.general
             guard landed,
                   !(pb.types?.contains(PasteboardMarkers.concealed) ?? false),
-                  let copied = pb.string(forType: .string),
+                  let copied = AXService.copiedText(on: pb, ignoringFiles: false),
                   !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
             let epochBox = self.extractionEpochBox
@@ -1956,17 +1956,24 @@ public final class AppCoordinator: ObservableObject {
                 ))
             }
             if smart.existingLocalFileURL != nil {
-                candidates.append(ScoredCandidate(
-                    action: ActionDescriptor(
-                        id: "special.reveal_file",
-                        title: L("Reveal in Finder", "在访达中显示"),
-                        icon: .sfSymbol("folder"),
-                        category: .builtin,
-                        supportedKinds: [.text],
-                        isContextualSpecial: true
-                    ),
-                    score: 95
-                ))
+                // In Finder it is in sight already.
+                let reveal = payload.sourceBundleID == "com.apple.finder" ? nil : ActionDescriptor(
+                    id: "special.reveal_file",
+                    title: L("Reveal in Finder", "在访达中显示"),
+                    icon: .sfSymbol("folder"),
+                    category: .builtin,
+                    supportedKinds: [.text],
+                    isContextualSpecial: true
+                )
+                let openers = FolderOpener.installed(cliTools: s.cliConfigs)
+                let open = FolderOpener.action(
+                    for: openers,
+                    first: FolderOpener.preferred(in: openers, terminal: s.preferredTerminalBundleID),
+                    isFolder: smart.isLocalFolder,
+                    more: smart.isLocalFolder ? reveal : nil
+                )
+                if let reveal, !smart.isLocalFolder || open == nil { candidates.append(ScoredCandidate(action: reveal, score: 95)) }
+                if let open { candidates.append(ScoredCandidate(action: open, score: 94)) }
             }
             if smart.decodedJWTMarkdown != nil {
                 candidates.append(ScoredCandidate(
@@ -2677,6 +2684,17 @@ public final class AppCoordinator: ObservableObject {
             if let fileURL = currentSmartAnalysis.existingLocalFileURL {
                 NSWorkspace.shared.activateFileViewerSelecting([fileURL])
             }
+            return
+
+        case let id where id.hasPrefix(FolderOpener.prefix):
+            guard let folder = currentSmartAnalysis.localFolderURL else { return }
+            let openers = FolderOpener.installed(cliTools: settings.cliConfigs)
+            guard let opener = openers.first(where: { FolderOpener.prefix + $0.id == id }) else {
+                ToastHUDController.shared.show(message: L("This app is no longer installed", "这个应用已经不在这台 Mac 上了"), symbol: "exclamationmark.triangle", tint: .orange)
+                return
+            }
+            opener.open(folder, terminal: settings.preferredTerminalBundleID)
+            if opener != FolderOpener.preferred(in: openers, terminal: settings.preferredTerminalBundleID) { opener.becomeLast() }
             return
 
         case "special.timestamp":

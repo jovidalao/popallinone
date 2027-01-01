@@ -2731,20 +2731,13 @@ private struct AIProvidersSection: View {
                 }
             }
 
-            if settings.cliConfigs.contains(where: { $0.displayMode == .terminalSession }) {
-                let terminals: [(id: String, name: String)] = [
-                    ("com.mitchellh.ghostty", "Ghostty"),
-                    ("com.apple.Terminal", L("Terminal", "系统终端")),
-                    ("com.googlecode.iterm2", "iTerm2"),
-                    ("dev.warp.Warp-Stable", "Warp")
-                ]
-                PopSettingsGroup {
-                    PopSettingsRow(L("Terminal App", "终端 App"), subtitle: L("Used for Interactive Terminal Session mode; falls back to macOS Terminal if not installed", "「打开终端会话」模式将在此终端打开；若所选终端未安装则退回系统终端"), showDivider: false) {
-                        PopMenuPicker(selection: $settings.preferredTerminalBundleID, options: terminals.map(\.id), width: 185) { id in
-                            let base = terminals.first { $0.id == id }?.name ?? id
-                            let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
-                            return installed ? base : L("\(base) (Not Installed)", "\(base)（未安装）")
-                        }
+            let terminals = FolderOpener.terminals
+            PopSettingsGroup {
+                PopSettingsRow(L("Terminal App", "终端 App"), subtitle: L("For terminal sessions and folders you open from the action bar. Falls back to macOS Terminal if not installed.", "终端会话和从动作栏打开的文件夹都用它；若未安装则退回系统终端"), showDivider: false) {
+                    PopMenuPicker(selection: $settings.preferredTerminalBundleID, options: terminals.map(\.id), width: 185) { id in
+                        let base = terminals.first { $0.id == id }?.name ?? id
+                        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+                        return installed ? base : L("\(base) (Not Installed)", "\(base)（未安装）")
                     }
                 }
             }

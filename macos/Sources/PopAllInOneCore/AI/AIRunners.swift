@@ -462,27 +462,8 @@ public enum CLIAIRunner {
         imageURL: URL?,
         preferredTerminalBundleID: String
     ) throws {
-        guard cli.isEnabled else {
-            throw NSError(
-                domain: "PopAllInOne.CLI",
-                code: 403,
-                userInfo: [NSLocalizedDescriptionKey: L(
-                    "CLI tool \"\(cli.name)\" is disabled and cannot be launched in Terminal.",
-                    "命令行工具「\(cli.name)」当前已停用，无法在终端运行。"
-                )]
-            )
-        }
-        guard let executablePath = LoginShellPathResolver.shared.resolveExecutable(cli.executableNameOrPath) else {
-            throw NSError(
-                domain: "PopAllInOne.CLI",
-                code: 404,
-                userInfo: [NSLocalizedDescriptionKey: L("CLI tool `\(cli.executableNameOrPath)` not found", "未找到命令行工具 `\(cli.executableNameOrPath)`")]
-            )
-        }
-
-        let sessionDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PopAllInOneTerm_\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+        let executablePath = try terminalExecutable(of: cli)
+        let sessionDir = try newTerminalFolder()
 
         var promptWithImage = prompt
         if let imageData = try AIImageAttachment.read(imageURL) {
@@ -522,6 +503,46 @@ public enum CLIAIRunner {
         }
 
         try openInTerminal(scriptBody, at: scriptURL, preferredTerminalBundleID: preferredTerminalBundleID)
+    }
+
+    private static func terminalExecutable(of cli: CLIToolConfig) throws -> String {
+        guard cli.isEnabled else {
+            throw NSError(
+                domain: "PopAllInOne.CLI",
+                code: 403,
+                userInfo: [NSLocalizedDescriptionKey: L(
+                    "CLI tool \"\(cli.name)\" is disabled and cannot be launched in Terminal.",
+                    "命令行工具「\(cli.name)」当前已停用，无法在终端运行。"
+                )]
+            )
+        }
+        guard let path = LoginShellPathResolver.shared.resolveExecutable(cli.executableNameOrPath) else {
+            throw NSError(
+                domain: "PopAllInOne.CLI",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: L("CLI tool `\(cli.executableNameOrPath)` not found", "未找到命令行工具 `\(cli.executableNameOrPath)`")]
+            )
+        }
+        return path
+    }
+
+    private static func newTerminalFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PopAllInOneTerm_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// A session of the tool in one of the user's folders, with no prompt. The script stays outside, or it would end up in their project.
+    @MainActor
+    static func startInTerminal(_ cli: CLIToolConfig, in folder: URL, preferredTerminalBundleID: String) throws {
+        let script = sessionScript(executable: try terminalExecutable(of: cli), folder: folder)
+        try openInTerminal(script, at: newTerminalFolder().appendingPathComponent("run_ai.command"), preferredTerminalBundleID: preferredTerminalBundleID)
+    }
+
+    /// Nothing runs when the folder cannot be entered: the agent would work in the wrong one.
+    static func sessionScript(executable: String, folder: URL) -> String {
+        "#!/bin/zsh -il\ncd \(shellSingleQuote(folder.path)) || exit 1\n\(shellSingleQuote(executable))\n"
     }
 
     /// Runs `words` in a new Terminal window, in a folder of its own.

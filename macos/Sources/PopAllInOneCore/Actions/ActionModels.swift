@@ -53,6 +53,8 @@ public enum ActionCategory: String, Codable {
     case declarativePlugin
     case scriptPlugin
     case folder
+    /// A folder of the disk and the apps that can open it.
+    case folderMenu
 }
 
 /// One capsule slot that opens a menu of its member actions, so 30+ actions stay two clicks away
@@ -151,7 +153,7 @@ public struct ActionDescriptor: Identifiable, Equatable {
     public var hasSubmenu: Bool
     /// Optional hex color (e.g. "#5393FF") rendered as a real live color swatch inside the capsule button.
     public var swatchColorHex: String?
-    /// Member actions of a `.folder` descriptor, already filtered for the current payload.
+    /// Member actions of a `.folder` descriptor, already filtered for the current payload, or the ways to open a folder of the disk.
     public var children: [ActionDescriptor] = []
     /// Built-in actions are drawn by ID, unless the user picked an icon.
     var drawnIcon: ActionIcon {
@@ -357,9 +359,9 @@ public enum ActionSearch {
         return q.isEmpty || keys(for: title).contains { $0.contains(q) }
     }
 
-    /// Flattens folders into their members, then keeps the actions whose title matches.
+    /// Flattens folders into their members and the ways to open one of the disk, then keeps the actions whose title matches.
     public static func filter(_ actions: [ActionDescriptor], query: String) -> [ActionDescriptor] {
-        actions.flatMap { $0.category == .folder ? $0.children : [$0] }
+        actions.flatMap { $0.category == .folder || $0.category == .folderMenu ? $0.children : [$0] }
             .filter { matches($0.title, query: query) }
     }
 }

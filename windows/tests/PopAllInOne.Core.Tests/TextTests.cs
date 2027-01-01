@@ -50,6 +50,8 @@ public class TextTests
     {
         var folder = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
         Assert.Equal(folder, Analyze(folder).LocalPath);
+        Assert.True(Analyze(folder).IsFolder);
+        Assert.Equal((Environment.ProcessPath, false), (Analyze(Environment.ProcessPath!).LocalPath, Analyze(Environment.ProcessPath!).IsFolder));
         Assert.Equal(folder, Analyze($"\"{folder}\"").LocalPath);
         Assert.Null(Analyze(Path.Combine(folder, "nonexistent_pop_path_99999")).LocalPath);
         // Windows would sign in to that server only to answer whether the file exists.

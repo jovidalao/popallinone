@@ -67,7 +67,14 @@ public static class Bar
             if (smart.Color is { } color) Add(app == AppCategory.DesignOrMedia ? 99 : 98, Special("color", color.Hex, "paintpalette") with { HasSubmenu = true, Swatch = color.Hex });
             if (smart.MathResult is { } result) Add(97, Special("math", "= " + result, "equal.square"));
             if (smart.Url is not null) Add(96, Special("open_url", L("Open Link", "打开链接"), "safari"));
-            if (smart.LocalPath is not null) Add(95, Special("reveal_file", L("Show in File Explorer", "在文件资源管理器中显示"), "folder"));
+            if (smart.LocalPath is not null)
+            {
+                // In File Explorer it is in sight already.
+                var reveal = capture.AppId == "explorer.exe" ? null : Special("reveal_file", L("Show in File Explorer", "在文件资源管理器中显示"), "folder");
+                var open = FolderOpener.Action(settings, smart.IsFolder, smart.IsFolder ? reveal : null);
+                if (!smart.IsFolder || open is null) Add(95, reveal);
+                Add(94, open);
+            }
             if (smart.DecodedJwt is not null) Add(94, Special("decode_jwt", L("Decode JWT", "解析 JWT"), "key.horizontal"));
             if (smart.PrettyJson is not null) Add(93, Special("format_json", L("Format JSON", "格式化 JSON"), "curlybraces"));
             if (smart.TimestampText is { } time) Add(92, Special("timestamp", time, "clock"));

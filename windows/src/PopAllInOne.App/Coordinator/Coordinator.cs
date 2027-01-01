@@ -186,7 +186,7 @@ internal sealed partial class Coordinator : IDisposable
             await Task.Delay(20);
             if (mine != epoch) return;
         }
-        if (Clipboard.Version == firstVersion || Clipboard.IsConcealed || Clipboard.Text is not { } copied || string.IsNullOrWhiteSpace(copied)) return;
+        if (Clipboard.Version == firstVersion || Clipboard.IsConcealed || (Clipboard.HasFiles ? Clipboard.Files : Clipboard.Text) is not { } copied || string.IsNullOrWhiteSpace(copied)) return;
         var read = (await reader.Read(null, new() { GlobalAllowSimulatedCopy = false })).Capture;
         if (mine != epoch) return;
         var (pointer, scale) = (Screens.Pointer, Screens.ScaleAt(Screens.Pointer));

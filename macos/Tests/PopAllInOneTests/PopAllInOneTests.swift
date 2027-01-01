@@ -387,6 +387,14 @@ final class PopAllInOneTests: XCTestCase {
         // 4. Existing Local File Path
         let localPath = SmartContentDetector.analyze(text: "/tmp")
         XCTAssertEqual(localPath.existingLocalFileURL?.path, "/tmp")
+        XCTAssertTrue(localPath.isLocalFolder, "a link to a folder is one")
+        XCTAssertEqual(localPath.localFolderURL?.path, "/tmp")
+        let file = SmartContentDetector.analyze(text: "/etc/hosts")
+        XCTAssertFalse(file.isLocalFolder)
+        XCTAssertEqual(file.localFolderURL?.path, "/etc")
+        let app = SmartContentDetector.analyze(text: "/System/Applications/Utilities/Terminal.app")
+        XCTAssertFalse(app.isLocalFolder, "Finder shows an app as one file")
+        XCTAssertEqual(app.localFolderURL?.path, "/System/Applications/Utilities")
         let missingPath = SmartContentDetector.analyze(text: "/nonexistent_pop_path_99999")
         XCTAssertNil(missingPath.existingLocalFileURL)
 
