@@ -120,6 +120,10 @@ public sealed class SelectionTests : IDisposable
         Assert.Null(await stage.Select(() => Mouse.Drag(new(late.X + 20, late.Y + 20), new(late.X + 200, late.Y + 20))));
         await Task.Delay(1300, TestContext.Current.CancellationToken);
         ItIsStillThere();
+
+        // The app has come through it.
+        var silent = target["silent"];
+        Assert.Equal("text of a silent app", (await stage.Select(() => Mouse.Drag(new(silent.X + 20, silent.Y + 20), new(silent.X + 200, silent.Y + 20))))?.Text);
     }
 
     [Fact]
@@ -177,6 +181,27 @@ public sealed class ClipboardTests : IDisposable
         clipboard.Restore(new([]));
         Assert.True(clipboard.IsEmpty);
         Assert.Empty(clipboard.Take()!.Formats);
+    }
+
+    [Fact]
+    public async Task AnAppInTheMiddleOfItsCopyCanFinishIt()
+    {
+        using var patient = new InputThread();
+        var store = new ClipboardStore(patient) { Patience = 5000 };
+        foreach (var use in new Action[] { () => Assert.Equal("in two steps", store.Text), () => Assert.Contains(store.Take()!.Formats, f => f.Format == 13), () => Assert.True(store.Write("something else")) })
+        {
+            using var isHalfDone = new ManualResetEventSlim();
+            var app = Task.Run(() => OnStaThread(() =>
+            {
+                System.Windows.Clipboard.SetDataObject("in two steps", false);
+                isHalfDone.Set();
+                Thread.Sleep(100);
+                System.Windows.Clipboard.Flush(); // throws when the clipboard is not free
+            }), TestContext.Current.CancellationToken);
+            isHalfDone.Wait(TestContext.Current.CancellationToken);
+            use();
+            await app;
+        }
     }
 
     [Fact]

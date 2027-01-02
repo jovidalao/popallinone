@@ -3,6 +3,7 @@ using System.Text;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.System.Memory;
+using Windows.Win32.UI.WindowsAndMessaging;
 using static Windows.Win32.System.Ole.CLIPBOARD_FORMAT;
 
 namespace PopAllInOne.App;
@@ -31,6 +32,11 @@ internal sealed class ClipboardStore
     private sealed record Promise(byte[] Text, Action<int> WasRead);
     /// Not under the lock: reading our own promise asks the thread of the window while the lock is held.
     private volatile Promise? promise;
+    /// What is on the clipboard in this version is all there.
+    private uint complete;
+
+    /// How long an app gets to finish its copy, in milliseconds.
+    internal int Patience { get; init; } = 400;
 
     public ClipboardStore(InputThread input)
     {
@@ -142,25 +148,37 @@ internal sealed class ClipboardStore
         return (text.IndexOf('\0') is >= 0 and var end ? text[..end] : text).ReplaceLineEndings("\n");
     }
 
+    /// With the clipboard open.
     private T? Reading<T>(Func<T> read)
     {
         lock (gate)
-        {
-            if (!Open()) return default;
-            try { return read(); }
-            finally { PInvoke.CloseClipboard(); }
-        }
+            for (var watch = Stopwatch.StartNew(); ;)
+            {
+                if (complete != Version) IsCopying(120); // it can finish as long as the clipboard is free
+                if (!Open()) return default;
+                try
+                {
+                    if (complete == Version || watch.ElapsedMilliseconds > Patience || !IsCopying(30))
+                    {
+                        var result = read();
+                        complete = Version;
+                        return result;
+                    }
+                }
+                finally { PInvoke.CloseClipboard(); }
+            }
     }
 
-    private bool Write(IReadOnlyList<(uint Format, byte[]? Data)> formats)
+    /// Apps with WPF or Windows Forms copy in two steps: what there is, then the data. In between they answer nobody, and need the clipboard once more.
+    /// Who asks for the data then waits for the app while the app waits for the clipboard, until its copy fails after a second. Many apps crash from that.
+    private bool IsCopying(uint milliseconds)
     {
-        lock (gate)
-        {
-            if (!Open()) return false;
-            try { return PInvoke.EmptyClipboard() && formats.All(f => Set(f.Format, f.Data)); }
-            finally { PInvoke.CloseClipboard(); }
-        }
+        var owner = PInvoke.GetClipboardOwner();
+        return owner != default && owner != input.Window && !PInvoke.IsHungAppWindow(owner)
+            && PInvoke.SendMessageTimeout(owner, PInvoke.WM_NULL, default, default, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_BLOCK, milliseconds) == default && PInvoke.IsWindow(owner);
     }
+
+    private bool Write(IReadOnlyList<(uint Format, byte[]? Data)> formats) => Reading(() => PInvoke.EmptyClipboard() && formats.All(f => Set(f.Format, f.Data)));
 
     /// Another program may hold it for a moment.
     private bool Open()

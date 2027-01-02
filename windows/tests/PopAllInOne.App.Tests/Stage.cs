@@ -96,7 +96,7 @@ internal sealed class Stage : IDisposable
 
     public Stage()
     {
-        Clipboard = new(Input);
+        Clipboard = new(Input) { Patience = 5000 };
         Reader = new(Input, Clipboard, Automation) { Patience = 5000 }; // these tests are about what it reads, not about how busy the machine is
         Writer = new(Clipboard, Automation, Reader);
         Input.Gestures.Selected += g => { lock (Gestures) Gestures.Add(g); };
