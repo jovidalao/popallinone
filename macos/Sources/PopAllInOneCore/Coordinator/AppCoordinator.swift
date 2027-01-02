@@ -89,6 +89,8 @@ public final class AppCoordinator: ObservableObject {
     /// What the app in front shows near the bar; tests put their own answer here.
     var popupWindows: (pid_t, CGPoint) async -> [CGRect] = { await AXService.shared.popupWindows(over: $0, at: $1) }
     var popupControls: (pid_t, CGPoint, [CGRect], @escaping @Sendable () -> Bool) async -> PopupControls? = { await AXService.shared.popupControls(pid: $0, at: $1, in: $2, isStillCurrent: $3) }
+    /// How long the bar waits for that before it comes up.
+    var popupPatience = Duration.milliseconds(30)
     /// The buttons of the page when the mouse was let go, for the bar that comes up next.
     private var pageBefore: Task<PopupControls?, Never>?
     private var barWatch: Task<Void, Never>?
@@ -922,7 +924,7 @@ public final class AppCoordinator: ObservableObject {
                 return (analysis, await stats)
             }.value
             let websiteHost = await host.value
-            var seen = await look.value(within: .milliseconds(30))
+            var seen = await look.value(within: self?.popupPatience ?? .zero)
             if seen == nil, let self, let pid = payload.originToken?.pid, pid != getpid() { // slow to answer: the bar does not wait
                 seen = PopupLook(windows: await self.popupWindows(pid, payload.anchorRectOnScreen.centre))
             }
