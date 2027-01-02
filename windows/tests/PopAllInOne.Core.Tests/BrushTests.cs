@@ -227,10 +227,14 @@ public sealed class BrushTests : IDisposable
         }
         Assert.True(isEnded);
         isEnded = false;
-        using (var session = Start()) { Draw(session, Loop(300, 150, 120, 80)); session.End(); await Task.Delay(500); }
+        // The picture is being saved when it turns out that nobody wants it. The look for codes waits for the file, so that it is there before it has to go.
+        string[] Files() => Directory.Exists(AppPaths.Captures) ? Directory.GetFiles(AppPaths.Captures) : [];
+        var saved = new TaskCompletionSource();
+        Sight.FindCodes = _ => { SpinWait.SpinUntil(() => Files().Length > 0, 15_000); saved.TrySetResult(); return []; };
+        using (var session = Start()) { Draw(session, Loop(300, 150, 120, 80)); session.End(); await saved.Task; }
+        await Pump.Until(() => Files().Length == 0, "the picture to be deleted");
         Assert.Empty(taken);
         Assert.Empty(failures);
-        Assert.Empty(Directory.Exists(AppPaths.Captures) ? Directory.GetFiles(AppPaths.Captures) : []);
     });
 
     [Fact]
