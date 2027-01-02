@@ -39,6 +39,7 @@ internal sealed partial class Coordinator
             return (found, settings.ShowsWordCountBadge && capture.Text?.Trim() is { Length: >= 8 } text ? TextStatistics.Of(text) : (TextStatistics?)null, channels, MenuFor(capture, found, channels));
         });
         var host = await website;
+        Hunt.Log($"bar ready epoch={epoch} mine={mine}");
         if (mine != epoch) return;
         CloseBar();
         LastSelection = new(DateTimeOffset.Now, capture.Source, capture.AppName ?? L("Unknown App", "未知应用"), capture.AppId ?? "-", capture.Summary,
@@ -65,11 +66,12 @@ internal sealed partial class Coordinator
         if (isSelection && source.Exists) window.Obstacles = AppPopups.Over(source, capture.Anchor, scale);
         window.Moved = start => Dragged(window, start);
         window.PreviewMouseDown += (_, _) => EndAdjusting();
-        window.Gone += () => { Input.WatchKeys("bar", false); if (bar == window) bar = null; };
+        window.Gone += () => { Hunt.Log("bar gone " + Environment.StackTrace.Split('\n').Skip(3).Take(4).Aggregate("", (a, b) => a + " < " + b.Trim())); Input.WatchKeys("bar", false); if (bar == window) bar = null; };
         bar = window;
         // Any key means that the user goes on writing.
         Input.WatchKeys("bar", true);
         window.Appear(capture.Anchor.Middle());
+        Hunt.Log($"bar appears at {window.Frame} leaving={window.IsLeaving}");
 
         if (isSelection && source.Exists) Ui.Go(() => KeepClear(window, source));
         if (isSelection && host is null && category == AppCategory.BrowserOrReader) Ui.Go(async () => window.Website = await WebsiteOf(capture));

@@ -25,6 +25,7 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
     public async Task<Reading> Read(Gesture? gesture, Settings settings)
     {
         var window = AppWindow.Front;
+        Hunt.Log($"read: front {window.App?.Id} {window.Class} {window.ProcessId}, gesture in {(gesture is { } gg ? new AppWindow((HWND)gg.Window).ProcessId : 0)}");
         if (window.App is not { } app || window.IsOurs || gesture is { } g && new AppWindow((HWND)g.Window).ProcessId != window.ProcessId) return new(null);
         input.WatchKeys("selection", true);
         try
@@ -37,6 +38,7 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
             var capture = await automation.Run(() => ReadNow(window, app, gesture, mayCopy, IsWanted));
             if (capture is null && gesture is null && window.IsElevated)
                 return new(null, L($"{app.Name} runs as administrator, and Windows keeps other apps out of such windows", $"{app.Name} 以管理员身份运行，Windows 不允许其他应用读取它的内容"));
+            Hunt.Log($"read done {(capture is null ? "null" : "text")} wanted={IsWanted()} current={gesture is not { } gc || input.Gestures.IsCurrent(gc.Id)} front={window.IsFront} {watch.ElapsedMilliseconds} ms");
             return new(capture is null || IsWanted() || gesture is null ? capture : null);
         }
         finally { input.WatchKeys("selection", false); }
@@ -49,14 +51,18 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
         {
             if (attempt > 0) Thread.Sleep(attempt == 1 ? 50 : 70);
             focus = automation.Focused;
+            Hunt.Log($"attempt {attempt} focus {(focus is null ? "null" : Automation.Kind(focus))} password={Automation.IsPassword(focus)}");
             if (Automation.IsPassword(focus)) return null;
             var (start, end) = gesture is { } g ? (automation.At(g.Down), automation.At(g.Up)) : (null, null);
+            Hunt.Log($"start {(start is null ? "null" : Automation.Kind(start))} control={Automation.IsControl(start)}, end {(end is null ? "null" : Automation.Kind(end))} control={Automation.IsControl(end)}");
             if (Automation.IsPassword(start) || Automation.IsPassword(end) || Automation.IsControl(start) || Automation.IsControl(end)) return null;
             if (Find(focus, start, end, gesture, isWanted) is var (found, anchor)) return Capture(window, app, gesture, found.Text, anchor, focus, found);
-            if (gesture is { } m && focus is not null && IsLeftOver(focus, m)) return null;
+            Hunt.Log($"found nothing, focus says {(focus is null ? "-" : Automation.Selection(focus)?.Text.Length.ToString() ?? "no selection")}, trusted={Automation.IsTrusted(gesture is null ? focus : end)}");
+            if (gesture is { } m && focus is not null && IsLeftOver(focus, m)) { Hunt.Log("left over"); return null; }
             if (Automation.IsTrusted(gesture is null ? focus : end)) mayCopy = false;
             else if (!new[] { focus, start, end }.Any(e => e is not null && Automation.HasText(e))) break; // it has nothing to say about text
         }
+        Hunt.Log($"no answer mayCopy={mayCopy} wanted={isWanted()}");
         if (!mayCopy || !isWanted()) return null;
         return Copy(window, gesture is not null, isWanted) is { } text ? Capture(window, app, gesture, text, AnchorAtMouse(gesture), focus, null) : null;
     }
@@ -102,15 +108,19 @@ internal sealed class SelectionReader(InputThread input, ClipboardStore clipboar
     /// Presses "copy" in the app in front and puts the clipboard back. Null: the app copied nothing, or it is better not to know.
     public string? Copy(AppWindow window, bool ignoresFiles, Func<bool> isWanted)
     {
-        if (!lateCopy.IsCompleted || clipboard.IsConcealed || clipboard.Take() is not { } before) return null;
-        if (!Keys.WaitUntilFree(ignoresFiles ? 200 : 600) || !isWanted()) return null;
+        Hunt.Log($"copy: late={!lateCopy.IsCompleted} concealed={clipboard.IsConcealed} empty={clipboard.IsEmpty}");
+        if (!lateCopy.IsCompleted || clipboard.IsConcealed) return null;
+        if (clipboard.Take() is not { } before) { Hunt.Log("nothing taken"); return null; }
+        if (!Keys.WaitUntilFree(ignoresFiles ? 200 : 600) || !isWanted()) { Hunt.Log("keys are held or not wanted"); return null; }
         var (version, pressed) = (clipboard.Version, Environment.TickCount64);
         if (!PressCopy(version, isWanted))
         {
+            Hunt.Log($"no copy came, wanted={isWanted()}");
             lateCopy = Task.Run(() => TakeBackLateCopy(before, version, pressed));
             return null;
         }
         // The user copied something: that is not ours to take away.
+        Hunt.Log($"copied, last action {input.LastAction - pressed}");
         if (input.LastAction > pressed) return null;
         var isSecret = clipboard.IsConcealed || clipboard.IsLineWithoutSelection;
         var text = isSecret ? null : clipboard.HasFiles ? ignoresFiles ? null : clipboard.Files : clipboard.Text;

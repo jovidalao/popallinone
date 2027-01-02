@@ -41,6 +41,7 @@ public sealed class GestureWatch
 
     public void Forget()
     {
+        Hunt.Log($"gesture {id} forgotten");
         id++;
         down = null;
         (longest, way, isSuppressed) = (0, 0, false);
@@ -48,6 +49,7 @@ public sealed class GestureWatch
 
     public void Press(Point p, KeyModifiers held, double time)
     {
+        Hunt.Log($"press {p} popup={IsOnPopup(p)} own={IsOnOwnWindow(p)}");
         if (IsOnPopup(p))
         {
             down = null;
@@ -82,6 +84,7 @@ public sealed class GestureWatch
         down = null;
         lastUp = time;
         scrolled = 0;
+        Hunt.Log($"release {p} popup={IsOnPopup(p)} suppressed={isSuppressed} carrying={isCarrying} longest={longest:0} way={way:0} clicks={click.Count} tool={start.IsTool} frame={start.Frame} now={FrameOf(start.Window)}");
         if (IsOnPopup(p) || isSuppressed || isCarrying) return;
         // The mouse moved or resized the window, not what is in it.
         if (start.Frame is { } before && FrameOf(start.Window) is { } after && (Math.Abs(before.X - after.X) > 3 || Math.Abs(before.Y - after.Y) > 3 || Math.Abs(before.Width - after.Width) > 3 || Math.Abs(before.Height - after.Height) > 3)) return;
@@ -109,6 +112,7 @@ public sealed class GestureWatch
     public void Other(Point? p)
     {
         if (p is { } at && IsOnPopup(at)) return;
+        Hunt.Log($"other {p}");
         Forget();
         Dismissed?.Invoke(p);
     }

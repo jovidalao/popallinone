@@ -188,6 +188,6 @@ internal sealed class Target : IDisposable
     public static void Until(Func<bool> isDone, string what, int seconds = 20)
     {
         for (var watch = Stopwatch.StartNew(); !isDone(); Thread.Sleep(20))
-            if (watch.Elapsed.TotalSeconds > seconds) Assert.Fail("Waited in vain for " + what);
+            if (watch.Elapsed.TotalSeconds > seconds) Assert.Fail("Waited in vain for " + what + "\nHUNT\n" + Hunt.Dump() + "\nEND");
     }
 }

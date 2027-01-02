@@ -117,7 +117,7 @@ internal sealed partial class Coordinator : IDisposable
 
     // MARK: What the user does. The first three come on the thread of the input.
 
-    private void OnGesture(Gesture gesture) => ui.BeginInvoke(() => Ui.Go(() => Selected(gesture)));
+    private void OnGesture(Gesture gesture) { Hunt.Log($"gesture {gesture.Id}"); ui.BeginInvoke(() => Ui.Go(() => Selected(gesture))); }
     private void OnDismissed(Point? at) => ui.BeginInvoke(() => Dismiss(at is null));
     private void OnShortcut(ShortcutAction action) => ui.BeginInvoke(() => Ui.Go(() => Run(action)));
 
@@ -136,6 +136,7 @@ internal sealed partial class Coordinator : IDisposable
     {
         if (IsBrushing) return; // on the brush every click is part of it
         epoch++;
+        Hunt.Log($"dismiss key={isKey} epoch={epoch}");
         Menu.CloseAll();
         foreach (var window in Floating.Showing) window.Away(isKey);
     }
@@ -145,7 +146,10 @@ internal sealed partial class Coordinator : IDisposable
         var mine = ++epoch;
         if (IsBrushing || Store.IsAutoPopupSuppressed(AppWindow.Front.App?.Id)) return;
         var watch = Stopwatch.StartNew();
-        if ((await reader.Read(gesture, Settings)).Capture is not { } capture || mine != epoch) return;
+        Hunt.Log($"selected {gesture.Id} epoch={mine}");
+        var got = (await reader.Read(gesture, Settings)).Capture;
+        Hunt.Log($"read {gesture.Id}: {(got is null ? "nothing" : "text")} after {watch.ElapsedMilliseconds} ms epoch={epoch}");
+        if (got is not { } capture || mine != epoch) return;
         if (Settings.HasWebsiteRules && await WebsiteOf(capture) is { } host && Settings.IsWebsiteQuiet(host) || mine != epoch) return;
         await Present(capture, (int)watch.ElapsedMilliseconds);
     }

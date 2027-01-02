@@ -118,6 +118,7 @@ internal sealed class InputThread : IDisposable
     /// A window can say so and not be there, as OneDrive's does when it starts. The app that stays in front says nothing then, so it is looked at too.
     internal void CameToFront(AppWindow window)
     {
+        Hunt.Log($"front said {window.App?.Id} {window.Class} is {AppWindow.Front.App?.Id} {AppWindow.Front.Class}");
         RememberExternal(window);
         RememberExternal(AppWindow.Front);
     }
@@ -176,6 +177,7 @@ internal sealed class InputThread : IDisposable
                 else
                 {
                     LastAction = Environment.TickCount64;
+                    Hunt.Log($"key {(VIRTUAL_KEY)k->vkCode} extra={k->dwExtraInfo} flags={k->flags}");
                     if (KeyPressed((VIRTUAL_KEY)k->vkCode, Keys.Held, swallowed.Contains(k->vkCode))) { swallowed.Add(k->vkCode); return (LRESULT)1; }
                 }
             }
