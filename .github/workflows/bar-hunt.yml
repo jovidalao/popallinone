@@ -24,18 +24,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: 1, os: windows-11-arm, do: bars }
-          - { n: 2, os: windows-11-arm, do: bars }
-          - { n: 3, os: windows-11-arm, do: bars }
-          - { n: 4, os: windows-11-arm, do: bars }
-          - { n: 5, os: windows-11-arm, do: bars }
-          - { n: 6, os: windows-11-arm, do: bars }
-          - { n: 7, os: windows-11-arm, do: bars }
-          - { n: 8, os: windows-11-arm, do: bars }
-          - { n: 9, os: windows-2025, do: bars }
-          - { n: 10, os: windows-2025, do: bars }
-          - { n: 11, os: windows-2025, do: copies }
-          - { n: 12, os: windows-2025, do: copies }
+          - { n: 1, os: windows-11-arm, do: app }
+          - { n: 2, os: windows-11-arm, do: app }
+          - { n: 3, os: windows-11-arm, do: app }
+          - { n: 4, os: windows-11-arm, do: app }
+          - { n: 5, os: windows-11-arm, do: app }
+          - { n: 6, os: windows-11-arm, do: app }
+          - { n: 7, os: windows-11-arm, do: app }
+          - { n: 8, os: windows-11-arm, do: app }
+          - { n: 9, os: windows-11-arm, do: app }
+          - { n: 10, os: windows-11-arm, do: app }
+          - { n: 11, os: windows-11-arm, do: app }
+          - { n: 12, os: windows-11-arm, do: app }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults: { run: { working-directory: windows } }
@@ -64,6 +64,10 @@ jobs:
           $env:PROBE_OLD = '${{ matrix.old }}'
           $app = 'tests/PopAllInOne.App.Tests'
           switch ('${{ matrix.do }}') {
+            'app' {
+              $until = (Get-Date).AddMinutes(15)
+              for ($i = 1; (Get-Date) -lt $until; $i++) { dotnet run --no-build --project $app -- -class PopAllInOne.App.Tests.AppTests > "$out/tests-$i.log" }
+            }
             'bars' { $env:PROBE_LOG = "$out/copies.log"; dotnet run --no-build --project $app -- -class PopAllInOne.App.Tests.DiagBars > "$out/tests-1.log" }
             'copies' { $env:PROBE_LOG = "$out/copies.log"; dotnet run --no-build --project $app -- -class PopAllInOne.App.Tests.DiagCopies > "$out/tests-1.log" }
             'few' { foreach ($i in 1..8) { dotnet run --no-build --project $app -- -method PopAllInOne.App.Tests.SelectionTests.AnAppThatSaysNothingIsAskedForACopy -method PopAllInOne.App.Tests.SelectionTests.ACopyThatComesTooLateIsTakenBack -method PopAllInOne.App.Tests.ClipboardTests.AnAppInTheMiddleOfItsCopyCanFinishIt > "$out/tests-$i.log" } }
