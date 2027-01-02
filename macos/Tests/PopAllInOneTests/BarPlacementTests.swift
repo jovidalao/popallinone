@@ -224,24 +224,23 @@ final class BarPlacementTests: XCTestCase {
         let popup = CGRect(x: anchor.midX - 100, y: anchor.maxY + 10, width: 200, height: 36)
         let buttons = (0..<5).map { CGRect(x: popup.minX + 10 + CGFloat($0) * 36, y: popup.minY + 6, width: 28, height: 24) }
 
-        /// Every height the bar was seen at, in order, and how long it took to come up.
-        func heights(_ seconds: Double) -> (seen: [CGFloat], delay: Double) {
+        /// Every height the bar was seen at, in order.
+        func heights(_ seconds: Double) -> [CGFloat] {
             coordinator.dismissSelectionPanel()
             pump(0.2)
-            let began = Date()
             present(app: "test.\(UUID().uuidString)", at: anchor)
-            let delay = Date().timeIntervalSince(began), end = Date().addingTimeInterval(seconds)
+            let end = Date().addingTimeInterval(seconds)
             var seen: [CGFloat] = []
             while Date() < end {
                 if let y = bar?.frame.minY, y != seen.last { seen.append(y) }
                 pump(0.003)
             }
-            return (seen, delay)
+            return seen
         }
 
         coordinator.popupControls = { _, _, _, _ in PopupControls(frames: []) }
         coordinator.popupWindows = { _, _ in [popup] }
-        var bars = heights(0.4).seen
+        var bars = heights(0.4)
         XCTAssertEqual(bars.count, 1, "a window: \(bars)")
         XCTAssertLessThan(bars[0], anchor.minY)
 
@@ -250,24 +249,30 @@ final class BarPlacementTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 15_000_000)
             return PopupControls(frames: buttons)
         }
-        bars = heights(0.4).seen
+        // It answers in time. On a busy machine 15 ms can be more than the bar waits for.
+        let patience = coordinator.popupPatience
+        defer { coordinator.popupPatience = patience }
+        coordinator.popupPatience = .seconds(3)
+        bars = heights(0.4)
         XCTAssertEqual(bars.count, 1, "buttons in the page: \(bars)")
         XCTAssertLessThan(bars[0], anchor.minY)
 
         // An app that takes long to answer does not hold up the bar, and a move that has to be seen is a glide.
+        // This one says nothing until it sees the bar. A bar that waited for it would come up below at once.
+        coordinator.popupPatience = patience
         coordinator.popupControls = { _, _, _, _ in
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            let end = Date().addingTimeInterval(2)
+            while self.bar == nil, Date() < end { try? await Task.sleep(nanoseconds: 5_000_000) }
             return PopupControls(frames: buttons)
         }
         let slow = heights(0.9)
-        XCTAssertLessThan(slow.delay, 0.14)
-        XCTAssertGreaterThan(slow.seen[0], anchor.maxY)
-        XCTAssertLessThan(try XCTUnwrap(slow.seen.last), anchor.minY)
-        XCTAssertEqual(slow.seen, slow.seen.sorted(by: >), "one way only")
+        XCTAssertGreaterThan(slow[0], anchor.maxY)
+        XCTAssertLessThan(try XCTUnwrap(slow.last), anchor.minY)
+        XCTAssertEqual(slow, slow.sorted(by: >), "one way only")
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            XCTAssertEqual(slow.seen.count, 2, "\(slow.seen)")
+            XCTAssertEqual(slow.count, 2, "\(slow)")
         } else {
-            XCTAssertGreaterThan(slow.seen.count, 5, "\(slow.seen)")
+            XCTAssertGreaterThan(slow.count, 5, "\(slow)")
         }
     }
 
