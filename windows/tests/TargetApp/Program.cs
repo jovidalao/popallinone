@@ -59,7 +59,10 @@ internal static class Program
             {
                 if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || Answer is null) return;
                 if (Delay > 0) await Task.Delay(Delay);
-                Clipboard.SetText(Answer);
+                // The two steps of SetText, with a moment in between. Who keeps the clipboard open in that moment makes the second one fail, and the app crashes.
+                Clipboard.SetDataObject(Answer, false);
+                Thread.Sleep(60);
+                Clipboard.Flush();
             };
         }
 
